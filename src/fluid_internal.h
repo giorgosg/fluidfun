@@ -443,6 +443,10 @@ typedef struct b2fBody
 	struct b2BodyState* state;
 	// World centre of mass and body origin, in double when Box2D is built for large worlds
 	b2Pos center, origin;
+	// The body's origin and rotation at the start of this substep, where its shapes were when the particles left their
+	// previous positions, for the path tests
+	b2Pos startOrigin;
+	b2Rot startRotation;
 	bool awake;
 	// Velocity as of the end of the last substep, after the liquid's push, or at the start of the step. What Box2D
 	// added since then, from gravity, contacts and joints, is the rest of what moved the body this substep.
