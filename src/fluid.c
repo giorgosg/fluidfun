@@ -464,6 +464,7 @@ void b2FreeFluid( b2fFluid* f )
 	b2Array_Destroy( f->gatherMark );
 	b2Array_Destroy( f->bodies );
 	b2Array_Destroy( f->bodyOfIndex );
+	b2Array_Destroy( f->gradedBodies );
 	b2Array_Destroy( f->reactions );
 	b2Array_Destroy( f->patches );
 	b2Array_Destroy( f->cellHold );

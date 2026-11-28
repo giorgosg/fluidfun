@@ -467,9 +467,9 @@ typedef struct b2fBody
 	// Whether liquid was within reach of the body in some substep of this step, asleep or not. Those asleep wake once
 	// the step is done (b2fWakeReached).
 	bool reached;
-	// A bit for each liquid, by index, with a particle within its reach of the body's shapes in the last substep, for
-	// the size pass, which grades liquid by a body moved by forces only once that liquid touches it (fluid_adapt.c)
-	uint32_t touched;
+	// Whether the size pass grades the liquid by this body: one moved by forces that liquid has reached since it was
+	// last out of the gather (fluid_adapt.c)
+	bool grades;
 	// Where the body is at the start of the step, and where its shapes start in b2fFluid::bodyShapes, for finding
 	// patches
 	b2WorldTransform transform;
@@ -744,6 +744,10 @@ struct b2fFluid
 	// Where each body of the world is in bodies, by its index in the world; good only where that entry is below
 	// the count of bodies and its body has this index, so it needs no clearing between steps
 	b2Array( int ) bodyOfIndex;
+	// For each body of the world, by its index in the world, two entries: the size pass's serial when it last graded
+	// liquid by the body, and the body's generation plus one then, zero for none (fluid_adapt.c)
+	b2Array( int ) gradedBodies;
+	int gradeSerial;
 	// What each chunk of particles gives each body in a substep, B2F_CHUNK_COUNT times the bodies, summed afterwards
 	b2Array( b2fReaction ) reactions;
 	b2Array( b2fPatch ) patches;
