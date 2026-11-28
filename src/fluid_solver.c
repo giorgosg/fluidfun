@@ -251,6 +251,22 @@ static void UniformAccumulate( b2fFluid* f, int start, int end )
 	}
 }
 
+// Whether an awake neighbour is faster than B2F_WAKE_SPEED, by the velocity it ended its last substep with. PredictTask
+// has added this substep's gravity to its velocity already: h g, 0.041 m/s at 60 Hz and 4 substeps, 0.082 at 2, which
+// read as speed let still liquid ringing in place at a few cm/s wake its asleep neighbours, which fell asleep again, as
+// long as a pool stood (findings 78, 83). One woken in this substep by a body it touches (ContactTask) was not
+// predicted, and still holds the zero velocity it slept with.
+static inline bool FastNeighbour( const b2fFluid* f, int j, float fast2 )
+{
+	if ( f->asleep[j] != 0 || ( f->vx[j] == 0.0f && f->vy[j] == 0.0f ) )
+	{
+		return false;
+	}
+	float g = f->h * f->liquids[f->liquid[j]].def.gravityScale;
+	float vx = f->vx[j] - g * f->worldGravity.x, vy = f->vy[j] - g * f->worldGravity.y;
+	return vx * vx + vy * vy > fast2;
+}
+
 // Whether a shell particle, asleep beside awake liquid or against a shape, should wake: its density has moved from what
 // it was in its first substep asleep, or an awake neighbour within reach is fast (fluid_sleep.c)
 static bool ShellWakes( b2fFluid* f, int i, const b2fPair* pairs )
@@ -273,7 +289,7 @@ static bool ShellWakes( b2fFluid* f, int i, const b2fPair* pairs )
 		for ( int p = 0; p < n; ++p )
 		{
 			int j = pairs[p].j;
-			if ( f->asleep[j] == 0 && f->vx[j] * f->vx[j] + f->vy[j] * f->vy[j] > fast2 )
+			if ( FastNeighbour( f, j, fast2 ) )
 			{
 				return true;
 			}
@@ -284,7 +300,7 @@ static bool ShellWakes( b2fFluid* f, int i, const b2fPair* pairs )
 	// Too many to keep: any in the window counts
 	FOR_NEIGHBOURS( f, i, j )
 	{
-		if ( f->asleep[j] == 0 && f->vx[j] * f->vx[j] + f->vy[j] * f->vy[j] > fast2 )
+		if ( FastNeighbour( f, j, fast2 ) )
 		{
 			return true;
 		}

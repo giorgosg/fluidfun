@@ -177,10 +177,11 @@ static inline float b2fLatticeSize( float size )
 // in the first substep of a step those against a shape, are the shell, which works out its density for its awake
 // neighbours and to see whether it should wake; the rest skip the substep. The shell wakes when
 // that density has moved this share of rest density from what it was in its first substep asleep, or when an awake
-// neighbour is faster than B2F_WAKE_SPEED.
+// neighbour ended its last substep faster than B2F_WAKE_SPEED. That is the sleep speed, though a raw speed against a
+// smoothed one: 0.02 let still pools ring their neighbours awake, and 0.05 lagged a stir (findings 83).
 #define B2F_SLEEP_SPEED ( 0.03f * b2_lengthUnitsPerMeter )
 #define B2F_CALM_TIME 0.1f
-#define B2F_WAKE_SPEED ( 0.05f * b2_lengthUnitsPerMeter )
+#define B2F_WAKE_SPEED ( 0.03f * b2_lengthUnitsPerMeter )
 #define B2F_WAKE_DENSITY 0.02f
 
 // A particle asleep has B2F_ASLEEP set, with B2F_ASLEEP_SHAPE once it has been against a shape. For the substep after
