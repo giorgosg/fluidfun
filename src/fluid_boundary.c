@@ -1146,10 +1146,13 @@ static void CollideTask( int start, int end, int worker, void* context )
 				// A small particle keeps only half its size from a surface, so a fast one can pass a segment or a thin
 				// capsule within one substep and come out behind it, where the push would carry it on through. If its
 				// path this substep cuts the segment, or the capsule's core, it goes back to the side it came from. A
-				// chain segment collides on its right side only, so only a path from there counts.
+				// chain segment collides on its right side only, so only a path from there counts. The path is taken
+				// in the shape's frame: from where the particle was, against the body where it was then, to where the
+				// particle is, against the body now. Both against the body now, a segment moving more than the margin a
+				// substep seemed to be crossed by every particle it pushed ahead of it.
 				if ( s->type == b2_segmentShape || s->type == b2_chainSegmentShape || s->type == b2_capsuleShape )
 				{
-					b2Vec2 before = b2InvRotateVector( body->motion.rotation, b2SubPos( f->prev[i], body->origin ) );
+					b2Vec2 before = b2InvRotateVector( body->startRotation, b2SubPos( f->prev[i], body->startOrigin ) );
 					b2Vec2 edge = b2Sub( s->p2, s->p1 );
 					float sideBefore = b2Cross( b2Sub( before, s->p1 ), edge ), sideNow = b2Cross( b2Sub( local, s->p1 ), edge );
 					float length2 = b2Dot( edge, edge );
@@ -1173,10 +1176,10 @@ static void CollideTask( int start, int end, int worker, void* context )
 				// A polygon thinner than a particle spacing: a fast particle can land past its middle, where the
 				// nearest face is the far one, or pass it whole. If its path this substep entered through a face other
 				// than the one the distance finds, or the distance finds none, it goes back out of the face it came in
-				// by.
+				// by. The path is taken in the shape's frame as for a segment.
 				if ( s->type == b2_polygonShape && s->thin )
 				{
-					b2Vec2 before = b2InvRotateVector( body->motion.rotation, b2SubPos( f->prev[i], body->origin ) );
+					b2Vec2 before = b2InvRotateVector( body->startRotation, b2SubPos( f->prev[i], body->startOrigin ) );
 					const b2Polygon* polygon = &s->polygon;
 					float earliest = 2.0f, entryDistance = 0.0f;
 					b2Vec2 entryNormal = b2Vec2_zero;
@@ -1560,6 +1563,11 @@ void b2fUpdateBodies( b2fFluid* f )
 	for ( int i = 0; i < f->bodies.count; ++i )
 	{
 		b2fBody* body = f->bodies.data + i;
+
+		// Where the last substep left the body, or in the first, where the step starts it
+		bool first = f->stepSubSteps <= 1;
+		body->startOrigin = first ? body->transform.p : body->origin;
+		body->startRotation = first ? body->transform.q : body->motion.rotation;
 		ReadMotion( f->world, body );
 		body->solverDelta = body->awake ? b2Sub( body->motion.linearVelocity, body->lastVelocity ) : b2Vec2_zero;
 		body->solverAngularDelta = body->awake ? body->motion.angularVelocity - body->lastAngularVelocity : 0.0f;
@@ -1591,6 +1599,8 @@ void b2fHoldBodies( b2fFluid* f )
 		body->origin = transform.p;
 		body->center = b2OffsetPos( transform.p, b2RotateVector( transform.q, localCenter ) );
 		body->motion.center = body->center;
+		body->startOrigin = body->origin;
+		body->startRotation = transform.q;
 		body->awake = false;
 		body->sharing = false;
 		body->solverDelta = b2Vec2_zero;
