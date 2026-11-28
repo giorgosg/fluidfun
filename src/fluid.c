@@ -155,6 +155,39 @@ static bool IsValidLiquidDef( const b2LiquidDef* def )
 	return true;
 }
 
+// The per-particle arrays start at different offsets in a 4 KB page. The L1 data cache picks a set by address bits
+// 6-11, the offset in a page, and glibc gives each allocation over its mmap threshold a mapping of its own starting at
+// byte 64 of a page, so in a fluid made with room for more than 32,768 particles every array would have particle i
+// in the same set. The sort and the predict pass touch some tens of arrays at a particle, more than the cache's
+// ways, and evicted each other's lines: 2.6 times the L1 misses and steps 8-14% slower (findings 76). So each array
+// is made a page larger and starts one cache line further into a page than the fluid's previous array, wrapping
+// after 64; the line before it holds the start of its block, for freeing. An allocator that starts every large block
+// at one offset in a page would do the same as glibc, and this lays the arrays out the same way whatever it does.
+static void* AllocArray( b2fFluid* f, size_t size )
+{
+	char* block = b2Alloc( size + B2F_PAGE );
+	uintptr_t offset = (uintptr_t)( f->arraysMade++ % ( B2F_PAGE / B2_ALIGNMENT ) ) * B2_ALIGNMENT;
+	uintptr_t first = (uintptr_t)block + B2_ALIGNMENT;
+	char* array = block + B2_ALIGNMENT + ( ( offset - first ) & ( B2F_PAGE - 1 ) );
+	( (char**)array )[-1] = block;
+	return array;
+}
+
+static void* AllocArrayZero( b2fFluid* f, size_t size )
+{
+	void* array = AllocArray( f, size );
+	memset( array, 0, size );
+	return array;
+}
+
+static void FreeArray( void* array, size_t size )
+{
+	if ( array != NULL )
+	{
+		b2Free( ( (char**)array )[-1], size + B2F_PAGE );
+	}
+}
+
 // The id table b2fRelaxSprings fills: a power of two at least twice the room for particles
 static size_t IdMapSlots( int capacity )
 {
@@ -173,15 +206,15 @@ void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs )
 	size_t n = (size_t)f->capacity + 1;
 	if ( adapt && f->adaptMass == NULL )
 	{
-#define B2F_ALLOC_FIELD( type, name ) f->name = b2AllocZero( n * sizeof( type ) );
+#define B2F_ALLOC_FIELD( type, name ) f->name = AllocArrayZero( f, n * sizeof( type ) );
 		B2F_CARRIED_FIELDS( B2F_ALLOC_FIELD )
 		B2F_ADAPT_FIELDS( B2F_ALLOC_FIELD )
 #undef B2F_ALLOC_FIELD
 	}
 	if ( speed && f->speedMemory == NULL )
 	{
-#define B2F_ALLOC_FIELD( type, name ) f->name = b2AllocZero( n * sizeof( type ) );
-#define B2F_ALLOC_SORTED( type, name ) f->sorted.name = b2AllocZero( n * sizeof( type ) );
+#define B2F_ALLOC_FIELD( type, name ) f->name = AllocArrayZero( f, n * sizeof( type ) );
+#define B2F_ALLOC_SORTED( type, name ) f->sorted.name = AllocArrayZero( f, n * sizeof( type ) );
 		B2F_SPEED_FIELDS( B2F_ALLOC_FIELD )
 		B2F_SPEED_FIELDS( B2F_ALLOC_SORTED )
 #undef B2F_ALLOC_FIELD
@@ -191,17 +224,17 @@ void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs )
 	// The spring table and its scratch are arrays of their own, which grow with the springs
 	if ( springs && f->springFormed == NULL )
 	{
-#define B2F_ALLOC_FIELD( type, name ) f->name = b2AllocZero( n * sizeof( type ) );
-#define B2F_ALLOC_SORTED( type, name ) f->sorted.name = b2AllocZero( n * sizeof( type ) );
+#define B2F_ALLOC_FIELD( type, name ) f->name = AllocArrayZero( f, n * sizeof( type ) );
+#define B2F_ALLOC_SORTED( type, name ) f->sorted.name = AllocArrayZero( f, n * sizeof( type ) );
 		B2F_SPRING_FIELDS( B2F_ALLOC_FIELD )
 		B2F_SPRING_FIELDS( B2F_ALLOC_SORTED )
 #undef B2F_ALLOC_FIELD
 #undef B2F_ALLOC_SORTED
-		f->springCount = b2Alloc( n * sizeof( unsigned char ) );
-		f->springOffers = b2Alloc( n * sizeof( uint32_t ) );
+		f->springCount = AllocArray( f, n * sizeof( unsigned char ) );
+		f->springOffers = AllocArray( f, n * sizeof( uint32_t ) );
 		f->idMap = b2Alloc( IdMapSlots( f->capacity ) * sizeof( b2fIdSlot ) );
-		f->springParent = b2Alloc( n * sizeof( int ) );
-		f->springGroup = b2Alloc( n * sizeof( unsigned char ) );
+		f->springParent = AllocArray( f, n * sizeof( int ) );
+		f->springGroup = AllocArray( f, n * sizeof( unsigned char ) );
 	}
 }
 
@@ -381,14 +414,14 @@ b2fFluid* b2fMakeFluid( b2World* world, const b2FluidDef* def, int capacity )
 	f->springAsleep = -1;
 
 	size_t n = (size_t)f->capacity + 1;
-#define B2F_ALLOC_FIELD( type, name ) f->name = b2AllocZero( n * sizeof( type ) );
-#define B2F_ALLOC_SORTED( type, name ) f->sorted.name = b2AllocZero( n * sizeof( type ) );
+#define B2F_ALLOC_FIELD( type, name ) f->name = AllocArrayZero( f, n * sizeof( type ) );
+#define B2F_ALLOC_SORTED( type, name ) f->sorted.name = AllocArrayZero( f, n * sizeof( type ) );
 	B2F_PARTICLE_FIELDS( B2F_ALLOC_FIELD )
 	B2F_PARTICLE_FIELDS( B2F_ALLOC_SORTED )
 	B2F_WORK_FIELDS( B2F_ALLOC_FIELD )
 #undef B2F_ALLOC_FIELD
 #undef B2F_ALLOC_SORTED
-	f->contacts = b2AllocZero( n * B2F_CONTACTS_PER_PARTICLE * sizeof( b2fContact ) );
+	f->contacts = AllocArrayZero( f, n * B2F_CONTACTS_PER_PARTICLE * sizeof( b2fContact ) );
 	f->marked = b2CreateBitSet( (uint32_t)n );
 	f->axisBits[0] = b2CreateBitSet( 1024 );
 	f->axisBits[1] = b2CreateBitSet( 1024 );
@@ -413,8 +446,8 @@ void b2DestroyFluid( b2FluidId fluidId )
 void b2FreeFluid( b2fFluid* f )
 {
 	size_t n = (size_t)f->capacity + 1;
-#define B2F_FREE_FIELD( type, name ) b2Free( f->name, n * sizeof( type ) );
-#define B2F_FREE_SORTED( type, name ) b2Free( f->sorted.name, n * sizeof( type ) );
+#define B2F_FREE_FIELD( type, name ) FreeArray( f->name, n * sizeof( type ) );
+#define B2F_FREE_SORTED( type, name ) FreeArray( f->sorted.name, n * sizeof( type ) );
 	B2F_PARTICLE_FIELDS( B2F_FREE_FIELD )
 	B2F_PARTICLE_FIELDS( B2F_FREE_SORTED )
 	B2F_WORK_FIELDS( B2F_FREE_FIELD )
@@ -435,15 +468,15 @@ void b2FreeFluid( b2fFluid* f )
 	}
 #undef B2F_FREE_FIELD
 #undef B2F_FREE_SORTED
-	b2Free( f->contacts, n * B2F_CONTACTS_PER_PARTICLE * sizeof( b2fContact ) );
+	FreeArray( f->contacts, n * B2F_CONTACTS_PER_PARTICLE * sizeof( b2fContact ) );
 	b2DestroyBitSet( &f->marked );
 	if ( f->springFormed != NULL )
 	{
-		b2Free( f->springCount, n * sizeof( unsigned char ) );
-		b2Free( f->springOffers, n * sizeof( uint32_t ) );
+		FreeArray( f->springCount, n * sizeof( unsigned char ) );
+		FreeArray( f->springOffers, n * sizeof( uint32_t ) );
 		b2Free( f->idMap, IdMapSlots( f->capacity ) * sizeof( b2fIdSlot ) );
-		b2Free( f->springParent, n * sizeof( int ) );
-		b2Free( f->springGroup, n * sizeof( unsigned char ) );
+		FreeArray( f->springParent, n * sizeof( int ) );
+		FreeArray( f->springGroup, n * sizeof( unsigned char ) );
 	}
 	b2Array_Destroy( f->springs );
 	b2Array_Destroy( f->springWork );
@@ -569,9 +602,11 @@ int b2Fluid_GetCapacity( b2FluidId fluidId )
 }
 
 // Resizes an array of count + 1 values to newCount + 1, zeroing the new part when the array started zeroed
-static void* Resize( void* array, int count, int newCount, size_t size, bool zero )
+static void* Resize( b2fFluid* f, void* array, int count, int newCount, size_t size, bool zero )
 {
-	char* p = b2GrowAlloc( array, ( (size_t)count + 1 ) * size, ( (size_t)newCount + 1 ) * size );
+	char* p = AllocArray( f, ( (size_t)newCount + 1 ) * size );
+	memcpy( p, array, ( (size_t)count + 1 ) * size );
+	FreeArray( array, ( (size_t)count + 1 ) * size );
 	if ( zero )
 	{
 		memset( p + ( (size_t)count + 1 ) * size, 0, (size_t)( newCount - count ) * size );
@@ -600,8 +635,8 @@ bool b2fGrow( b2fFluid* f, int needed )
 	}
 	int old = f->capacity, capacity = grown < f->def.maxCapacity ? (int)grown : f->def.maxCapacity;
 
-#define B2F_GROW_FIELD( type, name ) f->name = Resize( f->name, old, capacity, sizeof( type ), true );
-#define B2F_GROW_SORTED( type, name ) f->sorted.name = Resize( f->sorted.name, old, capacity, sizeof( type ), true );
+#define B2F_GROW_FIELD( type, name ) f->name = Resize( f, f->name, old, capacity, sizeof( type ), true );
+#define B2F_GROW_SORTED( type, name ) f->sorted.name = Resize( f, f->sorted.name, old, capacity, sizeof( type ), true );
 	B2F_PARTICLE_FIELDS( B2F_GROW_FIELD )
 	B2F_PARTICLE_FIELDS( B2F_GROW_SORTED )
 	B2F_WORK_FIELDS( B2F_GROW_FIELD )
@@ -623,18 +658,18 @@ bool b2fGrow( b2fFluid* f, int needed )
 	}
 #undef B2F_GROW_FIELD
 #undef B2F_GROW_SORTED
-	f->contacts = Resize( f->contacts, old, capacity, B2F_CONTACTS_PER_PARTICLE * sizeof( b2fContact ), true );
+	f->contacts = Resize( f, f->contacts, old, capacity, B2F_CONTACTS_PER_PARTICLE * sizeof( b2fContact ), true );
 
 	// The spring arrays per particle, made once some liquid has springs, and the id table, which is cleared before each
 	// use. The spring table goes by springs, not particles, and grows by itself.
 	if ( f->springFormed != NULL )
 	{
-		f->springCount = Resize( f->springCount, old, capacity, sizeof( unsigned char ), false );
-		f->springOffers = Resize( f->springOffers, old, capacity, sizeof( uint32_t ), false );
+		f->springCount = Resize( f, f->springCount, old, capacity, sizeof( unsigned char ), false );
+		f->springOffers = Resize( f, f->springOffers, old, capacity, sizeof( uint32_t ), false );
 		b2Free( f->idMap, IdMapSlots( old ) * sizeof( b2fIdSlot ) );
 		f->idMap = b2Alloc( IdMapSlots( capacity ) * sizeof( b2fIdSlot ) );
-		f->springParent = Resize( f->springParent, old, capacity, sizeof( int ), false );
-		f->springGroup = Resize( f->springGroup, old, capacity, sizeof( unsigned char ), false );
+		f->springParent = Resize( f, f->springParent, old, capacity, sizeof( int ), false );
+		f->springGroup = Resize( f, f->springGroup, old, capacity, sizeof( unsigned char ), false );
 	}
 
 	f->capacity = capacity;

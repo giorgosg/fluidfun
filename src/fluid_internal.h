@@ -102,6 +102,9 @@ static inline float b2fLatticeSize( float size )
 
 #define B2F_WALL_TABLE_SIZE 128
 
+// A page of the L1 data cache's indexing: its sets are picked by address bits 6-11, the offset in 4 KB
+#define B2F_PAGE 4096
+
 // Blocks of this many grid cells a side, as a power of two, carry the largest particle size near them, and the
 // shapes whose bounds overlap them
 #define B2F_BLOCK_SHIFT 2
@@ -663,6 +666,9 @@ struct b2fFluid
 	B2F_CARRIED_FIELDS( B2F_DECLARE_FIELD )
 	B2F_ADAPT_FIELDS( B2F_DECLARE_FIELD )
 	b2fContact* contacts;
+	// How many per-particle arrays the fluid has made, which sets where in a page the next one starts (fluid.c,
+	// AllocArray). Each is allocated B2F_PAGE bytes larger than it holds, for that.
+	unsigned arraysMade;
 
 	// Every spring, once for its pair (b2fSpring), in the order they formed. Only the spring pass removes springs, and
 	// only the pass that forms them adds them, both on one thread, so the order does not depend on worker count.
