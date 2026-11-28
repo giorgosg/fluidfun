@@ -612,13 +612,14 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 
 	// Depth goes by the liquid a particle's liquid pushes on: liquid it passes through neither holds it up nor makes an
 	// interface with it, so with liquids that pass through each other the boxes are measured once for each set of
-	// liquids that push on the same liquids, counting those alone
+	// liquids that push on the same liquids, counting those alone. With no liquid adaptive any more, only leftover
+	// sizes, every particle aims at the finest size whatever its depth, so none is measured.
 	uint64_t ticks = b2GetTicks();
-	if ( f->liquidsFiltered == false )
+	if ( f->adaptiveLiquids && f->liquidsFiltered == false )
 	{
 		MeasureDepth( f, deepest, perMetre, wantFlow, UINT32_MAX, UINT32_MAX, settle );
 	}
-	else
+	else if ( f->adaptiveLiquids )
 	{
 		uint32_t done = 0;
 		for ( int l = 0; l < f->liquidCount; ++l )
@@ -951,6 +952,11 @@ bool b2fAdaptSizes( b2fFluid* f )
 	}
 
 	ChangeSizes( f, f->stepTime, false );
+	// Once a liquid set to uniform sizes at run time has none left at other sizes, the uniform passes take over again
+	if ( f->adaptiveLiquids == false && b2fHasGradedSizes( f ) == false )
+	{
+		f->adaptive = false;
+	}
 	return true;
 }
 

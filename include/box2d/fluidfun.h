@@ -43,7 +43,9 @@ typedef struct b2LiquidTuning
 	/// Spacing of the coarsest particles over the fluid's particleSpacing, which is the finest. One keeps this liquid
 	/// fine everywhere. Particles are fine at the surface and coarser with depth, growing more gently away from a
 	/// moving body than from anything else, and they split and merge as they move.
-	/// Merges only join particles of the same liquid.
+	/// Merges only join particles of the same liquid. Set to one at run time, particles over adaptiveLimit times
+	/// the finest mass split into finer ones in the next steps and the rest keep their sizes, so the liquid stays a
+	/// little coarser, and slower to step, than one started fine.
 	float adaptiveRatio;
 	/// Particles moving at this speed stay fine. They turn fine quickly and relax slowly. Zero turns this off.
 	float adaptiveSpeed;
