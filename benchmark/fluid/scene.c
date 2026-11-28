@@ -385,13 +385,6 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 {
 	switch ( type )
 	{
-		case lab_tank:
-			// Water's old cohesion. At 0, the default, the dam break sloshes longer and two light crates that end side by
-			// side rock for minutes, so the tank never sleeps; at 0.04 it is all asleep by 32-50 s, but crates float
-			// higher than Archimedes says (findings sections 80 and 90)
-			def->liquid.cohesion = 0.04f;
-			break;
-
 		case lab_tap:
 			// Thick enough that the stream breaks into drops. From about 0.15 the liquid holds in the nozzle like a gel.
 			def->liquid.cohesion = 0.1f;
