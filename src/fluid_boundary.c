@@ -242,7 +242,9 @@ static inline int BinOf( const b2fShapeBins* bins, b2fCoord x, b2fCoord y )
 
 // Sorts the shapes into the bins, whose grid the caller has set, by the bounds in the shapes: every shape, or only
 // those of bodies forces do not move. A counting sort over the shapes in order, so each square lists its shapes in
-// order.
+// order, those of bodies forces move before the rest. CollideTask pushes a particle out of them in that order, so a
+// fixed shape has the last word: a crate resting on a chain pushed the liquid pinched under it behind the chain, after
+// the chain had pushed it back, and from behind a one-sided chain nothing brought it back.
 static void FillBins( b2fFluid* f, b2fShapeBins* bins, bool fixedOnly )
 {
 	int squares = bins->width * bins->height;
@@ -275,20 +277,23 @@ static void FillBins( b2fFluid* f, b2fShapeBins* bins, bool fixedOnly )
 	{
 		bins->start.data[q + 1] += bins->start.data[q];
 	}
-	for ( int si = 0; si < f->shapes.count; ++si )
+	for ( int pass = fixedOnly ? 1 : 0; pass < 2; ++pass )
 	{
-		const b2fShape* s = f->shapes.data + si;
-		if ( fixedOnly && f->bodies.data[s->bodyIndex].adheres == false )
+		for ( int si = 0; si < f->shapes.count; ++si )
 		{
-			continue;
-		}
-		int x0 = BinX( bins, s->minX ), x1 = BinX( bins, s->maxX );
-		int y0 = BinY( bins, s->minY ), y1 = BinY( bins, s->maxY );
-		for ( int y = y0; y <= y1; ++y )
-		{
-			for ( int x = x0; x <= x1; ++x )
+			const b2fShape* s = f->shapes.data + si;
+			if ( f->bodies.data[s->bodyIndex].adheres != ( pass == 1 ) )
 			{
-				bins->shapes.data[bins->start.data[y * bins->width + x]++] = si;
+				continue;
+			}
+			int x0 = BinX( bins, s->minX ), x1 = BinX( bins, s->maxX );
+			int y0 = BinY( bins, s->minY ), y1 = BinY( bins, s->maxY );
+			for ( int y = y0; y <= y1; ++y )
+			{
+				for ( int x = x0; x <= x1; ++x )
+				{
+					bins->shapes.data[bins->start.data[y * bins->width + x]++] = si;
+				}
 			}
 		}
 	}
@@ -814,13 +819,14 @@ bool b2fShapeDistance( const b2fShape* s, b2Vec2 p, float* distance, b2Vec2* nor
 
 		case b2_chainSegmentShape:
 		{
-			// Chains collide on their right side only
+			// Chains collide on their right side only, so a point on one is pushed out of that side
 			b2Vec2 e = b2Sub( s->p2, s->p1 );
 			if ( b2Cross( b2Sub( p, s->p1 ), e ) < 0.0f )
 			{
 				return false;
 			}
 			SegmentDistance( p, s->p1, s->p2, distance, normal );
+			*normal = *distance > 1e-7f ? *normal : b2RightPerp( b2Normalize( e ) );
 			return true;
 		}
 
