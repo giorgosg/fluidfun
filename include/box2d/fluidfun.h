@@ -43,7 +43,8 @@ typedef struct b2LiquidTuning
 	/// Spacing of the coarsest particles over the fluid's particleSpacing, which is the finest. One keeps this liquid
 	/// fine everywhere. Particles are fine at the surface and coarser with depth, growing more gently away from a
 	/// moving body than from anything else, and they split and merge as they move.
-	/// Merges only join particles of the same liquid.
+	/// Merges only join particles of the same liquid. Best set when the liquid is made: see b2Liquid_SetDef for a change
+	/// at run time.
 	float adaptiveRatio;
 	/// Particles moving at this speed stay fine. They turn fine quickly and relax slowly. Zero turns this off.
 	float adaptiveSpeed;
@@ -263,7 +264,10 @@ B2_API void b2DestroyLiquid( b2LiquidId liquidId );
 /// Whether the id names a liquid that still exists
 B2_API bool b2Liquid_IsValid( b2LiquidId liquidId );
 
-/// Change a liquid's settings between steps
+/// Change a liquid's settings between steps. A change of adaptiveRatio regrades liquid that is already there, all at
+/// once, and a settled pool bounces for many seconds. Set to one, particles over adaptiveLimit times the finest mass
+/// split into finer ones and the rest keep their sizes. Once any liquid has had adaptive sizes, the fluid steps with
+/// the slower passes that read each particle's size until it is made again. For a clean change, make the liquid again.
 B2_API void b2Liquid_SetDef( b2LiquidId liquidId, const b2LiquidDef* def );
 B2_API b2LiquidDef b2Liquid_GetDef( b2LiquidId liquidId );
 

@@ -594,12 +594,14 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			.baseMass = fineArea * ratio * ratio,
 			.ratio = ratio,
 			.reach = reach,
-			.fastSpeed = def->tuning.adaptiveSpeed,
+			// At uniform sizes every target is the finest, so neither the flow nor the squeeze is read: with no liquid
+			// adaptive the boxes that measure them are skipped, and adaptFlow is another particle's from an earlier step
+			.fastSpeed = ratio > 1.0f ? def->tuning.adaptiveSpeed : 0.0f,
 			.tolerance = def->tuning.adaptiveTolerance,
 			.limit = def->tuning.adaptiveLimit,
 			.rate = def->tuning.adaptiveRate,
 			.safeScale = fineArea * 2.0f * g * f->h * f->h / ( B2F_DEPTH_LIMIT_SCALE * def->tuning.stiffness * spacing * spacing ),
-			.depthLimit = def->tuning.adaptiveDepthLimit,
+			.depthLimit = ratio > 1.0f && def->tuning.adaptiveDepthLimit,
 		};
 		perMetre[l] = B2F_SQUEEZE_SLOPE * g * f->h * f->h / ( def->tuning.stiffness * spacing * spacing );
 		// A liquid with no reach, weightless and with no adaptiveDepth, stays fine and needs no boxes
@@ -612,13 +614,14 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 
 	// Depth goes by the liquid a particle's liquid pushes on: liquid it passes through neither holds it up nor makes an
 	// interface with it, so with liquids that pass through each other the boxes are measured once for each set of
-	// liquids that push on the same liquids, counting those alone
+	// liquids that push on the same liquids, counting those alone. With no liquid adaptive any more, only leftover
+	// sizes, every particle aims at the finest size whatever its depth, so none is measured.
 	uint64_t ticks = b2GetTicks();
-	if ( f->liquidsFiltered == false )
+	if ( f->adaptiveLiquids && f->liquidsFiltered == false )
 	{
 		MeasureDepth( f, deepest, perMetre, wantFlow, UINT32_MAX, UINT32_MAX, settle );
 	}
-	else
+	else if ( f->adaptiveLiquids )
 	{
 		uint32_t done = 0;
 		for ( int l = 0; l < f->liquidCount; ++l )

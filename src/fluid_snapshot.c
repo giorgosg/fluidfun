@@ -7,7 +7,8 @@
 // - The def and the derived lengths: def written, spacing, radius, cellSize, fineArea, restDensity and wallTable
 //   rebuilt from it by b2fMakeFluid, as b2CreateFluid builds them.
 // - Liquids and emitters, whole, and the cohesion between liquids; the pair table, liquidSees, liveLiquids,
-//   liquidsFiltered, adaptive and springy rebuilt by b2fUpdateLiquids from them.
+//   liquidsFiltered, adaptive and springy rebuilt by b2fUpdateLiquids from them, adaptive with whether the
+//   adaptive arrays were made.
 // - Each particle's position, velocity, size, density, id and liquid, its sleep time, smoothed velocity (or density
 //   to wake by) and whether it is asleep, its speedMemory and springFormed where those arrays have been made, in the
 //   fluid's order, which the next sort keeps within a cell. prev is set at the start of every substep before anything
@@ -284,8 +285,9 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 		b2fClearFluidState( world );
 		return false;
 	}
-	b2fUpdateLiquids( f );
+	// The arrays first, since whether the adaptive ones were made decides the passes (b2fUpdateLiquids)
 	b2fAllocateOptional( f, made[0] != 0, made[1] != 0, made[2] != 0 );
+	b2fUpdateLiquids( f );
 
 	size_t n = (size_t)count;
 	f->count = count;

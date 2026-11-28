@@ -279,7 +279,15 @@ void b2fUpdateLiquids( b2fFluid* f )
 		}
 	}
 
-	b2fAllocateOptional( f, f->adaptive, fastSpeed, f->springy );
+	// Once some liquid has had adaptive sizes the fluid keeps the passes that read each particle's size, and the size
+	// pass, until it is made again. A liquid given uniform sizes at run time, as the samples' Adaptive ratio slider
+	// did, leaves its particles at the sizes they were graded to: read as the finest by the uniform passes, a 10 m pool
+	// of them lay 1.3 m deep. With every target at the finest, the size pass splits those over adaptiveLimit times its
+	// mass, and the rest keep their sizes. Whether the optional arrays have been made is in a snapshot, so a restored
+	// fluid runs the same passes.
+	f->adaptiveLiquids = f->adaptive;
+	b2fAllocateOptional( f, f->adaptiveLiquids, fastSpeed, f->springy );
+	f->adaptive = f->adaptiveLiquids || f->adaptMass != NULL;
 	// With no liquid that has springs, no spring is worked out, so none is kept to come back if one is given springs
 	// again
 	if ( f->springy == false )

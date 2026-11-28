@@ -635,7 +635,10 @@ struct b2fFluid
 
 	b2fLiquid liquids[B2F_MAX_LIQUIDS];
 	int liquidCount;
-	bool adaptive;	 // some liquid has adaptive sizes
+	// Whether the passes read each particle's size and the size pass runs: from the first time some liquid has adaptive
+	// sizes until the fluid is made again (b2fUpdateLiquids)
+	bool adaptive;
+	bool adaptiveLiquids;	 // some live liquid has adaptive sizes
 	// A bit for each live liquid with springs, whose particles fall asleep and wake with all those their springs join
 	// them to (b2fSpringGroups)
 	uint32_t springLiquids;
