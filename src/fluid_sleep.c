@@ -29,9 +29,11 @@
 //   Shell particles find their contacts and work out their density and pressure, which their awake neighbours read,
 //   and the size pass sizes them; the other asleep particles skip all of it, and find their contacts only in the
 //   first substep of a step, which is when shapes can have changed under them. A shell particle wakes at the end of the substep if its density has moved
-//   B2F_WAKE_DENSITY of rest from what it was in its first substep asleep, or if an awake neighbour is faster than
-//   B2F_WAKE_SPEED in this substep, as Goswami wakes the neighbours of fast particles; smoothed, the speed lagged a
-//   splash so far that a third of a pool slept on through the waves of a crate dropped into it. The density test catches what speed
+//   B2F_WAKE_DENSITY of rest from what it was in its first substep asleep, or if an awake neighbour ended its last
+//   substep faster than B2F_WAKE_SPEED, as Goswami wakes the neighbours of fast particles; smoothed, the speed lagged a
+//   splash so far that a third of a pool slept on through the waves of a crate dropped into it. Its velocity then
+//   holds this substep's gravity too, which the test leaves out: with it, still liquid ringing in place woke its
+//   neighbours for as long as a pool stood (findings 83). The density test catches what speed
 //   does not: liquid draining slowly away from a sleeping region, a shape taken away from under it, or a body
 //   pressing into it.
 // - Calls that move, add or remove liquid wake what they touch (fluid.c, fluid_push.c, fluid_spawn.c), and a change
