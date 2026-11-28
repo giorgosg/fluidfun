@@ -594,12 +594,14 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			.baseMass = fineArea * ratio * ratio,
 			.ratio = ratio,
 			.reach = reach,
-			.fastSpeed = def->tuning.adaptiveSpeed,
+			// At uniform sizes every target is the finest, so neither the flow nor the squeeze is read: with no liquid
+			// adaptive the boxes that measure them are skipped, and adaptFlow is another particle's from an earlier step
+			.fastSpeed = ratio > 1.0f ? def->tuning.adaptiveSpeed : 0.0f,
 			.tolerance = def->tuning.adaptiveTolerance,
 			.limit = def->tuning.adaptiveLimit,
 			.rate = def->tuning.adaptiveRate,
 			.safeScale = fineArea * 2.0f * g * f->h * f->h / ( B2F_DEPTH_LIMIT_SCALE * def->tuning.stiffness * spacing * spacing ),
-			.depthLimit = def->tuning.adaptiveDepthLimit,
+			.depthLimit = ratio > 1.0f && def->tuning.adaptiveDepthLimit,
 		};
 		perMetre[l] = B2F_SQUEEZE_SLOPE * g * f->h * f->h / ( def->tuning.stiffness * spacing * spacing );
 		// A liquid with no reach, weightless and with no adaptiveDepth, stays fine and needs no boxes
@@ -952,11 +954,6 @@ bool b2fAdaptSizes( b2fFluid* f )
 	}
 
 	ChangeSizes( f, f->stepTime, false );
-	// Once a liquid set to uniform sizes at run time has none left at other sizes, the uniform passes take over again
-	if ( f->adaptiveLiquids == false && b2fHasGradedSizes( f ) == false )
-	{
-		f->adaptive = false;
-	}
 	return true;
 }
 

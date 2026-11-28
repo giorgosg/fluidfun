@@ -763,11 +763,22 @@ void b2fFileAsleep( b2fFluid* f, b2SubStepContext* context )
 		return;
 	}
 
+	// Room for the largest awake particle too, which a ratio lowered at run time leaves larger than its ratio allows
+	float room = LargestPossible( f );
 	for ( int i = 0, a = 0, k = awake; i < n; ++i )
 	{
-		f->order[f->asleep[i] == 0 ? a++ : k++] = i;
+		if ( f->asleep[i] == 0 )
+		{
+			float size = f->adaptive ? b2fLatticeSize( f->size[i] ) : 0.0f;
+			room = size > room ? size : room;
+			f->order[a++] = i;
+		}
+		else
+		{
+			f->order[k++] = i;
+		}
 	}
-	BuildGrid( f, &f->sleepGrid, f->order, awake, n, LargestPossible( f ) );
+	BuildGrid( f, &f->sleepGrid, f->order, awake, n, room );
 	f->filePending = true;
 }
 

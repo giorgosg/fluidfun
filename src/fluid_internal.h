@@ -635,8 +635,8 @@ struct b2fFluid
 
 	b2fLiquid liquids[B2F_MAX_LIQUIDS];
 	int liquidCount;
-	// Whether the passes read each particle's size and the size pass runs: while some liquid has adaptive sizes, and
-	// after that while particles are left at sizes other than the finest (b2fUpdateLiquids)
+	// Whether the passes read each particle's size and the size pass runs: from the first time some liquid has adaptive
+	// sizes until the fluid is made again (b2fUpdateLiquids)
 	bool adaptive;
 	bool adaptiveLiquids;	 // some live liquid has adaptive sizes
 	// A bit for each live liquid with springs, whose particles fall asleep and wake with all those their springs join
@@ -881,8 +881,6 @@ b2fFluid* b2fGetFluid( b2FluidId fluidId );
 b2fFluid* b2fMakeFluid( struct b2World* world, const b2FluidDef* def, int capacity );
 // Rebuilds what the passes read from the liquids' settings
 void b2fUpdateLiquids( b2fFluid* f );
-// Whether some particle is at a size other than the finest
-bool b2fHasGradedSizes( const b2fFluid* f );
 // Springs find their partners by id in a table of where each id is this substep (b2fBuildIdMap). The slot is the high
 // bits of the id times 2^32 over the golden ratio (Fibonacci hashing). Ids only grow, so after spawns, splits and
 // drains the live ids can span many table sizes: the id itself, or the low bits of the product, would put ids that
