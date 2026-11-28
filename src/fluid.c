@@ -1064,14 +1064,15 @@ void b2FinishFluid( b2fFluid* f )
 		f->profile.measure = f->measureTime;
 	}
 
-	// The world's profile: the step timer stopped before this, and the substeps ran inside solve and its constraints
-	// (or in solve alone while no body is awake), so the end of the step goes into step and the substeps come out of
-	// those two, which leaves them to the bodies
+	// The world's profile: the step timer starts after the prepare and stops before this, and the substeps ran inside
+	// solve and its constraints (or in solve alone while no body is awake), so the prepare and the end of the step go
+	// into step and the substeps come out of those two, which leaves them to the bodies. Step then covers the fluid's
+	// total, and step less fluid is Box2D's own time.
 	float finish = b2GetMilliseconds( start );
 	float subSteps = f->subStepTime;
 	f->profile.total += finish;
 	b2Profile* p = &f->world->profile;
-	p->step += finish;
+	p->step += f->profile.total - subSteps;
 	p->solve = p->solve > subSteps ? p->solve - subSteps : 0.0f;
 	p->constraints = p->constraints > subSteps ? p->constraints - subSteps : 0.0f;
 	p->fluid = f->profile.total;
