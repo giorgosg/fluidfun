@@ -254,8 +254,9 @@ static void UniformAccumulate( b2fFluid* f, int start, int end )
 // Whether an awake neighbour is faster than B2F_WAKE_SPEED, by the velocity it ended its last substep with. PredictTask
 // has added this substep's gravity to its velocity already: h g, 0.041 m/s at 60 Hz and 4 substeps, 0.082 at 2, which
 // read as speed let still liquid ringing in place at a few cm/s wake its asleep neighbours, which fell asleep again, as
-// long as a pool stood (findings 78, 83). One woken in this substep by a body it touches (ContactTask) was not
-// predicted, and still holds the zero velocity it slept with.
+// long as a pool stood (findings 78, 83). One woken in this substep, after the prediction, still holds the zero
+// velocity it slept with and has had no gravity added: those a body touches (ContactTask) and their spring groups
+// (b2fSpringGroups in b2fRelaxSprings).
 static inline bool FastNeighbour( const b2fFluid* f, int j, float fast2 )
 {
 	if ( f->asleep[j] != 0 || ( f->vx[j] == 0.0f && f->vy[j] == 0.0f ) )
