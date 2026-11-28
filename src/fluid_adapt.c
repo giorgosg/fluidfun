@@ -641,20 +641,22 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 	}
 	f->measureTime = b2GetMilliseconds( ticks );
 
-	// A body moved by forces grades the liquid once liquid has come within reach of it, a contact's, in some substep
-	// of a step, and from then on for as long as it is gathered in every step the size pass runs, asleep or awake, in the
-	// liquid or out of it. Shapes are gathered well past the liquid, and a crate made dynamic in the air over a settled
-	// pool, within the near distance of the deep particles under it, re-graded the whole pool in the next step and threw
-	// it about. Stopping the grade when the liquid left the body's reach threw it about as badly when a crate was lifted
-	// out, so once begun the grade fades with distance as it always did. Settling a spawn runs before the step, so
-	// every such body counts then.
+	// A body that moves, by forces or kinematic, grades the liquid once liquid has come within reach of it, a
+	// contact's, in some substep of a step, and from then on for as long as it is gathered in every step the size pass
+	// runs, asleep or awake, in the liquid or out of it. Shapes are gathered well past the liquid, and a crate made
+	// dynamic in the air over a settled pool, within the near distance of the deep particles under it, re-graded the
+	// whole pool in the next step and threw it about. Stopping the grade when the liquid left the body's reach threw it
+	// about as badly when a crate was lifted out, so once begun the grade fades with distance as it always did. A
+	// kinematic body grades as well, so that one held in the liquid and then made dynamic is graded already, rather than
+	// re-grading the liquid round it in one step. Static bodies are walls and never grade. Settling a spawn runs before
+	// the step, so every body that moves counts then.
 	int serial = settle ? f->gradeSerial : ++f->gradeSerial;
 	for ( int b = 0; b < f->bodies.count; ++b )
 	{
 		b2fBody* body = f->bodies.data + b;
-		if ( body->adheres || settle )
+		if ( body->isStatic || settle )
 		{
-			body->grades = body->adheres == false;
+			body->grades = body->isStatic == false;
 			continue;
 		}
 		int k = 2 * ( body->id.index1 - 1 );

@@ -475,8 +475,8 @@ typedef struct b2fBody
 	// Whether liquid was within reach of the body in some substep of this step, asleep or not. Those asleep wake once
 	// the step is done (b2fWakeReached).
 	bool reached;
-	// Whether the size pass grades the liquid by this body: one moved by forces that liquid has reached since it was
-	// last out of the gather (fluid_adapt.c)
+	// Whether the size pass grades the liquid by this body: a dynamic or kinematic one that liquid has reached since it
+	// was last out of the gather (fluid_adapt.c)
 	bool grades;
 	// Where the body is at the start of the step, and where its shapes start in b2fFluid::bodyShapes, for finding
 	// patches
