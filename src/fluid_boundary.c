@@ -240,11 +240,18 @@ static inline int BinOf( const b2fShapeBins* bins, b2fCoord x, b2fCoord y )
 	return BinY( bins, y ) * bins->width + BinX( bins, x );
 }
 
+// The order CollideTask pushes a particle out of shapes in: those of bodies forces move, then kinematic ones, then
+// static ones, so the shape that moves least has the last word. A crate resting on a chain, or a kinematic box over
+// one, pushed the liquid pinched under it behind the chain after the chain had pushed it back, and from behind a
+// one-sided chain nothing brought it back.
+static inline int PushRank( const b2fBody* body )
+{
+	return body->isStatic ? 2 : ( body->adheres ? 1 : 0 );
+}
+
 // Sorts the shapes into the bins, whose grid the caller has set, by the bounds in the shapes: every shape, or only
-// those of bodies forces do not move. A counting sort over the shapes in order, so each square lists its shapes in
-// order, those of bodies forces move before the rest. CollideTask pushes a particle out of them in that order, so a
-// fixed shape has the last word: a crate resting on a chain pushed the liquid pinched under it behind the chain, after
-// the chain had pushed it back, and from behind a one-sided chain nothing brought it back.
+// those of bodies forces do not move. A counting sort over the shapes in order, by PushRank first, so each square lists
+// its shapes in that order and, within a rank, in the shapes' order.
 static void FillBins( b2fFluid* f, b2fShapeBins* bins, bool fixedOnly )
 {
 	int squares = bins->width * bins->height;
@@ -277,12 +284,12 @@ static void FillBins( b2fFluid* f, b2fShapeBins* bins, bool fixedOnly )
 	{
 		bins->start.data[q + 1] += bins->start.data[q];
 	}
-	for ( int pass = fixedOnly ? 1 : 0; pass < 2; ++pass )
+	for ( int rank = fixedOnly ? 1 : 0; rank < 3; ++rank )
 	{
 		for ( int si = 0; si < f->shapes.count; ++si )
 		{
 			const b2fShape* s = f->shapes.data + si;
-			if ( f->bodies.data[s->bodyIndex].adheres != ( pass == 1 ) )
+			if ( PushRank( f->bodies.data + s->bodyIndex ) != rank )
 			{
 				continue;
 			}
@@ -807,6 +814,8 @@ bool b2fShapeDistance( const b2fShape* s, b2Vec2 p, float* distance, b2Vec2* nor
 				float d;
 				b2Vec2 n;
 				SegmentDistance( p, polygon->vertices[i], polygon->vertices[next], &d, &n );
+				// On the edge itself, out of the face, not along SegmentDistance's left perpendicular, which points in
+				n = d > 1e-7f ? n : polygon->normals[i];
 				if ( d < closest )
 				{
 					closest = d;
@@ -1027,6 +1036,77 @@ static inline float ContactShare( const b2fContact* contacts, int count, int c )
 	return share;
 }
 
+// Whether a point lies behind or in a shape of a rank above the given one: behind a chain segment's line within its
+// span, or inside any other shape
+static bool BehindFixed( const b2fFluid* f, const b2fShapeBins* bins, int rank, b2Pos point, int liquid )
+{
+	int bin = BinOf( bins, point.x, point.y );
+	for ( int k = bins->start.data[bin], binEnd = bins->start.data[bin + 1]; k < binEnd; ++k )
+	{
+		const b2fShape* s = f->shapes.data + bins->shapes.data[k];
+		const b2fBody* body = f->bodies.data + s->bodyIndex;
+		if ( PushRank( body ) <= rank || point.x < s->minX || point.x > s->maxX || point.y < s->minY || point.y > s->maxY )
+		{
+			continue;
+		}
+		if ( f->shapesFiltered && ( s->liquids >> liquid & 1u ) == 0 )
+		{
+			continue;
+		}
+		b2Vec2 local = b2InvRotateVector( body->motion.rotation, b2SubPos( point, body->origin ) );
+		if ( s->type == b2_chainSegmentShape )
+		{
+			b2Vec2 e = b2Sub( s->p2, s->p1 );
+			float along = b2Dot( b2Sub( local, s->p1 ), e ), length2 = b2Dot( e, e );
+			if ( b2Cross( b2Sub( local, s->p1 ), e ) < 0.0f && along >= 0.0f && along <= length2 )
+			{
+				return true;
+			}
+			continue;
+		}
+		float distance;
+		b2Vec2 normal;
+		if ( b2fShapeDistance( s, local, &distance, &normal ) && distance < 0.0f )
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// A particle pinched between a shape and one of a higher rank, in a gap narrower than it, ends inside the first shape
+// once the second has pushed it out of itself. It goes a margin sideways instead, along the second shape's surface,
+// towards the nearer side of the first shape, which the shape's farthest points either way say: no further than a push
+// moves it, so no further past a wall than a push could, and out over the substeps that follow. A side where it would
+// land in or behind a shape of a higher rank is not taken. Returns the move, or zero for none.
+static b2Vec2 SqueezeOut( const b2fFluid* f, const b2fShapeBins* bins, const b2fShape* s, int rank, b2Pos point, b2Vec2 tangent,
+						  float margin, int liquid )
+{
+	const b2fBody* body = f->bodies.data + s->bodyIndex;
+	b2Vec2 local = b2InvRotateVector( body->motion.rotation, b2SubPos( point, body->origin ) );
+	b2Vec2 t = b2InvRotateVector( body->motion.rotation, tangent );
+	int count = s->type == b2_polygonShape ? s->polygon.count : 2;
+	float ahead = -FLT_MAX, behind = -FLT_MAX;
+	for ( int j = 0; j < count; ++j )
+	{
+		b2Vec2 v = s->type == b2_polygonShape ? s->polygon.vertices[j] : ( j == 0 ? s->p1 : s->p2 );
+		float along = b2Dot( b2Sub( v, local ), t );
+		ahead = ahead > along ? ahead : along;
+		behind = behind > -along ? behind : -along;
+	}
+	float first = ahead < behind ? margin : -margin;
+	for ( int c = 0; c < 2; ++c )
+	{
+		b2Vec2 move = b2MulSV( c == 0 ? first : -first, tangent );
+		b2Pos to = { point.x + move.x, point.y + move.y };
+		if ( BehindFixed( f, bins, rank, to, liquid ) == false )
+		{
+			return move;
+		}
+	}
+	return b2Vec2_zero;
+}
+
 static void CollideTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
@@ -1124,6 +1204,13 @@ static void CollideTask( int start, int end, int worker, void* context )
 			// The shapes whose bounds could hold the particle, in order. A push that carries it into another square
 			// leaves it on this square's list. Pushes are short next to a square, and in the test scenes none brought a
 			// particle into the bounds of a shape missing from the list.
+			// The last push out of a shape of a moving body, and whether a shape of a higher rank pushed against it
+			// after: the particle is then pinched between them, in a gap narrower than it
+			const b2fShape* pinchShape = NULL;
+			int pinchRank = 0;
+			b2Vec2 pinchNormal = b2Vec2_zero, fixedNormal = b2Vec2_zero;
+			bool pinched = false;
+
 			int bin = BinOf( bins, f->pos[i].x, f->pos[i].y );
 			for ( int k = bins->start.data[bin], binEnd = bins->start.data[bin + 1]; k < binEnd; ++k )
 			{
@@ -1259,6 +1346,39 @@ static void CollideTask( int start, int end, int worker, void* context )
 					reaction->x += impulseX;
 					reaction->y += impulseY;
 					reaction->angular += r.x * impulseY - r.y * impulseX;
+				}
+
+				int rank = PushRank( body );
+				if ( pinchShape != NULL && rank > pinchRank && b2Dot( n, pinchNormal ) < 0.0f )
+				{
+					pinched = true;
+					fixedNormal = n;
+				}
+				if ( rank < 2 )
+				{
+					pinchShape = s;
+					pinchRank = rank;
+					pinchNormal = n;
+					pinched = false;
+				}
+			}
+
+			// Pinched and left inside the shape that pushed it first: out sideways, and at rest. Its velocity is that
+			// of pushes fighting each other: kept, it carried the particle back in by the next substep, so pinched
+			// particles stayed inside the crates of findings 88 for good, and given the squeeze as well it threw
+			// them out at a margin a substep, 8.5 m/s.
+			if ( pinched )
+			{
+				const b2fBody* body = f->bodies.data + pinchShape->bodyIndex;
+				b2Vec2 local = b2InvRotateVector( body->motion.rotation, b2SubPos( f->pos[i], body->origin ) );
+				float distance;
+				b2Vec2 normal;
+				if ( b2fShapeDistance( pinchShape, local, &distance, &normal ) && distance < 0.0f )
+				{
+					b2Vec2 move = SqueezeOut( f, bins, pinchShape, pinchRank, f->pos[i], b2RightPerp( fixedNormal ), margin, f->liquid[i] );
+					f->pos[i].x += move.x;
+					f->pos[i].y += move.y;
+					f->prev[i] = f->pos[i];
 				}
 			}
 		}
