@@ -385,6 +385,13 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 {
 	switch ( type )
 	{
+		case lab_tank:
+			// Water's old cohesion. At 0, the default, the dam break sloshes longer and two light crates that end side by
+			// side rock for minutes, so the tank never sleeps; at 0.04 it is all asleep by 32-50 s, but crates float
+			// higher than Archimedes says (findings sections 80 and 90)
+			def->liquid.cohesion = 0.04f;
+			break;
+
 		case lab_tap:
 			// Thick enough that the stream breaks into drops. From about 0.15 the liquid holds in the nozzle like a gel.
 			def->liquid.cohesion = 0.1f;
@@ -926,7 +933,8 @@ static b2FluidId CreateHoney( b2WorldId worldId, LabScene* scene, const LabDef* 
 }
 
 // A closed glass of water with a light, thick liquid at the bottom and a heavy one at the top. They swap densities
-// every so often, so blobs keep rising and sinking past each other, as wax does in a lava lamp.
+// every so often, so blobs keep rising and sinking past each other, as wax does in a lava lamp. The water needs
+// water's default cohesion of 0: at 0.04 it held both waxes in place at 8 substeps (findings sections 80 and 90).
 #define LAB_LAVA_LIGHT 0.4f
 #define LAB_LAVA_HEAVY 1.6f
 #define LAB_LAVA_RAMP 2.0f

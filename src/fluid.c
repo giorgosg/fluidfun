@@ -17,7 +17,7 @@ b2LiquidDef b2DefaultLiquidDef( void )
 	def.tuning.stiffness = 0.04f;
 	def.tuning.nearStiffness = 0.1f;
 	def.tuning.tensilePressure = 0.5f;
-	def.cohesion = 0.04f;
+	def.cohesion = 0.0f;
 	def.adhesion = 0.025f;
 	def.viscosity = 0.5f;
 	def.friction = 0.1f;

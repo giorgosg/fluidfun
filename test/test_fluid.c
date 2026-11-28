@@ -974,6 +974,8 @@ static b2FluidId PoolOfTwo( b2WorldId worldId, b2LiquidId* liquids )
 	b2FluidId fluidId = b2CreateFluid( worldId, &def );
 	b2LiquidDef first = b2DefaultLiquidDef(), second = b2DefaultLiquidDef();
 	first.tuning.adaptiveRatio = second.tuning.adaptiveRatio = 1.0f;
+	// Water's old cohesion, so the liquid lands as a pool by the time it is measured: at 0 its top was at 0.42 or higher
+	first.cohesion = second.cohesion = 0.04f;
 	first.categoryBits = 0x2;
 	second.categoryBits = 0x4;
 	first.maskBits = ~(uint64_t)0x4;
@@ -1118,6 +1120,9 @@ static int FluidFilter( void )
 	b2FluidId fluidId = b2CreateFluid( worldId, &def );
 	b2LiquidDef water = b2DefaultLiquidDef();
 	water.tuning.adaptiveRatio = 1.0f;
+	// Water's old cohesion, which keeps the liquid together as it lands: at 0 its top particle was still above 0.6 m
+	// after 40 frames
+	water.cohesion = 0.04f;
 	ENSURE( water.categoryBits == B2_DEFAULT_CATEGORY_BITS && water.maskBits == B2_DEFAULT_MASK_BITS );
 	water.categoryBits = 0x2;
 	b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
