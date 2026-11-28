@@ -666,7 +666,7 @@ struct b2fFluid
 	B2F_CARRIED_FIELDS( B2F_DECLARE_FIELD )
 	B2F_ADAPT_FIELDS( B2F_DECLARE_FIELD )
 	b2fContact* contacts;
-	// How many per-particle arrays the fluid has made, which sets where in a page the next one starts (fluid.c,
+	// How many large per-particle arrays the fluid has made, which sets where in a page the next one starts (fluid.c,
 	// AllocArray). Each is allocated B2F_PAGE bytes larger than it holds, for that.
 	unsigned arraysMade;
 

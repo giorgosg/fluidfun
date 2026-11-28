@@ -155,16 +155,24 @@ static bool IsValidLiquidDef( const b2LiquidDef* def )
 	return true;
 }
 
-// The per-particle arrays start at different offsets in a 4 KB page. The L1 data cache picks a set by address bits
-// 6-11, the offset in a page, and glibc gives each allocation over its mmap threshold a mapping of its own starting at
-// byte 64 of a page, so in a fluid made with room for more than 32,768 particles every array would have particle i
-// in the same set. The sort and the predict pass touch some tens of arrays at a particle, more than the cache's
-// ways, and evicted each other's lines: 2.6 times the L1 misses and steps 8-14% slower (findings 76). So each array
-// is made a page larger and starts one cache line further into a page than the fluid's previous array, wrapping
-// after 64; the line before it holds the start of its block, for freeing. An allocator that starts every large block
-// at one offset in a page would do the same as glibc, and this lays the arrays out the same way whatever it does.
+// The large per-particle arrays start at different offsets in a 4 KB page. The L1 data cache picks a set by address
+// bits 6-11, the offset in a page, and glibc gives each allocation over its mmap threshold (128 KB at first, rising
+// once a large mapping is freed) a mapping of its own starting at byte 64 of a page, so every array made that way
+// had particle i in the same set. The sort and the predict pass touch some tens of arrays at a particle, more than
+// the cache's ways, and evicted each other's lines: 2.6 times the L1 misses and steps 8-14% slower (findings 76). So
+// each array of at least B2F_STAGGER_MIN bytes is made a page larger and starts one cache line further into a page
+// than the fluid's previous such array, wrapping after 64; the line before it keeps the start of its block, for
+// freeing. Smaller arrays come from the heap at mixed offsets and are allocated as they are, so the page costs at
+// most 1/16 of an array. An allocator that starts every large block at one offset in a page would do the same as
+// glibc, and this lays the large arrays out the same way whatever it does.
+#define B2F_STAGGER_MIN ( 16 * B2F_PAGE )
+
 static void* AllocArray( b2fFluid* f, size_t size )
 {
+	if ( size < B2F_STAGGER_MIN )
+	{
+		return b2Alloc( size );
+	}
 	char* block = b2Alloc( size + B2F_PAGE );
 	uintptr_t offset = (uintptr_t)( f->arraysMade++ % ( B2F_PAGE / B2_ALIGNMENT ) ) * B2_ALIGNMENT;
 	uintptr_t first = (uintptr_t)block + B2_ALIGNMENT;
@@ -180,12 +188,21 @@ static void* AllocArrayZero( b2fFluid* f, size_t size )
 	return array;
 }
 
+// Frees an array AllocArray made with this size
 static void FreeArray( void* array, size_t size )
 {
-	if ( array != NULL )
+	if ( array == NULL )
 	{
-		b2Free( ( (char**)array )[-1], size + B2F_PAGE );
+		return;
 	}
+	if ( size < B2F_STAGGER_MIN )
+	{
+		b2Free( array, size );
+		return;
+	}
+	char* block = ( (char**)array )[-1];
+	B2_ASSERT( B2_ALIGNMENT <= (char*)array - block && (char*)array - block <= B2F_PAGE );
+	b2Free( block, size + B2F_PAGE );
 }
 
 // The id table b2fRelaxSprings fills: a power of two at least twice the room for particles

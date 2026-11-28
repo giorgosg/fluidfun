@@ -1660,14 +1660,11 @@ static void RunLateAdaptive( int capacity, b2FluidParticles* out, int* count, si
 		b2World_Step( worldId, 1.0f / 60.0f, 4 );
 	}
 
-	// Each array is a page larger than it holds, to start at its own offset in one
 	size_t before = b2GetByteCount();
-	unsigned arraysBefore = b2fGetFluid( fluidId )->arraysMade;
 	water.tuning.adaptiveRatio = 4.0f;
 	water.tuning.adaptiveSpeed = 3.0f;
 	b2Liquid_SetDef( waterId, &water );
-	size_t pages = (size_t)( b2fGetFluid( fluidId )->arraysMade - arraysBefore ) * B2F_PAGE;
-	*adaptiveBytes = ( b2GetByteCount() - before - pages ) / ( (size_t)b2Fluid_GetCapacity( fluidId ) + 1 );
+	*adaptiveBytes = ( b2GetByteCount() - before ) / ( (size_t)b2Fluid_GetCapacity( fluidId ) + 1 );
 	for ( int i = 0; i < 5; ++i )
 	{
 		b2World_Step( worldId, 1.0f / 60.0f, 4 );
