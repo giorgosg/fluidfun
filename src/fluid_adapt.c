@@ -638,6 +638,28 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 	}
 	f->measureTime = b2GetMilliseconds( ticks );
 
+	// A body moved by forces grades a liquid only once that liquid is within its reach, the reach of a contact. Shapes
+	// are gathered well past the liquid, and a crate in the air over a settled pool, within the near distance of the
+	// deep particles under it, re-graded the whole pool the step it became dynamic, and threw it about. The awake
+	// particles and the shell found their contacts in the last substep, and asleep particles against a shape are in
+	// the shell. Settling a spawn, contacts are from before it, so every such body counts.
+	for ( int b = 0; b < f->bodies.count; ++b )
+	{
+		f->bodies.data[b].touched = settle ? UINT32_MAX : 0u;
+	}
+	if ( settle == false )
+	{
+		for ( int k = 0; k < f->activeCount + f->shellCount; ++k )
+		{
+			int i = k < f->activeCount ? k : f->shell[k - f->activeCount];
+			const b2fContact* contacts = f->contacts + B2F_CONTACTS_PER_PARTICLE * i;
+			for ( int c = 0; c < f->contactCount[i]; ++c )
+			{
+				f->bodies.data[contacts[c].bodyIndex].touched |= 1u << f->liquid[i];
+			}
+		}
+	}
+
 	float memoryDecay = powf( 0.5f, elapsed / B2F_SPEED_MEMORY );
 
 	for ( int i = 0; i < n; ++i )
@@ -663,8 +685,9 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 		t = t < 1.0f ? t : 1.0f;
 		float target = fineArea + ( baseMass - fineArea ) * t;
 
-		// Around a moving body size grows in a line with distance from it instead, at the rate that reaches the
-		// coarsest size at the reach. A body within this distance of the particle makes it finer than its depth asks.
+		// Around a moving body the liquid touches, size grows in a line with distance from it instead, at the rate that
+		// reaches the coarsest size at the reach. A body within this distance of the particle makes it finer than its
+		// depth asks.
 		float slope = ( liquid->ratio - 1.0f ) / liquid->reach;
 		float near = slope > 0.0f ? ( sqrtf( target / fineArea ) - 1.0f ) / slope : 0.0f;
 		b2Pos p = f->pos[i];
@@ -674,7 +697,7 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			const b2fShape* shape = f->shapes.data + si;
 			const b2fBody* body = f->bodies.data + shape->bodyIndex;
 			// A body the liquid passes through is not there for it
-			if ( ( filtered && ( shape->liquids >> f->liquid[i] & 1u ) == 0 ) || body->adheres || p.x < shape->minX - near || p.x > shape->maxX + near || p.y < shape->minY - near || p.y > shape->maxY + near )
+			if ( ( filtered && ( shape->liquids >> f->liquid[i] & 1u ) == 0 ) || body->adheres || ( body->touched >> f->liquid[i] & 1u ) == 0 || p.x < shape->minX - near || p.x > shape->maxX + near || p.y < shape->minY - near || p.y > shape->maxY + near )
 			{
 				continue;
 			}
