@@ -803,15 +803,21 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 
 			// A particle merging away goes into neighbours at least as heavy, not into a lighter one merging away
 			// too: two such with no other neighbour to take mass, among liquid at its size, otherwise passed the same
-			// mass back and forth every step, each jumping a few centimetres and back, for as long as it lasted
+			// mass back and forth every step, each moved toward the other and back, for as long as it lasted
 			if ( cls == b2f_tooSmall && f->adaptClass[j] == b2f_tooSmall &&
 				 ( f->adaptMass[j] < f->adaptMass[i] || ( f->adaptMass[j] == f->adaptMass[i] && f->id[j] < f->id[i] ) ) )
 			{
 				continue;
 			}
 
-			float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y );
-			if ( dx * dx + dy * dy < reach2 && f->adaptMass[j] + give / (float)( count + 1 ) < baseMass )
+			// Only partners within half their own reach, as Winchenbach et al. 2017 take them (Sec. 6.2: within h_j / 2,
+			// since merging over long distances tends to be unstable). A partner moves toward the giver by its share
+			// of the distance, so this bounds the move by the share of the partner's own size. Out to the giver's
+			// reach, a small partner of a large giver moved by up to seven times its size, and the step after it
+			// pushed it back (findings 93).
+			float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
+			float halfReach = b2fLatticeSize( f->size[j] );
+			if ( d2 < reach2 && d2 < halfReach * halfReach && f->adaptMass[j] + give / (float)( count + 1 ) < baseMass )
 			{
 				partners[count++] = j;
 			}
@@ -822,17 +828,15 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			continue;
 		}
 
-		// Partners take the mass with its momentum, as in Winchenbach et al. 2017 (Eq. 6 and 8), but stay where they
-		// are. The paper also moves each to the mass weighted mean of the two positions, which keeps the centre of mass
-		// where it was. Here that jump toward the giver, against neighbours that did not move, was a fifth of the
-		// partner's size on average in the Tank and up to seven times it, and gave the next step a kick of 1.4 to 2.3
-		// times the frame's mean square deviation, fading over about a second, at every step of an exchange (findings
-		// 93). Staying put, it is an eighth of that, and the Tank's level and floating crates are where they were.
+		// Partners move to the mass weighted mean of their own and the giver's position and velocity (Winchenbach et
+		// al. 2017, Eq. 6 and 8), which keeps the centre of mass and linear momentum
 		float share = give / (float)count;
 		for ( int k = 0; k < count; ++k )
 		{
 			int j = partners[k];
 			float m = f->adaptMass[j], total = m + share;
+			f->pos[j].x = ( f->pos[j].x * m + x * share ) / total;
+			f->pos[j].y = ( f->pos[j].y * m + y * share ) / total;
 			f->vx[j] = ( f->vx[j] * m + f->vx[i] * share ) / total;
 			f->vy[j] = ( f->vy[j] * m + f->vy[i] * share ) / total;
 			f->adaptMass[j] = total;
@@ -853,7 +857,8 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 	// with the rest for the splits below. Asleep particles of the shell, within reach of awake ones, are sized as the
 	// rest are, so liquid that has settled has none to change, and one whose size changes wakes, with what it splits
 	// into. Keeping them out of the pass instead left an awake particle beside sleeping ones with only one neighbour to
-	// trade mass with, and the two passed it back and forth every step, each moving 4 cm and back at 1.5 m/s.
+	// trade mass with, and the two passed it back and forth every step, each moved toward the other and back, 4 cm at
+	// 1.5 m/s when partners could be as far as the giver's reach.
 	b2fClearMarks( f );
 	for ( int i = 0; i < n; ++i )
 	{
