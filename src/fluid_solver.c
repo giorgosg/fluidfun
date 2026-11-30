@@ -186,7 +186,7 @@ static void UniformAccumulate( b2fFluid* f, int start, int end )
 {
 	const b2LiquidDef* def = &f->liquids[0].def;
 	float h = f->radius, h2 = h * h, inv = 1.0f / h;
-	float step = b2fStepScale( f->h );
+	float step = b2fLiquidScale( f, 0 );
 	float scale = def->tuning.stiffness * step * h, nearScale = def->tuning.nearStiffness * step * h, rest = 2.0f * f->restDensity;
 	float tensile = def->tuning.tensilePressure, single = f->restDensity, pullScale = def->cohesion * step * h;
 	bool clamped = tensile < 1.0f;
@@ -250,6 +250,162 @@ static void UniformAccumulate( b2fFluid* f, int start, int end )
 		f->viscX[i] = dvx;
 		f->viscY[i] = dvy;
 	}
+}
+
+// The prototype: a periodic patch of B2F_PROTO_SIDE^2 particles of size 1 on the spawn's hexagonal lattice, at the
+// spacing still liquid of the settings rests at, in units of particleSpacing (radius 2). Wider than twice the radius,
+// so each pair is counted once. Its pairs are found once, with the periodic image each one reaches across, and kept
+// for the small moves the gain is measured with.
+#define B2F_PROTO_SIDE 8
+#define B2F_PROTO_COUNT ( B2F_PROTO_SIDE * B2F_PROTO_SIDE )
+#define B2F_PROTO_PAIRS 24
+
+typedef struct b2fPrototype
+{
+	b2Vec2 p[B2F_PROTO_COUNT];
+	int count[B2F_PROTO_COUNT];
+	int j[B2F_PROTO_COUNT][B2F_PROTO_PAIRS];
+	b2Vec2 shift[B2F_PROTO_COUNT][B2F_PROTO_PAIRS];
+	float rest;
+} b2fPrototype;
+
+static void PrototypeLattice( b2fPrototype* proto, float spacing )
+{
+	const float h = 2.0f;
+	for ( int r = 0; r < B2F_PROTO_SIDE; ++r )
+	{
+		for ( int c = 0; c < B2F_PROTO_SIDE; ++c )
+		{
+			proto->p[r * B2F_PROTO_SIDE + c] = ( b2Vec2 ){ ( (float)c + ( r & 1 ? 0.5f : 0.0f ) ) * spacing, (float)r * 0.8660254f * spacing };
+		}
+	}
+	b2Vec2 box = { B2F_PROTO_SIDE * spacing, B2F_PROTO_SIDE * 0.8660254f * spacing };
+	for ( int i = 0; i < B2F_PROTO_COUNT; ++i )
+	{
+		int n = 0;
+		for ( int j = 0; j < B2F_PROTO_COUNT; ++j )
+		{
+			b2Vec2 d = b2Sub( proto->p[j], proto->p[i] );
+			b2Vec2 shift = { -box.x * roundf( d.x / box.x ), -box.y * roundf( d.y / box.y ) };
+			d = b2Add( d, shift );
+			// A margin over the radius, so a pair the small moves bring within reach is kept
+			if ( j != i && b2Length( d ) < 1.05f * h && n < B2F_PROTO_PAIRS )
+			{
+				proto->j[i][n] = j;
+				proto->shift[i][n] = shift;
+				n += 1;
+			}
+		}
+		proto->count[i] = n;
+	}
+}
+
+// The uniform move pass's pair moves (UniformAccumulate, without viscosity) on the prototype at positions x, at step
+// scale 1
+static void PrototypeMoves( const b2LiquidDef* def, const b2fPrototype* proto, const b2Vec2* x, b2Vec2* move )
+{
+	const float h = 2.0f;
+	float rho[B2F_PROTO_COUNT], near[B2F_PROTO_COUNT];
+	for ( int i = 0; i < B2F_PROTO_COUNT; ++i )
+	{
+		float a = 0.0f, b = 0.0f;
+		for ( int n = 0; n < proto->count[i]; ++n )
+		{
+			float l = b2Length( b2Add( b2Sub( x[proto->j[i][n]], x[i] ), proto->shift[i][n] ) );
+			if ( l < h )
+			{
+				float q = 1.0f - l / h;
+				a += q * q;
+				b += q * q * q;
+			}
+		}
+		rho[i] = a;
+		near[i] = b;
+	}
+
+	const b2LiquidTuning* t = &def->tuning;
+	for ( int i = 0; i < B2F_PROTO_COUNT; ++i )
+	{
+		float pi = TensileClamp( rho[i] - proto->rest, t->tensilePressure );
+		b2Vec2 m = b2Vec2_zero;
+		for ( int n = 0; n < proto->count[i]; ++n )
+		{
+			int j = proto->j[i][n];
+			b2Vec2 d = b2Add( b2Sub( x[j], x[i] ), proto->shift[i][n] );
+			float l = b2Length( d );
+			if ( l < h )
+			{
+				float q = 1.0f - l / h, pj = TensileClamp( rho[j] - proto->rest, t->tensilePressure );
+				float s = 0.5f * h * ( t->stiffness * ( pi + pj ) * q + t->nearStiffness * ( near[i] + near[j] ) * q * q -
+									   def->cohesion * q * ( 1.0f - 2.0f * q ) ) / l;
+				m = b2MulSub( m, s, d );
+			}
+		}
+		move[i] = m;
+	}
+}
+
+// The largest gain of the moves about still liquid, at step scale 1: power iteration on the Jacobian of the prototype's
+// moves, by finite differences. The mode that wins where the gain matters is a short wave (two rows), which the patch
+// holds; a 12 by 12 patch gives the same to three digits (findings 95, cohesion_stability.py). Ours, PCISPH's idea
+// of working a factor out once on a prototype particle with a full neighbourhood (Solenthaler and Pajarola 2009, Eq. 8)
+// put to the substep's stability rather than its pressure.
+float b2fPrototypeGain( const b2LiquidDef* def )
+{
+	b2fPrototype proto;
+	b2Vec2 x[B2F_PROTO_COUNT], base[B2F_PROTO_COUNT], moved[B2F_PROTO_COUNT], v[B2F_PROTO_COUNT];
+
+	// Rest density: the perfect lattice at particleSpacing
+	PrototypeLattice( &proto, 1.0f );
+	proto.rest = 0.0f;
+	for ( int n = 0; n < proto.count[0]; ++n )
+	{
+		float l = b2Length( b2Add( b2Sub( proto.p[proto.j[0][n]], proto.p[0] ), proto.shift[0][n] ) );
+		if ( l < 2.0f )
+		{
+			proto.rest += ( 1.0f - 0.5f * l ) * ( 1.0f - 0.5f * l );
+		}
+	}
+
+	PrototypeLattice( &proto, 1.0f / sqrtf( b2fRestPacking( &def->tuning, def->cohesion ) ) );
+	PrototypeMoves( def, &proto, proto.p, base );
+
+	// A start with some of every mode in it
+	for ( int i = 0; i < B2F_PROTO_COUNT; ++i )
+	{
+		int r = i / B2F_PROTO_SIDE, c = i % B2F_PROTO_SIDE;
+		v[i] = ( b2Vec2 ){ ( c & 1 ? -1.0f : 1.0f ) * ( r % 3 ? 1.0f : -0.5f ), ( r & 1 ? -0.3f : 0.3f ) };
+	}
+
+	const float eps = 1e-3f;
+	float gain = 0.0f;
+	for ( int iteration = 0; iteration < 30; ++iteration )
+	{
+		float norm = 0.0f;
+		for ( int i = 0; i < B2F_PROTO_COUNT; ++i )
+		{
+			norm += b2Dot( v[i], v[i] );
+		}
+		norm = sqrtf( norm );
+		if ( norm == 0.0f )
+		{
+			return 0.0f;
+		}
+		for ( int i = 0; i < B2F_PROTO_COUNT; ++i )
+		{
+			v[i] = b2MulSV( 1.0f / norm, v[i] );
+			x[i] = b2MulAdd( proto.p[i], eps, v[i] );
+		}
+		PrototypeMoves( def, &proto, x, moved );
+		float out = 0.0f;
+		for ( int i = 0; i < B2F_PROTO_COUNT; ++i )
+		{
+			v[i] = b2MulSV( 1.0f / eps, b2Sub( moved[i], base[i] ) );
+			out += b2Dot( v[i], v[i] );
+		}
+		gain = sqrtf( out );
+	}
+	return gain;
 }
 
 // Whether an awake neighbour is faster than B2F_WAKE_SPEED, by the velocity it ended its last substep with. PredictTask
@@ -342,13 +498,14 @@ static void DensityTask( int start, int end, int worker, void* context )
 		return;
 	}
 
-	float rest = f->restDensity, step = b2fStepScale( f->h );
+	float rest = f->restDensity;
 	for ( int k = start; k < end; ++k )
 	{
 		int i = DensityParticle( f, k );
 		b2fPair* pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * k;
 		Density( f, i, pairs, f->rho + i, f->rhoNear + i );
 		const b2LiquidDef* def = &f->liquids[f->liquid[i]].def;
+		float step = b2fLiquidScale( f, f->liquid[i] );
 		float hi = 2.0f * b2fLatticeSize( f->size[i] ), hi2 = hi * hi;
 		f->pressure[i] = def->tuning.stiffness * step * hi2 * TensileClamp( f->rho[i] - rest, def->tuning.tensilePressure );
 		f->nearPressure[i] = def->tuning.nearStiffness * step * hi2 * f->rhoNear[i];
@@ -397,7 +554,7 @@ static void AccumulateTask( int start, int end, int worker, void* context )
 		const b2fLiquidPair* pair = row + f->liquid[j];                                                                \
 		float sj = f->size[j], h = b2fLatticeSize( si + sj );                                                          \
 		float q = 1.0f - l / h, mean = 0.5f * ( si + sj ), w = pair->weight * sj * sj / ( mean * mean );             \
-		float pull = pair->cohesion * step * h * h * q * ( 1.0f - 2.0f * q );                                          \
+		float pull = pair->cohesion * b2MinFloat( step, pair->moveCap ) * h * h * q * ( 1.0f - 2.0f * q );                                  \
 		float d = 0.5f * w * ( ( pressure + f->pressure[j] ) * q + ( nearPressure + f->nearPressure[j] ) * q * q - pull ) / ( h * l ); \
 		moveX -= d * dx;                                                                                               \
 		moveY -= d * dy;                                                                                               \
@@ -447,7 +604,7 @@ static void ApplyTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
 	b2fFluid* f = context;
-	float dt = f->h, step = b2fStepScale( dt );
+	float dt = f->h;
 	float restRatio = 1.0f + B2F_SQUEEZE_SURFACE, invRest = 1.0f / f->restDensity;
 	for ( int i = start; i < end; ++i )
 	{
@@ -483,6 +640,7 @@ static void ApplyTask( int start, int end, int worker, void* context )
 		if ( f->contactCount[i] > 0 )
 		{
 			const b2LiquidDef* def = &f->liquids[f->liquid[i]].def;
+			float step = b2fLiquidScale( f, f->liquid[i] );
 			float excess = TensileClamp( f->rho[i] - f->restDensity, def->tuning.tensilePressure );
 			ApplyWallMoves( f, i, def->tuning.stiffness * step * radius * excess, def->tuning.nearStiffness * step * radius * f->rhoNear[i],
 							def->adhesion * step, radius );

@@ -612,6 +612,8 @@ typedef struct b2fLiquidPair
 	// sum of both. Heavier particles move less, which keeps momentum and makes lighter liquid float.
 	float weight;
 	float viscosity, quadraticViscosity;
+	// The smaller of the two liquids' moveCap, for their cohesion
+	float moveCap;
 } b2fLiquidPair;
 
 
@@ -644,6 +646,11 @@ struct b2fFluid
 	uint32_t springLiquids;
 	float cohesionBetween[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
 	b2fLiquidPair liquidPairs[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
+	// The most of the step scale each liquid's pressure, near pressure, cohesion and adhesion moves take, which keeps
+	// its substep stable about its still state (b2fLiquidScale), and the settings it was worked out from. Rebuilt by
+	// b2fUpdateLiquids, so not in a snapshot.
+	float moveCap[B2F_MAX_LIQUIDS];
+	float capFrom[B2F_MAX_LIQUIDS][4];
 	// For each liquid a bit for every liquid it pushes on, itself always included, and whether some pair of live
 	// liquids passes through each other. Only then do the passes look at these, so default filters cost nothing.
 	uint32_t liquidSees[B2F_MAX_LIQUIDS];
@@ -835,6 +842,23 @@ static inline float b2fStepScale( float h )
 	return scale < B2F_STEP_SCALE_MAX ? scale : B2F_STEP_SCALE_MAX;
 }
 
+// The largest gain a liquid's moves may have about its still state. The substep predicts x + v dt, moves it by D, and
+// takes velocity from the change, so an error mode whose move gain is mu (D's Jacobian) grows by the larger root of
+// z^2 - 2 (1 + mu) z + (1 + mu) = 0: it holds for -4/3 <= mu <= 0 and rings, changing sign each substep, below. Liquid
+// that cohesion packs tight passes -4/3 and never settles, weightless too (findings 80, 95). 1 leaves a quarter of
+// the limit for load and disorder: uniform pools of cohesion 0.2 to 0.4 then settle to 5 m deep (slime, cohesion
+// 0.25, has gain 1.70 at 4 substeps and takes 0.59 of the moves). At 1.25 a 5 m pool of cohesion 0.4 still churned in
+// one start of three. Water (gain 0.32), oil and mercury (0.75) are under it and unchanged. The analysis is the usual
+// von Neumann one; the bound of 1 is ours, from findings 95.
+#define B2F_STABLE_GAIN 1.0f
+
+// The step scale for a liquid's moves: Δt² (b2fStepScale), but never more than keeps the liquid's substep stable
+static inline float b2fLiquidScale( const b2fFluid* f, int liquid )
+{
+	float step = b2fStepScale( f->h ), cap = f->moveCap[liquid];
+	return step < cap ? step : cap;
+}
+
 static inline void b2fCopyParticle( b2fFluid* f, int to, int from )
 {
 #define B2F_COPY_FIELD( type, name ) f->name[to] = f->name[from];
@@ -993,6 +1017,8 @@ void b2fPredict( b2fFluid* f, b2SubStepContext* context );
 void b2fRelaxDensity( b2fFluid* f, b2SubStepContext* context );
 void b2fUpdateVelocities( b2fFluid* f, b2SubStepContext* context );
 void b2fRelaxSprings( b2fFluid* f, b2SubStepContext* context );
+// The largest gain of a liquid's moves about its still state, at the reference step, on a prototype lattice
+float b2fPrototypeGain( const b2LiquidDef* def );
 
 // boundary.c
 void b2fBuildWallTable( b2fFluid* f );
@@ -1056,6 +1082,8 @@ void b2fFinishStep( b2fFluid* f );
 void b2fFreeState( b2fFluid* f );
 
 // adapt.c
+// How full still liquid of these settings packs a lattice at particleSpacing
+float b2fRestPacking( const b2LiquidTuning* t, float cohesion );
 // The size pass, at the end of a step that ran substeps. Returns whether it ran.
 bool b2fAdaptSizes( b2fFluid* f );
 // Gives particles waiting since their spawn the sizes their depth asks for, with no movement, for a step of h a substep

@@ -273,6 +273,16 @@ void b2fUpdateLiquids( b2fFluid* f )
 	{
 		b2fLiquid* liquid = f->liquids + a;
 		liquid->mass = liquid->def.density * 0.8660254f * spacing * spacing / B2F_REST_FILL;
+		// The prototype is worked out again only when what it reads changes: the Lava Lamp sets its waxes' settings
+		// every step of a swap
+		const b2LiquidTuning* t = &liquid->def.tuning;
+		float from[4] = { t->stiffness, t->nearStiffness, t->tensilePressure, liquid->def.cohesion };
+		if ( memcmp( from, f->capFrom[a], sizeof( from ) ) != 0 || f->moveCap[a] == 0.0f )
+		{
+			float gain = b2fPrototypeGain( &liquid->def );
+			f->moveCap[a] = gain > B2F_STABLE_GAIN ? B2F_STABLE_GAIN / gain : 1.0f;
+			memcpy( f->capFrom[a], from, sizeof( from ) );
+		}
 		f->cohesionBetween[a][a] = liquid->def.cohesion;
 		if ( liquid->alive )
 		{
@@ -312,6 +322,7 @@ void b2fUpdateLiquids( b2fFluid* f )
 				.weight = sum > 0.0f ? 2.0f * db->density / sum : 1.0f,
 				.viscosity = 0.5f * ( da->viscosity + db->viscosity ),
 				.quadraticViscosity = 0.5f * ( da->tuning.quadraticViscosity + db->tuning.quadraticViscosity ),
+				.moveCap = b2MinFloat( f->moveCap[a], f->moveCap[b] ),
 			};
 		}
 	}

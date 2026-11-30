@@ -10,7 +10,7 @@ static float AdaptiveReach( const b2fFluid* f, int liquid, float g, float h )
 {
 	const b2LiquidDef* def = &f->liquids[liquid].def;
 	float coarse = def->tuning.adaptiveRatio * f->spacing;
-	float stiffness = def->tuning.stiffness * b2fStepScale( h );
+	float stiffness = def->tuning.stiffness * b2MinFloat( b2fStepScale( h ), f->moveCap[liquid] );
 	float reach = g > 0.0f && h > 0.0f ? 0.5f * B2F_DEPTH_LIMIT_SCALE * stiffness * coarse * coarse / ( g * h * h ) : FLT_MAX;
 	return f->def.adaptiveDepth > 0.0f && f->def.adaptiveDepth < reach ? f->def.adaptiveDepth : reach;
 }
@@ -75,7 +75,7 @@ enum
 // How full the spawn lattice packs, at B2F_SPAWN_SPACING of the solver's spacings: ( B2F_REST_PITCH / 1.09 )^2
 #define B2F_SPAWN_PACKING 1.0652f
 
-static float RestPacking( const b2LiquidTuning* t, float cohesion )
+float b2fRestPacking( const b2LiquidTuning* t, float cohesion )
 {
 	if ( t->nearStiffness <= 0.0f )
 	{
@@ -267,7 +267,7 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float* pressureD
 	for ( int l = 0; l < f->liquidCount; ++l )
 	{
 		const b2LiquidDef* def = &f->liquids[l].def;
-		inverse[l] = 1.0f / ( fineSize * fineSize * RestPacking( &def->tuning, def->cohesion ) );
+		inverse[l] = 1.0f / ( fineSize * fineSize * b2fRestPacking( &def->tuning, def->cohesion ) );
 	}
 	FOR_RUN( list, first, last, i )
 	{
@@ -596,7 +596,7 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 		float g = b2AbsFloat( def->gravityScale ) * b2Length( f->worldGravity );
 		float reach = AdaptiveReach( f, l, g, f->h );
 		// The stiffness the solver moves by at this substep
-		float stiffness = def->tuning.stiffness * b2fStepScale( f->h );
+		float stiffness = def->tuning.stiffness * b2fLiquidScale( f, l );
 		sizes[l] = ( b2fLiquidSizes ){
 			.baseMass = fineArea * ratio * ratio,
 			.ratio = ratio,
