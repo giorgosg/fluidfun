@@ -14,7 +14,13 @@ extern "C" {
 /// What each does, and what has been measured about it, is written up outside this header.
 typedef struct b2LiquidTuning
 {
-	/// Displacement per substep per unit of density error, as a fraction of the interaction radius
+	/// Displacement per substep per unit of density error, as a fraction of the interaction radius, at a substep of
+	/// 1/240 s (4 substeps at 60 Hz). Like nearStiffness, cohesion and adhesion it is scaled by the square of the
+	/// substep over that, as Clavet et al. 2005 scale theirs (Eq. 3), so liquid squeezes and stands the same at any
+	/// shorter substep: 8 substeps or 120 Hz no longer make it stiffer. A longer substep, under 4 substeps at 60 Hz,
+	/// keeps the moves of 1/240 s, since larger ones made pool corners ring: liquid there is softer than at 4. Friction,
+	/// the largest move a substep and the speed cap still act per substep, so splashes, thin films and resting bodies
+	/// can still change with the substep count.
 	float stiffness;
 	/// The same for near density, which keeps neighbours from clumping. Usually 2.5 times stiffness.
 	float nearStiffness;

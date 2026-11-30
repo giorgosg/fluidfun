@@ -186,8 +186,9 @@ static void UniformAccumulate( b2fFluid* f, int start, int end )
 {
 	const b2LiquidDef* def = &f->liquids[0].def;
 	float h = f->radius, h2 = h * h, inv = 1.0f / h;
-	float scale = def->tuning.stiffness * h, nearScale = def->tuning.nearStiffness * h, rest = 2.0f * f->restDensity;
-	float tensile = def->tuning.tensilePressure, single = f->restDensity, pullScale = def->cohesion * h;
+	float step = b2fStepScale( f->h );
+	float scale = def->tuning.stiffness * step * h, nearScale = def->tuning.nearStiffness * step * h, rest = 2.0f * f->restDensity;
+	float tensile = def->tuning.tensilePressure, single = f->restDensity, pullScale = def->cohesion * step * h;
 	bool clamped = tensile < 1.0f;
 	float sigma = def->viscosity, beta = def->tuning.quadraticViscosity, dt = f->h;
 	bool viscous = sigma > 0.0f || beta > 0.0f;
@@ -341,7 +342,7 @@ static void DensityTask( int start, int end, int worker, void* context )
 		return;
 	}
 
-	float rest = f->restDensity;
+	float rest = f->restDensity, step = b2fStepScale( f->h );
 	for ( int k = start; k < end; ++k )
 	{
 		int i = DensityParticle( f, k );
@@ -349,8 +350,8 @@ static void DensityTask( int start, int end, int worker, void* context )
 		Density( f, i, pairs, f->rho + i, f->rhoNear + i );
 		const b2LiquidDef* def = &f->liquids[f->liquid[i]].def;
 		float hi = 2.0f * b2fLatticeSize( f->size[i] ), hi2 = hi * hi;
-		f->pressure[i] = def->tuning.stiffness * hi2 * TensileClamp( f->rho[i] - rest, def->tuning.tensilePressure );
-		f->nearPressure[i] = def->tuning.nearStiffness * hi2 * f->rhoNear[i];
+		f->pressure[i] = def->tuning.stiffness * step * hi2 * TensileClamp( f->rho[i] - rest, def->tuning.tensilePressure );
+		f->nearPressure[i] = def->tuning.nearStiffness * step * hi2 * f->rhoNear[i];
 		if ( springy )
 		{
 			OfferSprings( f, i, pairs );
@@ -375,7 +376,7 @@ static void AccumulateTask( int start, int end, int worker, void* context )
 		return;
 	}
 
-	float dt = f->h;
+	float dt = f->h, step = b2fStepScale( dt );
 	for ( int i = start; i < end; ++i )
 	{
 		if ( f->asleep[i] != 0 )
@@ -396,7 +397,7 @@ static void AccumulateTask( int start, int end, int worker, void* context )
 		const b2fLiquidPair* pair = row + f->liquid[j];                                                                \
 		float sj = f->size[j], h = b2fLatticeSize( si + sj );                                                          \
 		float q = 1.0f - l / h, mean = 0.5f * ( si + sj ), w = pair->weight * sj * sj / ( mean * mean );             \
-		float pull = pair->cohesion * h * h * q * ( 1.0f - 2.0f * q );                                                 \
+		float pull = pair->cohesion * step * h * h * q * ( 1.0f - 2.0f * q );                                          \
 		float d = 0.5f * w * ( ( pressure + f->pressure[j] ) * q + ( nearPressure + f->nearPressure[j] ) * q * q - pull ) / ( h * l ); \
 		moveX -= d * dx;                                                                                               \
 		moveY -= d * dy;                                                                                               \
@@ -446,7 +447,7 @@ static void ApplyTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
 	b2fFluid* f = context;
-	float dt = f->h;
+	float dt = f->h, step = b2fStepScale( dt );
 	float restRatio = 1.0f + B2F_SQUEEZE_SURFACE, invRest = 1.0f / f->restDensity;
 	for ( int i = start; i < end; ++i )
 	{
@@ -483,7 +484,8 @@ static void ApplyTask( int start, int end, int worker, void* context )
 		{
 			const b2LiquidDef* def = &f->liquids[f->liquid[i]].def;
 			float excess = TensileClamp( f->rho[i] - f->restDensity, def->tuning.tensilePressure );
-			ApplyWallMoves( f, i, def->tuning.stiffness * radius * excess, def->tuning.nearStiffness * radius * f->rhoNear[i], def->adhesion, radius );
+			ApplyWallMoves( f, i, def->tuning.stiffness * step * radius * excess, def->tuning.nearStiffness * step * radius * f->rhoNear[i],
+							def->adhesion * step, radius );
 		}
 	}
 }
