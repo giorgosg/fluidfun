@@ -813,11 +813,13 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			// Only partners within half their own reach, as Winchenbach et al. 2017 take them (Sec. 6.2: within h_j / 2,
 			// since merging over long distances tends to be unstable). A partner moves toward the giver by its share
 			// of the distance, so this bounds the move by the share of the partner's own size. Out to the giver's
-			// reach, a small partner of a large giver moved by up to seven times its size, and the step after it
-			// pushed it back (findings 93).
+			// reach, a small partner of a large giver moved by up to eleven times its size, and the step after it
+			// pushed it back (findings 93). Settling a spawn, the liquid has not moved yet and the passes run before
+			// it does, so the giver's reach stays: with the limit there too a spawned 3 m pool kept a quarter more
+			// particles and took longer to come to rest.
 			float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
 			float halfReach = b2fLatticeSize( f->size[j] );
-			if ( d2 < reach2 && d2 < halfReach * halfReach && f->adaptMass[j] + give / (float)( count + 1 ) < baseMass )
+			if ( d2 < reach2 && ( settle || d2 < halfReach * halfReach ) && f->adaptMass[j] + give / (float)( count + 1 ) < baseMass )
 			{
 				partners[count++] = j;
 			}
