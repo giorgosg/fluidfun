@@ -168,11 +168,15 @@ typedef struct b2FluidDef
 	bool enableSleep;
 	/// Scale the solver's moves with the square of the substep, as Clavet et al. 2005 scale theirs (Eq. 3 and 6):
 	/// pressure, near pressure, cohesion and adhesion, which are forces the solver applies as moves. Off, each of them
-	/// moves a particle by the same amount every substep, so more substeps make the liquid stiffer. On, liquid stands,
-	/// squeezes and settles at any substep shorter than 1/240 s as it does at 4 substeps at 60 Hz, where on and off are
-	/// the same. A longer substep, under 4 substeps at 60 Hz, moves as with the flag off, softer than at 4: larger
-	/// moves overshoot in one substep where liquid is squeezed most, and keep pool corners ringing. Springs,
-	/// plasticity, viscosity and gravity scale with the substep either way. Off by default for now.
+	/// moves a particle by the same amount every substep, so more substeps make the liquid stiffer. On, at substeps
+	/// shorter than 1/240 s the pressure solve squeezes liquid as 4 substeps at 60 Hz do, where on and off are the same:
+	/// a pool stands at the same height and density by depth. The scale is ( h / (1/240 s) )^2 capped at 1, so it goes
+	/// by the substep's length, not the count: 120 Hz with 4 substeps scales by 0.25 and changes behaviour, 30 Hz with 4
+	/// changes nothing. A substep longer than 1/240 s, under 4 substeps at 60 Hz, moves as with the flag off, softer
+	/// than at 4, since larger moves kept default water's pool corners ringing; the cap was measured on default water
+	/// only. Friction, the move limit and the speed cap still act per substep, so splashes, thin films and resting
+	/// bodies can still differ with the substep count. Springs, plasticity, viscosity and gravity scale with the substep
+	/// either way. Off by default for now. Changing it wakes the liquid.
 	bool enableStepScaling;
 
 	/// Used internally to detect a valid definition. DO NOT SET.
@@ -253,7 +257,7 @@ B2_API void b2Fluid_EnableSleep( b2FluidId fluidId, bool flag );
 B2_API bool b2Fluid_IsSleepEnabled( b2FluidId fluidId );
 
 /// Whether the solver's moves scale with the square of the substep, b2FluidDef::enableStepScaling. Takes effect at the
-/// next step.
+/// next step, and a change wakes every particle.
 B2_API void b2Fluid_EnableStepScaling( b2FluidId fluidId, bool flag );
 B2_API bool b2Fluid_IsStepScalingEnabled( b2FluidId fluidId );
 

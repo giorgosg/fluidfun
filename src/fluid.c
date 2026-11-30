@@ -611,7 +611,12 @@ bool b2Fluid_IsSleepEnabled( b2FluidId fluidId )
 void b2Fluid_EnableStepScaling( b2FluidId fluidId, bool flag )
 {
 	b2fFluid* f = b2fGetFluid( fluidId );
-	f->def.enableStepScaling = flag;
+	// The moves change, so liquid asleep under the old ones wakes to settle under the new, as for the other settings
+	if ( f->def.enableStepScaling != flag )
+	{
+		f->def.enableStepScaling = flag;
+		b2fWakeAll( f );
+	}
 	B2_REC( f->world, FluidEnableStepScaling, fluidId, flag );
 }
 

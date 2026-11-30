@@ -819,13 +819,13 @@ struct b2fFluid
 #define B2F_STEP_REFERENCE ( 1.0f / 240.0f )
 
 // The most the moves are scaled, which keeps them from growing past the reference: a substep longer than 1/240 s, under
-// 4 substeps at 60 Hz, moves as the flag off does. Findings 91: in a still 10 m pool of default water at 2 substeps,
-// moves scaled up by 1.25, 1.5, 1.78, 2 and 4 keep the floor corners ringing at rms 0.03, 0.09, 0.17, 0.21 and 0.82
-// m/s, where unscaled it settles to 0.0002; at 3 substeps, scaled by its own 1.78, findings 78's corner ring holds at
-// 0.05 m/s (compressive, 0.66 of its motion along pair lines). The same moves at 4 substeps, under a 1.78 times smaller
-// load, settle. So the reference is where the solver already runs close to what one Jacobi substep can take where
-// liquid is squeezed most (findings 77's linearisation: 0.28 of a density error cancelled a substep just above rest,
-// 0.34 at 1.2 times rest), and the cap is ours.
+// 4 substeps at 60 Hz, moves as the flag off does. Empirical, from default water only (findings 91): in a still 10 m
+// pool at 2 substeps, moves scaled up by 1.25, 1.5, 1.78, 2 and 4 keep the floor corners ringing at rms 0.030, 0.091,
+// 0.169, 0.226 and 0.830 m/s, where unscaled it settles to 0.0002; at 3 substeps, scaled by its own 1.78, findings 78's
+// corner ring holds at 0.05 m/s. The same moves at 4 substeps, under a 1.78 times smaller load, settle: the ring is
+// findings 78's limit under load. That the squeezed corners are at the limit of one Jacobi substep is a guess, not
+// measured. The cap is relative to each liquid's own stiffness, so a softer liquid is not stiffened at long substeps
+// though it might take it, and a stiffer one may ring already at the reference. Ours.
 #define B2F_STEP_SCALE_MAX 1.0f
 
 // What the pressure, near pressure, cohesion and adhesion moves are scaled by at substep h: 1 with the flag off
