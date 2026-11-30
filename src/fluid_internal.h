@@ -648,7 +648,12 @@ struct b2fFluid
 	b2fLiquidPair liquidPairs[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
 	// The most of the step scale each liquid's pressure, near pressure, cohesion and adhesion moves take, which keeps
 	// its substep stable about its still state (b2fLiquidScale), and the settings it was worked out from. Rebuilt by
-	// b2fUpdateLiquids, so not in a snapshot.
+	// b2fUpdateLiquids, so not in a snapshot. Past a gain of 1 the settings no longer act alone: the cap is 1 / gain,
+	// and the gain grows with each of them, so raising one softens the others. From cohesion 0.25 to 1 (water's other
+	// settings) the cohesion move goes only from 0.147 to 0.21 a substep, while stiffness falls from 0.021 to 0.007
+	// (findings 95). Cohesion between two different liquids (b2Liquid_SetCohesionBetween) takes the smaller of their
+	// caps but is not in either prototype, so a pair set above both liquids' own cohesion can still pass the limit at
+	// their interface.
 	float moveCap[B2F_MAX_LIQUIDS];
 	float capFrom[B2F_MAX_LIQUIDS][4];
 	// For each liquid a bit for every liquid it pushes on, itself always included, and whether some pair of live

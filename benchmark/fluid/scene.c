@@ -321,6 +321,10 @@ LabScene LabDefaultScene( LabSceneType type )
 
 		case lab_slime:
 			s.name = "Slime Stairs";
+			// The slime takes 0.59 of its moves at 4 substeps, the most that keeps it from churning, against gravity,
+			// viscosity and wall friction at their full size a substep, and then stalls on a step in some spawns. At 8
+			// the Δt² scale (0.25) is under that cap, and it runs down as it did before (findings 95).
+			s.subSteps = 8;
 			s.viewCenter = (b2Vec2){ 0.0f, 2.5f };
 			s.viewHalfWidth = 3.5f;
 			s.color[0] = 90.0f;

@@ -254,20 +254,33 @@ static void UniformAccumulate( b2fFluid* f, int start, int end )
 
 // The prototype: a periodic patch of B2F_PROTO_SIDE^2 particles of size 1 on the spawn's hexagonal lattice, at the
 // spacing still liquid of the settings rests at, in units of particleSpacing (radius 2). Wider than twice the radius,
-// so each pair is counted once. Its pairs are found once, with the periodic image each one reaches across, and kept
-// for the small moves the gain is measured with.
+// so each pair is counted once. Its pairs are found once, with the periodic image each one reaches across (wrap, in
+// boxes), and kept for the small moves the gain is measured with. About 3 KB.
 #define B2F_PROTO_SIDE 8
 #define B2F_PROTO_COUNT ( B2F_PROTO_SIDE * B2F_PROTO_SIDE )
 #define B2F_PROTO_PAIRS 24
+// Power iterations: 30 left water's gain 2% under the full spectrum's (0.330 against 0.336), 100 within 0.3%; 1.8 ms
+#define B2F_PROTO_ITERATIONS 100
 
 typedef struct b2fPrototype
 {
 	b2Vec2 p[B2F_PROTO_COUNT];
-	int count[B2F_PROTO_COUNT];
-	int j[B2F_PROTO_COUNT][B2F_PROTO_PAIRS];
-	b2Vec2 shift[B2F_PROTO_COUNT][B2F_PROTO_PAIRS];
+	b2Vec2 box;
 	float rest;
+	unsigned char count[B2F_PROTO_COUNT];
+	unsigned char j[B2F_PROTO_COUNT][B2F_PROTO_PAIRS];
+	signed char wrap[B2F_PROTO_COUNT][B2F_PROTO_PAIRS][2];
 } b2fPrototype;
+
+_Static_assert( B2F_PROTO_COUNT <= 256, "prototype indices are bytes" );
+
+// From particle i to its n-th pair, at positions x
+static inline b2Vec2 PrototypeOffset( const b2fPrototype* proto, const b2Vec2* x, int i, int n )
+{
+	const signed char* wrap = proto->wrap[i][n];
+	b2Vec2 d = b2Sub( x[proto->j[i][n]], x[i] );
+	return ( b2Vec2 ){ d.x + (float)wrap[0] * proto->box.x, d.y + (float)wrap[1] * proto->box.y };
+}
 
 static void PrototypeLattice( b2fPrototype* proto, float spacing )
 {
@@ -279,24 +292,25 @@ static void PrototypeLattice( b2fPrototype* proto, float spacing )
 			proto->p[r * B2F_PROTO_SIDE + c] = ( b2Vec2 ){ ( (float)c + ( r & 1 ? 0.5f : 0.0f ) ) * spacing, (float)r * 0.8660254f * spacing };
 		}
 	}
-	b2Vec2 box = { B2F_PROTO_SIDE * spacing, B2F_PROTO_SIDE * 0.8660254f * spacing };
+	proto->box = ( b2Vec2 ){ B2F_PROTO_SIDE * spacing, B2F_PROTO_SIDE * 0.8660254f * spacing };
 	for ( int i = 0; i < B2F_PROTO_COUNT; ++i )
 	{
 		int n = 0;
 		for ( int j = 0; j < B2F_PROTO_COUNT; ++j )
 		{
 			b2Vec2 d = b2Sub( proto->p[j], proto->p[i] );
-			b2Vec2 shift = { -box.x * roundf( d.x / box.x ), -box.y * roundf( d.y / box.y ) };
-			d = b2Add( d, shift );
+			float wx = -roundf( d.x / proto->box.x ), wy = -roundf( d.y / proto->box.y );
+			d = ( b2Vec2 ){ d.x + wx * proto->box.x, d.y + wy * proto->box.y };
 			// A margin over the radius, so a pair the small moves bring within reach is kept
 			if ( j != i && b2Length( d ) < 1.05f * h && n < B2F_PROTO_PAIRS )
 			{
-				proto->j[i][n] = j;
-				proto->shift[i][n] = shift;
+				proto->j[i][n] = (unsigned char)j;
+				proto->wrap[i][n][0] = (signed char)wx;
+				proto->wrap[i][n][1] = (signed char)wy;
 				n += 1;
 			}
 		}
-		proto->count[i] = n;
+		proto->count[i] = (unsigned char)n;
 	}
 }
 
@@ -311,7 +325,7 @@ static void PrototypeMoves( const b2LiquidDef* def, const b2fPrototype* proto, c
 		float a = 0.0f, b = 0.0f;
 		for ( int n = 0; n < proto->count[i]; ++n )
 		{
-			float l = b2Length( b2Add( b2Sub( x[proto->j[i][n]], x[i] ), proto->shift[i][n] ) );
+			float l = b2Length( PrototypeOffset( proto, x, i, n ) );
 			if ( l < h )
 			{
 				float q = 1.0f - l / h;
@@ -331,7 +345,7 @@ static void PrototypeMoves( const b2LiquidDef* def, const b2fPrototype* proto, c
 		for ( int n = 0; n < proto->count[i]; ++n )
 		{
 			int j = proto->j[i][n];
-			b2Vec2 d = b2Add( b2Sub( x[j], x[i] ), proto->shift[i][n] );
+			b2Vec2 d = PrototypeOffset( proto, x, i, n );
 			float l = b2Length( d );
 			if ( l < h )
 			{
@@ -346,10 +360,11 @@ static void PrototypeMoves( const b2LiquidDef* def, const b2fPrototype* proto, c
 }
 
 // The largest gain of the moves about still liquid, at step scale 1: power iteration on the Jacobian of the prototype's
-// moves, by finite differences. The mode that wins where the gain matters is a short wave (two rows), which the patch
-// holds; a 12 by 12 patch gives the same to three digits (findings 95, cohesion_stability.py). Ours, PCISPH's idea
-// of working a factor out once on a prototype particle with a full neighbourhood (Solenthaler and Pajarola 2009, Eq. 8)
-// put to the substep's stability rather than its pressure.
+// moves, by finite differences, from a fixed pseudo-random start so that no mode is left out by symmetry. The mode that
+// wins where the gain matters is a short wave (two rows), which the patch holds; a 12 by 12 patch gives the same to
+// within a few per cent (findings 95, cohesion_stability.py). Ours, PCISPH's idea of working a factor out once on a
+// prototype particle with a full neighbourhood (Solenthaler and Pajarola 2009, Eq. 8) put to the substep's stability
+// rather than its pressure.
 float b2fPrototypeGain( const b2LiquidDef* def )
 {
 	b2fPrototype proto;
@@ -360,7 +375,7 @@ float b2fPrototypeGain( const b2LiquidDef* def )
 	proto.rest = 0.0f;
 	for ( int n = 0; n < proto.count[0]; ++n )
 	{
-		float l = b2Length( b2Add( b2Sub( proto.p[proto.j[0][n]], proto.p[0] ), proto.shift[0][n] ) );
+		float l = b2Length( PrototypeOffset( &proto, proto.p, 0, n ) );
 		if ( l < 2.0f )
 		{
 			proto.rest += ( 1.0f - 0.5f * l ) * ( 1.0f - 0.5f * l );
@@ -370,16 +385,24 @@ float b2fPrototypeGain( const b2LiquidDef* def )
 	PrototypeLattice( &proto, 1.0f / sqrtf( b2fRestPacking( &def->tuning, def->cohesion ) ) );
 	PrototypeMoves( def, &proto, proto.p, base );
 
-	// A start with some of every mode in it
+	// The start: xorshift32 from a fixed seed, components in [-1, 1)
+	uint32_t seed = 2463534242u;
 	for ( int i = 0; i < B2F_PROTO_COUNT; ++i )
 	{
-		int r = i / B2F_PROTO_SIDE, c = i % B2F_PROTO_SIDE;
-		v[i] = ( b2Vec2 ){ ( c & 1 ? -1.0f : 1.0f ) * ( r % 3 ? 1.0f : -0.5f ), ( r & 1 ? -0.3f : 0.3f ) };
+		float c[2];
+		for ( int k = 0; k < 2; ++k )
+		{
+			seed ^= seed << 13;
+			seed ^= seed >> 17;
+			seed ^= seed << 5;
+			c[k] = (float)( seed >> 8 ) * ( 2.0f / 16777216.0f ) - 1.0f;
+		}
+		v[i] = ( b2Vec2 ){ c[0], c[1] };
 	}
 
 	const float eps = 1e-3f;
 	float gain = 0.0f;
-	for ( int iteration = 0; iteration < 30; ++iteration )
+	for ( int iteration = 0; iteration < B2F_PROTO_ITERATIONS; ++iteration )
 	{
 		float norm = 0.0f;
 		for ( int i = 0; i < B2F_PROTO_COUNT; ++i )
@@ -554,7 +577,7 @@ static void AccumulateTask( int start, int end, int worker, void* context )
 		const b2fLiquidPair* pair = row + f->liquid[j];                                                                \
 		float sj = f->size[j], h = b2fLatticeSize( si + sj );                                                          \
 		float q = 1.0f - l / h, mean = 0.5f * ( si + sj ), w = pair->weight * sj * sj / ( mean * mean );             \
-		float pull = pair->cohesion * b2MinFloat( step, pair->moveCap ) * h * h * q * ( 1.0f - 2.0f * q );                                  \
+		float pull = pair->cohesion * b2MinFloat( step, pair->moveCap ) * h * h * q * ( 1.0f - 2.0f * q );           \
 		float d = 0.5f * w * ( ( pressure + f->pressure[j] ) * q + ( nearPressure + f->nearPressure[j] ) * q * q - pull ) / ( h * l ); \
 		moveX -= d * dx;                                                                                               \
 		moveY -= d * dy;                                                                                               \

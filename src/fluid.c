@@ -273,8 +273,9 @@ void b2fUpdateLiquids( b2fFluid* f )
 	{
 		b2fLiquid* liquid = f->liquids + a;
 		liquid->mass = liquid->def.density * 0.8660254f * spacing * spacing / B2F_REST_FILL;
-		// The prototype is worked out again only when what it reads changes: the Lava Lamp sets its waxes' settings
-		// every step of a swap
+		// The cap on the liquid's moves (moveCap in fluid_internal.h): past a gain of 1, raising stiffness, near
+		// stiffness or cohesion softens the others. The prototype is worked out again only when what it reads changes
+		// (1.8 ms): the Lava Lamp sets its waxes' settings every step of a swap.
 		const b2LiquidTuning* t = &liquid->def.tuning;
 		float from[4] = { t->stiffness, t->nearStiffness, t->tensilePressure, liquid->def.cohesion };
 		if ( memcmp( from, f->capFrom[a], sizeof( from ) ) != 0 || f->moveCap[a] == 0.0f )

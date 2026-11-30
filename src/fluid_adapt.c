@@ -6,11 +6,11 @@
 #include "physics_world.h"
 
 // Depth at which particles of a liquid reach its coarsest size
-static float AdaptiveReach( const b2fFluid* f, int liquid, float g, float h )
+static float AdaptiveReach( const b2fFluid* f, int liquid, float g )
 {
 	const b2LiquidDef* def = &f->liquids[liquid].def;
-	float coarse = def->tuning.adaptiveRatio * f->spacing;
-	float stiffness = def->tuning.stiffness * b2MinFloat( b2fStepScale( h ), f->moveCap[liquid] );
+	float coarse = def->tuning.adaptiveRatio * f->spacing, h = f->h;
+	float stiffness = def->tuning.stiffness * b2fLiquidScale( f, liquid );
 	float reach = g > 0.0f && h > 0.0f ? 0.5f * B2F_DEPTH_LIMIT_SCALE * stiffness * coarse * coarse / ( g * h * h ) : FLT_MAX;
 	return f->def.adaptiveDepth > 0.0f && f->def.adaptiveDepth < reach ? f->def.adaptiveDepth : reach;
 }
@@ -594,7 +594,7 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 		// matters, not which way it points. Without gravity nothing has weight, so no size is unsafe: the reach is
 		// adaptiveDepth alone, and the depth limit does nothing.
 		float g = b2AbsFloat( def->gravityScale ) * b2Length( f->worldGravity );
-		float reach = AdaptiveReach( f, l, g, f->h );
+		float reach = AdaptiveReach( f, l, g );
 		// The stiffness the solver moves by at this substep
 		float stiffness = def->tuning.stiffness * b2fLiquidScale( f, l );
 		sizes[l] = ( b2fLiquidSizes ){
