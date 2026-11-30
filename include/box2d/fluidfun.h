@@ -22,7 +22,8 @@ typedef struct b2LiquidTuning
 	/// the largest move a substep and the speed cap still act per substep, so splashes, thin films and resting bodies
 	/// can still change with the substep count.
 	float stiffness;
-	/// The same for near density, which keeps neighbours from clumping. Usually 2.5 times stiffness.
+	/// The same for near density, which keeps neighbours from clumping. About 2.5 times stiffness; water's default is
+	/// 0.09 against 0.035.
 	float nearStiffness;
 	/// Share of the pull that pressure gives below rest density, from 0, where pressure only pushes, to 1, where it
 	/// pulls as hard as it pushes. At 1 the pull is the liquid's only tension, as in Clavet's double density, and it
