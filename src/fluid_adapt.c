@@ -822,13 +822,17 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			continue;
 		}
 
+		// Partners take the mass with its momentum, as in Winchenbach et al. 2017 (Eq. 6 and 8), but stay where they
+		// are. The paper also moves each to the mass weighted mean of the two positions, which keeps the centre of mass
+		// where it was. Here that jump toward the giver, against neighbours that did not move, was a fifth of the
+		// partner's size on average in the Tank and up to seven times it, and gave the next step a kick of 1.4 to 2.3
+		// times the frame's mean square deviation, fading over about a second, at every step of an exchange (findings
+		// 93). Staying put, it is an eighth of that, and the Tank's level and floating crates are where they were.
 		float share = give / (float)count;
 		for ( int k = 0; k < count; ++k )
 		{
 			int j = partners[k];
 			float m = f->adaptMass[j], total = m + share;
-			f->pos[j].x = ( f->pos[j].x * m + x * share ) / total;
-			f->pos[j].y = ( f->pos[j].y * m + y * share ) / total;
 			f->vx[j] = ( f->vx[j] * m + f->vx[i] * share ) / total;
 			f->vy[j] = ( f->vy[j] * m + f->vy[i] * share ) / total;
 			f->adaptMass[j] = total;
