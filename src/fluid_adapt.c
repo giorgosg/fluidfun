@@ -27,6 +27,10 @@ enum
 
 #define B2F_MAX_PARTNERS 6
 
+// How far a partner taking mass may be from the giver, in the partner's lattice sizes: just past the spawn lattice's
+// pitch, B2F_SPAWN_SPACING, so its nearest neighbours there are in reach and no further (findings 93)
+#define B2F_PARTNER_REACH 1.1f
+
 // Seconds for a particle's remembered speed to halve
 #define B2F_SPEED_MEMORY 0.5f
 #define B2F_MAX_CHILDREN 7
@@ -810,16 +814,16 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 				continue;
 			}
 
-			// Only partners within half their own reach, as Winchenbach et al. 2017 take them (Sec. 6.2: within h_j / 2,
-			// since merging over long distances tends to be unstable). A partner moves toward the giver by its share
-			// of the distance, so this bounds the move by the share of the partner's own size. Out to the giver's
-			// reach, a small partner of a large giver moved by up to eleven times its size, and the step after it
-			// pushed it back (findings 93). Settling a spawn, the liquid has not moved yet and the passes run before
-			// it does, so the giver's reach stays: with the limit there too a spawned 3 m pool kept a quarter more
-			// particles and took longer to come to rest.
+			// Only partners near enough, as Winchenbach et al. 2017 take them (Sec. 6.2: within h_j / 2, since merging
+			// over long distances tends to be unstable). A partner moves toward the giver by its share of the distance,
+			// so this bounds the move by its share of the partner's own size. Out to the giver's reach, a small partner
+			// of a large giver moved by up to eleven times its size, and the step after it pushed it back (findings
+			// 93). Half our reach is one lattice size, just under the spawn lattice's pitch of B2F_SPAWN_SPACING, so
+			// there an even lattice found no partner at all and fine liquid never coarsened; the limit is the nearest
+			// neighbours of such a lattice instead. At 1.25 the liquid was as lively as with no limit.
 			float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
-			float halfReach = b2fLatticeSize( f->size[j] );
-			if ( d2 < reach2 && ( settle || d2 < halfReach * halfReach ) && f->adaptMass[j] + give / (float)( count + 1 ) < baseMass )
+			float partnerReach = B2F_PARTNER_REACH * b2fLatticeSize( f->size[j] );
+			if ( d2 < reach2 && d2 < partnerReach * partnerReach && f->adaptMass[j] + give / (float)( count + 1 ) < baseMass )
 			{
 				partners[count++] = j;
 			}
