@@ -14,7 +14,13 @@ extern "C" {
 /// What each does, and what has been measured about it, is written up outside this header.
 typedef struct b2LiquidTuning
 {
-	/// Displacement per substep per unit of density error, as a fraction of the interaction radius
+	/// Displacement per substep per unit of density error, as a fraction of the interaction radius, at a substep of
+	/// 1/240 s (4 substeps at 60 Hz). Like nearStiffness, cohesion and adhesion it is scaled by the square of the
+	/// substep over that, as Clavet et al. 2005 scale theirs (Eq. 3), so liquid squeezes and stands the same at any
+	/// shorter substep: 8 substeps or 120 Hz no longer make it stiffer. A longer substep, under 4 substeps at 60 Hz,
+	/// keeps the moves of 1/240 s, since larger ones made pool corners ring: liquid there is softer than at 4. Friction,
+	/// the largest move a substep and the speed cap still act per substep, so splashes, thin films and resting bodies
+	/// can still change with the substep count.
 	float stiffness;
 	/// The same for near density, which keeps neighbours from clumping. Usually 2.5 times stiffness.
 	float nearStiffness;
@@ -166,18 +172,6 @@ typedef struct b2FluidDef
 	/// costs much less until something wakes it. Bodies in liquid that is asleep around them may sleep too. It also
 	/// needs the world's sleep, b2World_EnableSleeping. On by default.
 	bool enableSleep;
-	/// Scale the solver's moves with the square of the substep, as Clavet et al. 2005 scale theirs (Eq. 3 and 6):
-	/// pressure, near pressure, cohesion and adhesion, which are forces the solver applies as moves. Off, each of them
-	/// moves a particle by the same amount every substep, so more substeps make the liquid stiffer. On, at substeps
-	/// shorter than 1/240 s the pressure solve squeezes liquid as 4 substeps at 60 Hz do, where on and off are the same:
-	/// a pool stands at the same height and density by depth. The scale is ( h / (1/240 s) )^2 capped at 1, so it goes
-	/// by the substep's length, not the count: 120 Hz with 4 substeps scales by 0.25 and changes behaviour, 30 Hz with 4
-	/// changes nothing. A substep longer than 1/240 s, under 4 substeps at 60 Hz, moves as with the flag off, softer
-	/// than at 4, since larger moves kept default water's pool corners ringing; the cap was measured on default water
-	/// only. Friction, the move limit and the speed cap still act per substep, so splashes, thin films and resting
-	/// bodies can still differ with the substep count. Springs, plasticity, viscosity and gravity scale with the substep
-	/// either way. Off by default for now. Changing it wakes the liquid.
-	bool enableStepScaling;
 
 	/// Used internally to detect a valid definition. DO NOT SET.
 	int internalValue;
@@ -255,11 +249,6 @@ B2_API float b2Fluid_GetAdaptiveFullBox( b2FluidId fluidId );
 /// only while the world's sleep is on as well.
 B2_API void b2Fluid_EnableSleep( b2FluidId fluidId, bool flag );
 B2_API bool b2Fluid_IsSleepEnabled( b2FluidId fluidId );
-
-/// Whether the solver's moves scale with the square of the substep, b2FluidDef::enableStepScaling. Takes effect at the
-/// next step, and a change wakes every particle.
-B2_API void b2Fluid_EnableStepScaling( b2FluidId fluidId, bool flag );
-B2_API bool b2Fluid_IsStepScalingEnabled( b2FluidId fluidId );
 
 /// The most particles the fluid will grow to hold. It cannot go below the room the fluid already has, and a value
 /// below that keeps that room as the most.

@@ -186,7 +186,7 @@ static void UniformAccumulate( b2fFluid* f, int start, int end )
 {
 	const b2LiquidDef* def = &f->liquids[0].def;
 	float h = f->radius, h2 = h * h, inv = 1.0f / h;
-	float step = b2fStepScale( f, f->h );
+	float step = b2fStepScale( f->h );
 	float scale = def->tuning.stiffness * step * h, nearScale = def->tuning.nearStiffness * step * h, rest = 2.0f * f->restDensity;
 	float tensile = def->tuning.tensilePressure, single = f->restDensity, pullScale = def->cohesion * step * h;
 	bool clamped = tensile < 1.0f;
@@ -342,7 +342,7 @@ static void DensityTask( int start, int end, int worker, void* context )
 		return;
 	}
 
-	float rest = f->restDensity, step = b2fStepScale( f, f->h );
+	float rest = f->restDensity, step = b2fStepScale( f->h );
 	for ( int k = start; k < end; ++k )
 	{
 		int i = DensityParticle( f, k );
@@ -376,7 +376,7 @@ static void AccumulateTask( int start, int end, int worker, void* context )
 		return;
 	}
 
-	float dt = f->h, step = b2fStepScale( f, dt );
+	float dt = f->h, step = b2fStepScale( dt );
 	for ( int i = start; i < end; ++i )
 	{
 		if ( f->asleep[i] != 0 )
@@ -447,7 +447,7 @@ static void ApplyTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
 	b2fFluid* f = context;
-	float dt = f->h, step = b2fStepScale( f, dt );
+	float dt = f->h, step = b2fStepScale( dt );
 	float restRatio = 1.0f + B2F_SQUEEZE_SURFACE, invRest = 1.0f / f->restDensity;
 	for ( int i = start; i < end; ++i )
 	{

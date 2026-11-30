@@ -175,7 +175,6 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		// Wakes everything, and lets it fall asleep again
 		b2Fluid_EnableSleep( s->fluid, false );
 		b2Fluid_EnableSleep( s->fluid, true );
-		b2Fluid_EnableStepScaling( s->fluid, true );
 	}
 
 	b2FluidEvents events = b2Fluid_GetEvents( s->fluid );

@@ -284,9 +284,6 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.name = "Lava Lamp";
 			s.viewCenter = (b2Vec2){ 0.0f, 4.0f };
 			s.viewHalfWidth = 4.5f;
-			// At 4 the wax on the floor carries about 6 m of liquid, three times what fine particles hold there, and
-			// shakes once it turns light
-			s.subSteps = 8;
 			s.controlLabel = "Swap every (s)";
 			s.control = 10.0f;
 			s.controlMin = 2.0f;
@@ -420,12 +417,6 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 			def->liquid.density = 13.6f;
 			def->liquid.cohesion = 0.1f;
 			def->liquid.adhesion = 0.025f;
-			break;
-
-		case lab_lava:
-			// Water without cohesion, for now: at water's default, 0.02, the water holds both waxes in place at 8
-			// substeps and the lamp does not turn over (findings sections 80 and 90). The wax sets its own.
-			def->liquid.cohesion = 0.0f;
 			break;
 
 		case lab_plunge:
@@ -935,8 +926,9 @@ static b2FluidId CreateHoney( b2WorldId worldId, LabScene* scene, const LabDef* 
 }
 
 // A closed glass of water with a light, thick liquid at the bottom and a heavy one at the top. They swap densities
-// every so often, so blobs keep rising and sinking past each other, as wax does in a lava lamp. The water has no
-// cohesion (LabSceneSettings): at 0.02 and above it held both waxes in place at 8 substeps (findings 80, 90).
+// every so often, so blobs keep rising and sinking past each other, as wax does in a lava lamp. At 4 substeps, water's
+// default cohesion and the moves scaled by the substep, the waxes swap at every turn, and the wax on the floor shakes
+// at about 1 m/s (peaks 2.4) after each turn (findings 91).
 #define LAB_LAVA_LIGHT 0.4f
 #define LAB_LAVA_HEAVY 1.6f
 #define LAB_LAVA_RAMP 2.0f

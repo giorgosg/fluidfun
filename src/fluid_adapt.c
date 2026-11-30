@@ -10,7 +10,7 @@ static float AdaptiveReach( const b2fFluid* f, int liquid, float g, float h )
 {
 	const b2LiquidDef* def = &f->liquids[liquid].def;
 	float coarse = def->tuning.adaptiveRatio * f->spacing;
-	float stiffness = def->tuning.stiffness * b2fStepScale( f, h );
+	float stiffness = def->tuning.stiffness * b2fStepScale( h );
 	float reach = g > 0.0f && h > 0.0f ? 0.5f * B2F_DEPTH_LIMIT_SCALE * stiffness * coarse * coarse / ( g * h * h ) : FLT_MAX;
 	return f->def.adaptiveDepth > 0.0f && f->def.adaptiveDepth < reach ? f->def.adaptiveDepth : reach;
 }
@@ -592,7 +592,7 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 		float g = b2AbsFloat( def->gravityScale ) * b2Length( f->worldGravity );
 		float reach = AdaptiveReach( f, l, g, f->h );
 		// The stiffness the solver moves by at this substep
-		float stiffness = def->tuning.stiffness * b2fStepScale( f, f->h );
+		float stiffness = def->tuning.stiffness * b2fStepScale( f->h );
 		sizes[l] = ( b2fLiquidSizes ){
 			.baseMass = fineArea * ratio * ratio,
 			.ratio = ratio,

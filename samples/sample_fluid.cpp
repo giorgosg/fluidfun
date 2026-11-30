@@ -6,8 +6,6 @@
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 
-#include <stdlib.h>
-
 // Draws every particle. Liquid 0 is blue, then amber and red. Speed lightens each toward white, and liquid 0 coarser
 // than the finest size is drawn greener. With showAsleep, sleeping particles are drawn dark.
 static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, float pointSize, const float* color, bool showAsleep )
@@ -53,8 +51,6 @@ public:
 				s_defs[i] = LabDefaultDef();
 				s_defs[i].fluid.capacity = 2000000;
 				LabSceneSettings( (LabSceneType)i, s_defs + i );
-				// FLUID_STEP_SCALE=1 starts every scene with the moves scaled by the substep, for comparing windows
-				s_defs[i].fluid.enableStepScaling = getenv( "FLUID_STEP_SCALE" ) != nullptr && atoi( getenv( "FLUID_STEP_SCALE" ) ) != 0;
 			}
 			first = false;
 		}
@@ -112,13 +108,6 @@ public:
 			b2Fluid_EnableSleep( m_fluid, m_def->fluid.enableSleep );
 		}
 		ImGui::Checkbox( "Show asleep", &s_showAsleep );
-		// Clavet's dt^2: off, more substeps make the liquid stiffer; on, 4 substeps and more stand as 4 do
-		if ( ImGui::Checkbox( "Moves scale with substep", &m_def->fluid.enableStepScaling ) )
-		{
-			b2Fluid_EnableStepScaling( m_fluid, m_def->fluid.enableStepScaling );
-		}
-		// The same as the Sub-steps slider under Solver, kept beside the switch that changes what it does
-		ImGui::SliderInt( "Sub-steps##Fluid", &m_context->subStepCount, 1, 16 );
 
 		bool changed = false;
 		changed |= ImGui::SliderFloat( "Stiffness", &m_def->liquid.tuning.stiffness, 0.0f, 0.2f, "%.3f" );

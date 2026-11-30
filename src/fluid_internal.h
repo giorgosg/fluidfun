@@ -813,28 +813,24 @@ struct b2fFluid
 	b2Array( b2FluidSensorEndEvent ) sensorEndEvents;
 };
 
-// The substep the solver's moves were tuned at, 4 substeps at 60 Hz. With b2FluidDef::enableStepScaling the pressure,
-// near pressure, cohesion and adhesion moves are scaled by ( h / B2F_STEP_REFERENCE )^2, Clavet et al. 2005's Δt² in
-// Eq. 3 and 6 with the constant folded into the stiffness, so at this substep the moves are those of the flag off.
+// The substep the solver's moves were tuned at, 4 substeps at 60 Hz. The pressure, near pressure, cohesion and adhesion
+// moves are scaled by ( h / B2F_STEP_REFERENCE )^2, Clavet et al. 2005's Δt² in Eq. 3 and 6 with the constant folded
+// into the stiffness, so a pool squeezes the same at any substep up to this one (findings 91). The reference is ours.
 #define B2F_STEP_REFERENCE ( 1.0f / 240.0f )
 
 // The most the moves are scaled, which keeps them from growing past the reference: a substep longer than 1/240 s, under
-// 4 substeps at 60 Hz, moves as the flag off does. Empirical, from default water only (findings 91): in a still 10 m
-// pool at 2 substeps, moves scaled up by 1.25, 1.5, 1.78, 2 and 4 keep the floor corners ringing at rms 0.030, 0.091,
-// 0.169, 0.226 and 0.830 m/s, where unscaled it settles to 0.0002; at 3 substeps, scaled by its own 1.78, findings 78's
-// corner ring holds at 0.05 m/s. The same moves at 4 substeps, under a 1.78 times smaller load, settle: the ring is
-// findings 78's limit under load. That the squeezed corners are at the limit of one Jacobi substep is a guess, not
-// measured. The cap is relative to each liquid's own stiffness, so a softer liquid is not stiffened at long substeps
-// though it might take it, and a stiffer one may ring already at the reference. Ours.
+// 4 substeps at 60 Hz, moves as at the reference, so liquid there is softer than at 4. Empirical, from default water
+// only (findings 91): in a still 10 m pool at 2 substeps, moves scaled up by 1.25, 1.5, 1.78, 2 and 4 keep the floor
+// corners ringing at rms 0.030, 0.091, 0.169, 0.226 and 0.830 m/s, where unscaled it settles to 0.0002; at 3 substeps,
+// scaled by its own 1.78, findings 78's corner ring holds at 0.05 m/s. The same moves at 4 substeps, under a 1.78 times
+// smaller load, settle: the ring is findings 78's limit under load. That the squeezed corners are at the limit of one
+// Jacobi substep is a guess, not measured. The cap is relative to each liquid's own stiffness, so a softer liquid is not
+// stiffened at long substeps though it might take it, and a stiffer one may ring already at the reference. Ours.
 #define B2F_STEP_SCALE_MAX 1.0f
 
-// What the pressure, near pressure, cohesion and adhesion moves are scaled by at substep h: 1 with the flag off
-static inline float b2fStepScale( const b2fFluid* f, float h )
+// What the pressure, near pressure, cohesion and adhesion moves are scaled by at substep h
+static inline float b2fStepScale( float h )
 {
-	if ( f->def.enableStepScaling == false )
-	{
-		return 1.0f;
-	}
 	float ratio = h / B2F_STEP_REFERENCE, scale = ratio * ratio;
 	return scale < B2F_STEP_SCALE_MAX ? scale : B2F_STEP_SCALE_MAX;
 }
