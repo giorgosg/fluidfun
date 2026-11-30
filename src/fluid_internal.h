@@ -813,6 +813,32 @@ struct b2fFluid
 	b2Array( b2FluidSensorEndEvent ) sensorEndEvents;
 };
 
+// The substep the solver's moves were tuned at, 4 substeps at 60 Hz. With b2FluidDef::enableStepScaling the pressure,
+// near pressure, cohesion and adhesion moves are scaled by ( h / B2F_STEP_REFERENCE )^2, Clavet et al. 2005's Δt² in
+// Eq. 3 and 6 with the constant folded into the stiffness, so at this substep the moves are those of the flag off.
+#define B2F_STEP_REFERENCE ( 1.0f / 240.0f )
+
+// The most the moves are scaled, which keeps them from growing past the reference: a substep longer than 1/240 s, under
+// 4 substeps at 60 Hz, moves as the flag off does. Findings 91: in a still 10 m pool of default water at 2 substeps,
+// moves scaled up by 1.25, 1.5, 1.78, 2 and 4 keep the floor corners ringing at rms 0.03, 0.09, 0.17, 0.21 and 0.82
+// m/s, where unscaled it settles to 0.0002; at 3 substeps, scaled by its own 1.78, findings 78's corner ring holds at
+// 0.05 m/s (compressive, 0.66 of its motion along pair lines). The same moves at 4 substeps, under a 1.78 times smaller
+// load, settle. So the reference is where the solver already runs close to what one Jacobi substep can take where
+// liquid is squeezed most (findings 77's linearisation: 0.28 of a density error cancelled a substep just above rest,
+// 0.34 at 1.2 times rest), and the cap is ours.
+#define B2F_STEP_SCALE_MAX 1.0f
+
+// What the pressure, near pressure, cohesion and adhesion moves are scaled by at substep h: 1 with the flag off
+static inline float b2fStepScale( const b2fFluid* f, float h )
+{
+	if ( f->def.enableStepScaling == false )
+	{
+		return 1.0f;
+	}
+	float ratio = h / B2F_STEP_REFERENCE, scale = ratio * ratio;
+	return scale < B2F_STEP_SCALE_MAX ? scale : B2F_STEP_SCALE_MAX;
+}
+
 static inline void b2fCopyParticle( b2fFluid* f, int to, int from )
 {
 #define B2F_COPY_FIELD( type, name ) f->name[to] = f->name[from];

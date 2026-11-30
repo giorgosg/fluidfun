@@ -10,7 +10,8 @@ static float AdaptiveReach( const b2fFluid* f, int liquid, float g, float h )
 {
 	const b2LiquidDef* def = &f->liquids[liquid].def;
 	float coarse = def->tuning.adaptiveRatio * f->spacing;
-	float reach = g > 0.0f && h > 0.0f ? 0.5f * B2F_DEPTH_LIMIT_SCALE * def->tuning.stiffness * coarse * coarse / ( g * h * h ) : FLT_MAX;
+	float stiffness = def->tuning.stiffness * b2fStepScale( f, h );
+	float reach = g > 0.0f && h > 0.0f ? 0.5f * B2F_DEPTH_LIMIT_SCALE * stiffness * coarse * coarse / ( g * h * h ) : FLT_MAX;
 	return f->def.adaptiveDepth > 0.0f && f->def.adaptiveDepth < reach ? f->def.adaptiveDepth : reach;
 }
 
@@ -590,6 +591,8 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 		// adaptiveDepth alone, and the depth limit does nothing.
 		float g = b2AbsFloat( def->gravityScale ) * b2Length( f->worldGravity );
 		float reach = AdaptiveReach( f, l, g, f->h );
+		// The stiffness the solver moves by at this substep
+		float stiffness = def->tuning.stiffness * b2fStepScale( f, f->h );
 		sizes[l] = ( b2fLiquidSizes ){
 			.baseMass = fineArea * ratio * ratio,
 			.ratio = ratio,
@@ -600,10 +603,10 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			.tolerance = def->tuning.adaptiveTolerance,
 			.limit = def->tuning.adaptiveLimit,
 			.rate = def->tuning.adaptiveRate,
-			.safeScale = fineArea * 2.0f * g * f->h * f->h / ( B2F_DEPTH_LIMIT_SCALE * def->tuning.stiffness * spacing * spacing ),
+			.safeScale = fineArea * 2.0f * g * f->h * f->h / ( B2F_DEPTH_LIMIT_SCALE * stiffness * spacing * spacing ),
 			.depthLimit = ratio > 1.0f && def->tuning.adaptiveDepthLimit,
 		};
-		perMetre[l] = B2F_SQUEEZE_SLOPE * g * f->h * f->h / ( def->tuning.stiffness * spacing * spacing );
+		perMetre[l] = B2F_SQUEEZE_SLOPE * g * f->h * f->h / ( stiffness * spacing * spacing );
 		// A liquid with no reach, weightless and with no adaptiveDepth, stays fine and needs no boxes
 		if ( ratio > 1.0f && reach < FLT_MAX )
 		{

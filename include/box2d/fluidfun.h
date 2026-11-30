@@ -166,6 +166,14 @@ typedef struct b2FluidDef
 	/// costs much less until something wakes it. Bodies in liquid that is asleep around them may sleep too. It also
 	/// needs the world's sleep, b2World_EnableSleeping. On by default.
 	bool enableSleep;
+	/// Scale the solver's moves with the square of the substep, as Clavet et al. 2005 scale theirs (Eq. 3 and 6):
+	/// pressure, near pressure, cohesion and adhesion, which are forces the solver applies as moves. Off, each of them
+	/// moves a particle by the same amount every substep, so more substeps make the liquid stiffer. On, liquid stands,
+	/// squeezes and settles at any substep shorter than 1/240 s as it does at 4 substeps at 60 Hz, where on and off are
+	/// the same. A longer substep, under 4 substeps at 60 Hz, moves as with the flag off, softer than at 4: larger
+	/// moves overshoot in one substep where liquid is squeezed most, and keep pool corners ringing. Springs,
+	/// plasticity, viscosity and gravity scale with the substep either way. Off by default for now.
+	bool enableStepScaling;
 
 	/// Used internally to detect a valid definition. DO NOT SET.
 	int internalValue;
@@ -243,6 +251,11 @@ B2_API float b2Fluid_GetAdaptiveFullBox( b2FluidId fluidId );
 /// only while the world's sleep is on as well.
 B2_API void b2Fluid_EnableSleep( b2FluidId fluidId, bool flag );
 B2_API bool b2Fluid_IsSleepEnabled( b2FluidId fluidId );
+
+/// Whether the solver's moves scale with the square of the substep, b2FluidDef::enableStepScaling. Takes effect at the
+/// next step.
+B2_API void b2Fluid_EnableStepScaling( b2FluidId fluidId, bool flag );
+B2_API bool b2Fluid_IsStepScalingEnabled( b2FluidId fluidId );
 
 /// The most particles the fluid will grow to hold. It cannot go below the room the fluid already has, and a value
 /// below that keeps that room as the most.

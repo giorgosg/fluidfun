@@ -545,6 +545,7 @@ void b2RecW_FLUIDDEF( b2RecBuffer* buf, b2FluidDef v )
 	b2RecW_I32( buf, v.capacity );
 	b2RecW_I32( buf, v.maxCapacity );
 	b2RecW_BOOL( buf, v.enableSleep );
+	b2RecW_BOOL( buf, v.enableStepScaling );
 	// internalValue omitted
 }
 

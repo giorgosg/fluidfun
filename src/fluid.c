@@ -116,6 +116,7 @@ b2FluidDef b2DefaultFluidDef( void )
 	def.capacity = 4096;
 	def.maxCapacity = 1000000;
 	def.enableSleep = true;
+	def.enableStepScaling = false;
 	def.internalValue = B2_SECRET_COOKIE;
 	return def;
 }
@@ -605,6 +606,18 @@ void b2Fluid_EnableSleep( b2FluidId fluidId, bool flag )
 bool b2Fluid_IsSleepEnabled( b2FluidId fluidId )
 {
 	return b2fGetFluid( fluidId )->def.enableSleep;
+}
+
+void b2Fluid_EnableStepScaling( b2FluidId fluidId, bool flag )
+{
+	b2fFluid* f = b2fGetFluid( fluidId );
+	f->def.enableStepScaling = flag;
+	B2_REC( f->world, FluidEnableStepScaling, fluidId, flag );
+}
+
+bool b2Fluid_IsStepScalingEnabled( b2FluidId fluidId )
+{
+	return b2fGetFluid( fluidId )->def.enableStepScaling;
 }
 
 void b2Fluid_SetMaxCapacity( b2FluidId fluidId, int maxCapacity )
