@@ -27,6 +27,10 @@ enum
 
 #define B2F_MAX_PARTNERS 6
 
+// How far a partner taking mass may be from the giver, in the partner's lattice sizes: just past the spawn lattice's
+// pitch, B2F_SPAWN_SPACING, so its nearest neighbours there are in reach and no further (findings 93)
+#define B2F_PARTNER_REACH 1.1f
+
 // Seconds for a particle's remembered speed to halve
 #define B2F_SPEED_MEMORY 0.5f
 #define B2F_MAX_CHILDREN 7
@@ -803,15 +807,23 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 
 			// A particle merging away goes into neighbours at least as heavy, not into a lighter one merging away
 			// too: two such with no other neighbour to take mass, among liquid at its size, otherwise passed the same
-			// mass back and forth every step, each jumping a few centimetres and back, for as long as it lasted
+			// mass back and forth every step, each moved toward the other and back, for as long as it lasted
 			if ( cls == b2f_tooSmall && f->adaptClass[j] == b2f_tooSmall &&
 				 ( f->adaptMass[j] < f->adaptMass[i] || ( f->adaptMass[j] == f->adaptMass[i] && f->id[j] < f->id[i] ) ) )
 			{
 				continue;
 			}
 
-			float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y );
-			if ( dx * dx + dy * dy < reach2 && f->adaptMass[j] + give / (float)( count + 1 ) < baseMass )
+			// Only partners near enough, as Winchenbach et al. 2017 take them (Sec. 6.2: within h_j / 2, since merging
+			// over long distances tends to be unstable). A partner moves toward the giver by its share of the distance,
+			// so this bounds the move by its share of the partner's own size. Out to the giver's reach, a small partner
+			// of a large giver moved by up to eleven times its size, and the step after it pushed it back (findings
+			// 93). Half our reach is one lattice size, just under the spawn lattice's pitch of B2F_SPAWN_SPACING, so
+			// there an even lattice found no partner at all and fine liquid never coarsened; the limit is the nearest
+			// neighbours of such a lattice instead. At 1.25 the liquid was as lively as with no limit.
+			float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
+			float partnerReach = B2F_PARTNER_REACH * b2fLatticeSize( f->size[j] );
+			if ( d2 < reach2 && d2 < partnerReach * partnerReach && f->adaptMass[j] + give / (float)( count + 1 ) < baseMass )
 			{
 				partners[count++] = j;
 			}
@@ -822,6 +834,8 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			continue;
 		}
 
+		// Partners move to the mass weighted mean of their own and the giver's position and velocity (Winchenbach et
+		// al. 2017, Eq. 6 and 8), which keeps the centre of mass and linear momentum
 		float share = give / (float)count;
 		for ( int k = 0; k < count; ++k )
 		{
@@ -849,7 +863,8 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 	// with the rest for the splits below. Asleep particles of the shell, within reach of awake ones, are sized as the
 	// rest are, so liquid that has settled has none to change, and one whose size changes wakes, with what it splits
 	// into. Keeping them out of the pass instead left an awake particle beside sleeping ones with only one neighbour to
-	// trade mass with, and the two passed it back and forth every step, each moving 4 cm and back at 1.5 m/s.
+	// trade mass with, and the two passed it back and forth every step, each moved toward the other and back, 4 cm at
+	// 1.5 m/s when partners could be as far as the giver's reach.
 	b2fClearMarks( f );
 	for ( int i = 0; i < n; ++i )
 	{
