@@ -92,10 +92,6 @@ public:
 	{
 		ImGui::Text( "Particles %d", b2Fluid_GetParticleCount( m_fluid ) );
 		b2FluidProfile p = b2Fluid_GetProfile( m_fluid );
-		ImGui::Text( "Fluid %.2f ms", p.total );
-		ImGui::Text( "prepare %.2f sort %.2f", p.prepare, p.sort );
-		ImGui::Text( "density %.2f collide %.2f", p.density, p.collide );
-		ImGui::Text( "sleep %.2f sizes %.2f", p.sleep, p.sizes );
 		b2FluidParticles particles = b2Fluid_GetParticles( m_fluid );
 		int asleep = 0;
 		for ( int i = 0; i < particles.count; ++i )
@@ -124,7 +120,6 @@ public:
 		changed |= ImGui::SliderFloat( "Size tolerance", &m_def->liquid.tuning.adaptiveTolerance, 0.0f, 0.45f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Split/merge limit", &m_def->liquid.tuning.adaptiveLimit, 1.5f, 4.0f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Exchange rate /s", &m_def->liquid.tuning.adaptiveRate, 0.5f, 60.0f, "%.1f", ImGuiSliderFlags_Logarithmic );
-		ImGui::Text( "Measure %.2f ms", p.measure );
 		changed |= ImGui::SliderFloat( "Contact pressure", &m_def->liquid.tuning.buoyancyAssist, 0.0f, 2.0f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Friction", &m_def->liquid.friction, 0.0f, 0.95f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Added mass", &m_def->liquid.tuning.addedMass, 0.0f, 1.0f, "%.2f" );
