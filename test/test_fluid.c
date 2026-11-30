@@ -1130,10 +1130,9 @@ static int FluidFilter( void )
 		b2FluidBodyState state = b2Fluid_GetBodyState( fluidId, crateId );
 		ENSURE( state.inLiquid == false && state.force.x == 0.0f && state.force.y == 0.0f );
 	}
-	// All of it below the grate, by count. Not the top particle against a margin under the grate: a rebound jet in the
-	// middle, or adhesion holding a particle up the wall with no cohesion to pull it back, stands within a spacing of it
 	int count;
-	TopOfLiquid( fluidId, -1, &count );
+	float top = TopOfLiquid( fluidId, -1, &count );
+	ENSURE( top < grateY - 0.1f );
 	b2FluidAmount amount = b2Fluid_Measure( fluidId, b2_nullLiquidId, b2MakeBoxRegion( ( b2Pos ){ -0.8f, 0.0f }, ( b2Pos ){ 0.8f, grateY } ) );
 	ENSURE( amount.count == count );
 	ENSURE( b2Body_GetPosition( crateId ).y < 0.12f );
@@ -1171,9 +1170,7 @@ static int FluidFilter( void )
 		int counts[2];
 		float first = TopOfLiquid( fluidId, 0, counts ), second = TopOfLiquid( fluidId, 1, counts + 1 );
 		ENSURE( fabsf( first - second ) < 2.0f * def.particleSpacing );
-		// Stacked they would stand about 0.6. Not tighter than 0.5: adhesion holds a corner particle at 0.44 against a
-		// surface at 0.33, with no cohesion to pull it back
-		ENSURE( first < 0.5f && second < 0.5f );
+		ENSURE( first < 0.42f && second < 0.42f );
 
 		// A sensor over the pool that only the second liquid collides with holds just that
 		b2BodyId sensorBody = b2CreateBody( worldId, &bodyDef );

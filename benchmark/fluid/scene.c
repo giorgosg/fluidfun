@@ -381,6 +381,7 @@ LabScene LabDefaultScene( LabSceneType type )
 	return s;
 }
 
+// Liquids with cohesion of their own keep adhesion at 0.025, water's until 2026-11-30 (findings section 90)
 void LabSceneSettings( LabSceneType type, LabDef* def )
 {
 	switch ( type )
@@ -388,6 +389,7 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 		case lab_tap:
 			// Thick enough that the stream breaks into drops. From about 0.15 the liquid holds in the nozzle like a gel.
 			def->liquid.cohesion = 0.1f;
+			def->liquid.adhesion = 0.025f;
 			break;
 
 		case lab_jelly:
@@ -406,6 +408,7 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 		case lab_slime:
 			// Thick, sticky and slow, and all one size
 			def->liquid.cohesion = 0.25f;
+			def->liquid.adhesion = 0.025f;
 			def->liquid.viscosity = 10.0f;
 			def->liquid.friction = 0.5f;
 			def->liquid.tuning.adaptiveRatio = 1.0f;
@@ -416,11 +419,13 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 			// jitters on the floor.
 			def->liquid.density = 13.6f;
 			def->liquid.cohesion = 0.1f;
+			def->liquid.adhesion = 0.025f;
 			break;
 
 		case lab_lava:
-			// Less adhesion than usual, chosen by eye. The wax copies it.
-			def->liquid.adhesion = 0.01f;
+			// Water without cohesion, for now: at water's default, 0.02, the water holds both waxes in place at 8
+			// substeps and the lamp does not turn over (findings sections 80 and 90). The wax sets its own.
+			def->liquid.cohesion = 0.0f;
 			break;
 
 		case lab_plunge:
@@ -432,12 +437,14 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 			// No weight, thick, and all one size, since giving the drops a start speed lays them out at the finest size
 			def->liquid.gravityScale = 0.0f;
 			def->liquid.cohesion = 0.2f;
+			def->liquid.adhesion = 0.025f;
 			def->liquid.tuning.adaptiveRatio = 1.0f;
 			break;
 
 		case lab_drop:
 			// Thicker than water, so the drop holds together and shows its tension
 			def->liquid.cohesion = 0.2f;
+			def->liquid.adhesion = 0.025f;
 			break;
 
 		default:
@@ -788,6 +795,7 @@ static b2FluidId CreateLayers( b2WorldId worldId, LabScene* scene, const LabDef*
 	syrup.density = 1.6f * def->liquid.density;
 	oil.cohesion = 0.1f;
 	syrup.cohesion = 0.1f;
+	oil.adhesion = syrup.adhesion = 0.025f;
 	syrup.viscosity = 4.0f;
 	b2LiquidId light = b2CreateLiquid( fluid, &oil );
 	scene->liquids[1] = light;
@@ -914,6 +922,7 @@ static b2FluidId CreateHoney( b2WorldId worldId, LabScene* scene, const LabDef* 
 	// Viscosity here only damps neighbours closing in, not shear, so on its own it does not slow honey down. Grip on
 	// the ramp and high cohesion make it hold together as a dome, where water spreads and runs.
 	honey.cohesion = 0.2f;
+	honey.adhesion = 0.025f;
 	honey.friction = 0.3f;
 	honey.viscosity = scene->control;
 	scene->second = honey;
@@ -926,8 +935,8 @@ static b2FluidId CreateHoney( b2WorldId worldId, LabScene* scene, const LabDef* 
 }
 
 // A closed glass of water with a light, thick liquid at the bottom and a heavy one at the top. They swap densities
-// every so often, so blobs keep rising and sinking past each other, as wax does in a lava lamp. The water needs
-// water's default cohesion of 0: at 0.04 it held both waxes in place at 8 substeps (findings sections 80 and 90).
+// every so often, so blobs keep rising and sinking past each other, as wax does in a lava lamp. The water has no
+// cohesion (LabSceneSettings): at 0.02 and above it held both waxes in place at 8 substeps (findings 80, 90).
 #define LAB_LAVA_LIGHT 0.4f
 #define LAB_LAVA_HEAVY 1.6f
 #define LAB_LAVA_RAMP 2.0f

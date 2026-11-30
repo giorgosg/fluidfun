@@ -75,14 +75,15 @@ typedef struct b2LiquidDef
 	float viscosity;
 	/// Pull between neighbours more than one spacing apart, and a push closer in, as its own term so that tension is
 	/// set apart from stiffness. In the same units as stiffness. This is the pull within the liquid; the pull between
-	/// two liquids is set with b2Liquid_SetCohesionBetween. Zero by default, at which bodies float near their Archimedes
-	/// depth but a weightless drop does not hold together and disturbed water takes longer to settle.
+	/// two liquids is set with b2Liquid_SetCohesionBetween. The default, 0.02, is low: bodies float near their
+	/// Archimedes depth, but a weightless drop does not hold together, and disturbed water takes longer to settle than
+	/// at 0.04 and above.
 	float cohesion;
 	/// Pull of static and kinematic shapes on the liquid, after Akinci et al. 2013: particles between half and all of
 	/// the interaction radius from such a shape are drawn towards it. Bodies moved by forces do not pull. It helps a
-	/// light body pressed onto the floor come back up. Zero turns it off. In the units of
-	/// cohesion; above about 0.06 bodies slightly heavier than the liquid stop settling, and by 0.15 thin films creep
-	/// up walls.
+	/// light body pressed onto the floor come back up. Zero turns it off. In the units of cohesion; the default is 0.01,
+	/// since with little cohesion more holds particles up the walls above the surface. Above about 0.06 bodies slightly
+	/// heavier than the liquid stop settling, and by 0.15 thin films creep up walls.
 	float adhesion;
 	/// Share of a particle's sliding speed along a shape lost in each substep it touches it, from 0, free slip, to
 	/// 1, no slip. It does not grow with how hard the particle is pressed. Values above 0.98 are not supported: near no
