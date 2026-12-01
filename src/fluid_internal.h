@@ -453,7 +453,8 @@ typedef struct b2fBody
 	float lastAngularVelocity;
 	b2Vec2 solverDelta;
 	float solverAngularDelta;
-	// The change of motion the liquid within reach shares with the body this substep, for the share pass
+	// The change of motion the liquid within reach shares with the body this substep, along each contact normal, for
+	// the share pass
 	b2Vec2 shareVelocity;
 	float shareAngular;
 	bool sharing;
@@ -556,12 +557,13 @@ typedef struct b2fPair
 
 b2DeclareArray( b2fPair );
 
-// What the liquid gives a body in a substep, and the mass of the liquid within reach that moves with it, with its
-// first and second moments about the body's centre of mass
+// What the liquid gives a body in a substep, and the added mass of the liquid within reach: each particle's mass
+// along its contact normal n, as the symmetric 3x3 matrix of J J^T summed, with J = (n, r x n) and r from the body's
+// centre of mass. Entries in the order x, y, angular.
 typedef struct b2fReaction
 {
 	float x, y, angular;
-	float mass, momentX, momentY, inertia;
+	float addedXX, addedXY, addedYY, addedXW, addedYW, addedWW;
 	// Of the liquid within reach: its mass, and that mass times the density its buoyancy goes by
 	float wetMass, wetDensity;
 	// The length of the body's outline that liquid is against, and that length times the outline's normal, which

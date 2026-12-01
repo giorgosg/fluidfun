@@ -44,8 +44,10 @@ typedef struct b2LiquidTuning
 	float buoyancyAssist;
 	/// Share of the liquid within reach of a body that moves with it when the body speeds up or slows down, from 0
 	/// to 1. Without it a light body takes the liquid's push alone, so one much lighter than the liquid shoots out of
-	/// it. The body and that liquid share each change of the body's motion as one lump, which keeps momentum, and a
-	/// body floating or resting at a steady speed is not affected.
+	/// it. Each particle counts along its contact normal only, the motion the body pushes it with: a box turning
+	/// moves the liquid at its faces and so turns as if heavier, a circle turning moves none. The body and that
+	/// liquid share each change of the body's motion, which keeps momentum, and a body floating or resting at a
+	/// steady speed is not affected.
 	float addedMass;
 	/// Spacing of the coarsest particles over the fluid's particleSpacing, which is the finest. One keeps this liquid
 	/// fine everywhere. Particles are fine at the surface and coarser with depth, growing more gently away from a
