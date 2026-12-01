@@ -1032,16 +1032,8 @@ static b2FluidId CreateMercury( b2WorldId worldId, LabScene* scene, const LabDef
 	return AddLiquid( worldId, scene, def, (b2Vec2){ -w + s, s }, (b2Vec2){ w - s, 1.0f } );
 }
 
-// A blob of slime oozes down a staircase made of one chain shape, and goes back to the top every so often
-#define LAB_SLIME_EVERY 15.0f
+// A blob of slime oozes down a staircase made of one chain shape
 #define LAB_SLIME_STEPS 7
-
-// The blob on the landing at the top of the stairs, a particle spacing clear of the wall and the landing
-static void SpawnSlime( LabScene* scene )
-{
-	float s = scene->spacing;
-	b2Liquid_SpawnBox( scene->liquids[0], (b2Pos){ -6.0f + s, 4.0f + s }, (b2Pos){ -4.6f, 5.2f }, b2Vec2_zero );
-}
 
 static b2FluidId CreateSlime( b2WorldId worldId, LabScene* scene, const LabDef* def )
 {
@@ -1079,9 +1071,10 @@ static b2FluidId CreateSlime( b2WorldId worldId, LabScene* scene, const LabDef* 
 	chain.isLoop = true;
 	b2CreateChain( ground, &chain );
 
+	// The blob on the landing at the top of the stairs, a particle spacing clear of the wall and the landing
 	b2FluidId fluid = CreateFluid( worldId, scene, def );
-	scene->spacing = def->fluid.particleSpacing;
-	SpawnSlime( scene );
+	float s = def->fluid.particleSpacing;
+	b2Liquid_SpawnBox( scene->liquids[0], (b2Pos){ -6.0f + s, 4.0f + s }, (b2Pos){ -4.6f, 5.2f }, b2Vec2_zero );
 	return fluid;
 }
 
@@ -1466,14 +1459,6 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 				{
 					b2Fluid_Remove( fluid, scene->liquids[0], b2MakeBoxRegion( (b2Pos){ -0.5f * width, 0.0f }, (b2Pos){ 0.5f * width, over / width } ), INT_MAX );
 				}
-			}
-			break;
-
-		case lab_slime:
-			if ( fmodf( t, LAB_SLIME_EVERY ) < timeStep && t > 1.0f )
-			{
-				b2Fluid_Remove( fluid, scene->liquids[0], b2MakeBoxRegion( (b2Pos){ -1e6f, -1e6f }, (b2Pos){ 1e6f, 1e6f } ), INT_MAX );
-				SpawnSlime( scene );
 			}
 			break;
 
