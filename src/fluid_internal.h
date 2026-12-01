@@ -118,7 +118,6 @@ static inline float b2fLatticeSize( float size )
 // climbs with density, so without this a pressure pulse overshoots and sends out the next pulse. Water can
 // then churn indefinitely at fine spacings, even at depths it would hold if it started still.
 #define B2F_MOVE_LIMIT 0.1f
-#define B2F_SPAWN_SPACING 1.09f
 
 // Peak move per substep of adhesion at 1, as a share of the interaction radius. About what cohesion at 1 gives a
 // particle from three neighbours at its peak distance, so the two settings compare. Not calibrated further.

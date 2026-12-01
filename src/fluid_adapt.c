@@ -27,9 +27,16 @@ enum
 
 #define B2F_MAX_PARTNERS 6
 
-// How far a partner taking mass may be from the giver, in the partner's lattice sizes: just past the spawn lattice's
-// pitch, B2F_SPAWN_SPACING, so its nearest neighbours there are in reach and no further (findings 93)
-#define B2F_PARTNER_REACH 1.1f
+// How far a partner taking mass may be from the giver, in the partner's lattice sizes, over the liquid's spawnSpacing:
+// just past the spawn lattice's pitch, so its nearest neighbours there are in reach and no further (findings 93), 1.1
+// at the default 1.09. The reach follows the spacing because a spawn's even lattice past it finds no partner and
+// starts fine: with the reach fixed at 1.1, 3 and 10 m pools spawned from 1.105 up first fell by 0.5 and 1.5-2 m.
+#define B2F_PARTNER_MARGIN ( 1.1f / 1.09f )
+
+// Children of a split sit this many of their lattice sizes from their neighbours on the ring. The spawn lattice's
+// default pitch, but not the liquid's spawnSpacing: that is chosen for how a whole spawn settles, and a split happens in
+// liquid that has already settled.
+#define B2F_SPLIT_SPACING 1.09f
 
 // Seconds for a particle's remembered speed to halve
 #define B2F_SPEED_MEMORY 0.5f
@@ -72,7 +79,9 @@ enum
 #define B2F_PACKING_MAX 1.3f
 // Pressure's pull, for stiffness times tensilePressure, as cohesion
 #define B2F_PACKING_TENSILE 2.5f
-// How full the spawn lattice packs, at B2F_SPAWN_SPACING of the solver's spacings: ( B2F_REST_PITCH / 1.09 )^2
+// How full a spawn lattice at the default spawnSpacing of 1.09 packs a lattice at particleSpacing,
+// ( B2F_REST_PITCH / 1.09 )^2 rounded. Other spacings scale it by ( 1.09 / spawnSpacing )^2; the unrounded 1.06525 at
+// 1.09 changed 16 scenes' hashes for a difference of 0.005%.
 #define B2F_SPAWN_PACKING 1.0652f
 
 static float RestPacking( const b2LiquidTuning* t, float cohesion )
@@ -262,12 +271,14 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float* pressureD
 
 	// Mass here is the area a particle fills at rest, whatever its liquid's density, over how full that liquid packs
 	// when still, so each liquid fills a box to 1 at rest
-	float fineSize = f->def.particleSpacing, inverse[B2F_MAX_LIQUIDS];
-	float spawnInverse = 1.0f / ( fineSize * fineSize * B2F_SPAWN_PACKING );
+	// A spawn waiting for its sizes is still its lattice, which packs as tightly as its liquid's spawnSpacing lays it
+	float fineSize = f->def.particleSpacing, inverse[B2F_MAX_LIQUIDS], spawnInverse[B2F_MAX_LIQUIDS];
 	for ( int l = 0; l < f->liquidCount; ++l )
 	{
 		const b2LiquidDef* def = &f->liquids[l].def;
 		inverse[l] = 1.0f / ( fineSize * fineSize * RestPacking( &def->tuning, def->cohesion ) );
+		float scale = 1.09f / def->tuning.spawnSpacing;
+		spawnInverse[l] = 1.0f / ( fineSize * fineSize * B2F_SPAWN_PACKING * scale * scale );
 	}
 	FOR_RUN( list, first, last, i )
 	{
@@ -284,7 +295,7 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float* pressureD
 		int c = ( cy + 1 ) * stride + cx + 1;
 		int l = f->liquid[i];
 		bool spawned = settle && ( f->coarsenLiquids >> l & 1u ) != 0 && f->id[i] >= f->coarsenFrom[l];
-		double m = f->fineArea * f->size[i] * f->size[i] * ( spawned ? spawnInverse : inverse[l] );
+		double m = f->fineArea * f->size[i] * f->size[i] * ( spawned ? spawnInverse[l] : inverse[l] );
 		f->boxMass[c] += m;
 		f->boxPx[c] += m * f->vx[i];
 		f->boxPy[c] += m * f->vy[i];
@@ -563,7 +574,7 @@ static void MeasureDepth( b2fFluid* f, float reach, const float* perMetre, bool 
 // What the size pass reads per liquid
 typedef struct b2fLiquidSizes
 {
-	float baseMass, ratio, reach, fastSpeed, tolerance, limit, rate, safeScale;
+	float baseMass, ratio, reach, fastSpeed, tolerance, limit, rate, safeScale, partnerReach;
 	bool depthLimit;
 } b2fLiquidSizes;
 
@@ -609,6 +620,7 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			.rate = def->tuning.adaptiveRate,
 			.safeScale = fineArea * 2.0f * g * f->h * f->h / ( B2F_DEPTH_LIMIT_SCALE * stiffness * spacing * spacing ),
 			.depthLimit = ratio > 1.0f && def->tuning.adaptiveDepthLimit,
+			.partnerReach = def->tuning.spawnSpacing * B2F_PARTNER_MARGIN,
 		};
 		perMetre[l] = B2F_SQUEEZE_SLOPE * g * f->h * f->h / ( stiffness * spacing * spacing );
 		// A liquid with no reach, weightless and with no adaptiveDepth, stays fine and needs no boxes
@@ -818,11 +830,12 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			// over long distances tends to be unstable). A partner moves toward the giver by its share of the distance,
 			// so this bounds the move by its share of the partner's own size. Out to the giver's reach, a small partner
 			// of a large giver moved by up to eleven times its size, and the step after it pushed it back (findings
-			// 93). Half our reach is one lattice size, just under the spawn lattice's pitch of B2F_SPAWN_SPACING, so
-			// there an even lattice found no partner at all and fine liquid never coarsened; the limit is the nearest
-			// neighbours of such a lattice instead. At 1.25 the liquid was as lively as with no limit.
+			// 93). Half our reach is one lattice size, just under the spawn lattice's pitch, the liquid's spawnSpacing,
+			// so there an even lattice found no partner at all and fine liquid never coarsened; the limit is the nearest
+			// neighbours of such a lattice instead (B2F_PARTNER_MARGIN). At 1.25 the liquid was as lively as with no
+			// limit. Partners are of the giver's liquid, so its spacing is theirs.
 			float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
-			float partnerReach = B2F_PARTNER_REACH * b2fLatticeSize( f->size[j] );
+			float partnerReach = liquid->partnerReach * b2fLatticeSize( f->size[j] );
 			if ( d2 < reach2 && d2 < partnerReach * partnerReach && f->adaptMass[j] + give / (float)( count + 1 ) < baseMass )
 			{
 				partners[count++] = j;
@@ -904,7 +917,7 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 		// The children's size, and the same on the solver's lattice, which the distances here go by
 		float child = f->size[i] / sqrtf( (float)children ), latticeChild = b2fLatticeSize( child );
 		int ring = children > 4 ? children - 1 : children;
-		float radius = latticeChild * B2F_SPAWN_SPACING * 0.5f / sinf( 3.14159265f / (float)ring );
+		float radius = latticeChild * B2F_SPLIT_SPACING * 0.5f / sinf( 3.14159265f / (float)ring );
 		float phase = 2.3999632f * (float)f->id[i];
 		b2fCoord x = f->pos[i].x, y = f->pos[i].y;
 

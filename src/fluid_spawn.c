@@ -6,13 +6,13 @@
 #include "physics_world.h"
 #include "recording.h"
 
-// Liquid spawns 1.09 of the solver's spacings apart, which is 0.97 of particleSpacing. A settled pool is that much
-// tighter than liquid at rest on average, from its own weight: spawned at particleSpacing, 10 and 25 m pools sank by
-// 3 and 5%, and spawned here they rise by 3 and 1%. Much tighter than this holds pressure, which a free blob
-// releases all at once, tearing open a void in its middle.
-static float SpawnSpacing( const b2fFluid* f )
+// Liquid spawns its spawnSpacing of the solver's spacings apart, 1.09 by default, which is 0.97 of particleSpacing. A
+// settled pool is that much tighter than liquid at rest on average, from its own weight: spawned at particleSpacing,
+// 10 and 25 m pools sank by 3 and 5%, and spawned at 1.09 they rise by 3 and 1%. Much tighter than this holds
+// pressure, which a free blob releases all at once, tearing open a void in its middle.
+static float SpawnSpacing( const b2fFluid* f, int liquid )
 {
-	return B2F_SPAWN_SPACING * f->spacing;
+	return f->liquids[liquid].def.tuning.spawnSpacing * f->spacing;
 }
 
 static bool AddParticle( b2fFluid* f, int liquid, b2fCoord x, b2fCoord y, float size, b2Vec2 velocity )
@@ -113,7 +113,7 @@ static int SpawnLattice( b2LiquidId liquidId, const b2fSpawnShape* s, b2Vec2 vel
 		return 0;
 	}
 
-	float spacing = SpawnSpacing( f ), rowSpacing = 0.8660254f * spacing;
+	float spacing = SpawnSpacing( f, liquid ), rowSpacing = 0.8660254f * spacing;
 	int rows = (int)( s->halfHeight / rowSpacing ) + 1, columns = (int)( s->halfWidth / spacing ) + 1;
 	CoarsenFromHere( f, liquid );
 	int added = 0;
@@ -357,7 +357,6 @@ void b2fDestroyEmitters( b2fFluid* f, int liquid )
 // Each particle then gets the body's velocity at its own point added, which carries a sprinkler's spin.
 void b2fStepEmitters( b2fFluid* f, float timeStep )
 {
-	float spacing = SpawnSpacing( f ), rowSpacing = 0.8660254f * spacing;
 	for ( int e = 0; e < f->emitterCount; ++e )
 	{
 		b2fEmitter* emitter = f->emitters + e;
@@ -365,6 +364,8 @@ void b2fStepEmitters( b2fFluid* f, float timeStep )
 		{
 			continue;
 		}
+
+		float spacing = SpawnSpacing( f, emitter->liquid ), rowSpacing = 0.8660254f * spacing;
 
 		const b2EmitterDef* def = &emitter->def;
 		bool riding = B2_IS_NON_NULL( def->bodyId );

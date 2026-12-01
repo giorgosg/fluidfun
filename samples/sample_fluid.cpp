@@ -141,6 +141,8 @@ public:
 		rebuild |= ImGui::SliderFloat( "Adaptive ratio", &m_def->liquid.tuning.adaptiveRatio, 1.0f, 30.0f, "%.1f" );
 		rebuild |= ImGui::SliderFloat( "Adaptive depth", &m_def->fluid.adaptiveDepth, 0.0f, 60.0f, "%.1f" );
 		rebuild |= ImGui::SliderFloat( "Liquid density", &m_def->liquid.density, 0.25f, 4.0f, "%.2f" );
+		// Read at each spawn, so the scene is spawned again to show it
+		rebuild |= ImGui::SliderFloat( "Spawn spacing", &m_def->liquid.tuning.spawnSpacing, 0.95f, 1.25f, "%.3f" );
 		if ( m_scene->type == lab_tank )
 		{
 			rebuild |= ImGui::SliderInt( "Crates", &m_scene->crateCount, 0, 40 );
