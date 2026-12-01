@@ -184,6 +184,7 @@ static void ApplySettings( LabDef* def )
 		{ "LAB_TOLERANCE", &def->liquid.tuning.adaptiveTolerance },
 		{ "LAB_LIMIT", &def->liquid.tuning.adaptiveLimit },
 		{ "LAB_RATE", &def->liquid.tuning.adaptiveRate },
+		{ "LAB_SPAWN_SPACING", &def->liquid.tuning.spawnSpacing },
 	};
 	for ( size_t i = 0; i < sizeof( settings ) / sizeof( settings[0] ); ++i )
 	{

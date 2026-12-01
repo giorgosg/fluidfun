@@ -704,6 +704,7 @@ b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr )
 	t->adaptiveTolerance = b2RecR_F32( rdr );
 	t->adaptiveLimit = b2RecR_F32( rdr );
 	t->adaptiveRate = b2RecR_F32( rdr );
+	t->spawnSpacing = b2RecR_F32( rdr );
 	return def;
 }
 

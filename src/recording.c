@@ -575,6 +575,7 @@ void b2RecW_LIQUIDDEF( b2RecBuffer* buf, b2LiquidDef v )
 	b2RecW_F32( buf, t->adaptiveTolerance );
 	b2RecW_F32( buf, t->adaptiveLimit );
 	b2RecW_F32( buf, t->adaptiveRate );
+	b2RecW_F32( buf, t->spawnSpacing );
 	// internalValue omitted
 }
 

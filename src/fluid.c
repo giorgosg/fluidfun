@@ -34,6 +34,7 @@ b2LiquidDef b2DefaultLiquidDef( void )
 	def.tuning.adaptiveTolerance = 0.3f;
 	def.tuning.adaptiveLimit = 3.0f;
 	def.tuning.adaptiveRate = 3.0f;
+	def.tuning.spawnSpacing = 1.09f;
 	def.categoryBits = B2_DEFAULT_CATEGORY_BITS;
 	def.maskBits = B2_DEFAULT_MASK_BITS;
 	def.internalValue = B2_SECRET_COOKIE;
@@ -157,6 +158,7 @@ static bool IsValidLiquidDef( const b2LiquidDef* def )
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->adaptiveTolerance ) && 0.0f <= t->adaptiveTolerance && t->adaptiveTolerance < 1.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->adaptiveLimit ) && t->adaptiveLimit > 1.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->adaptiveRate ) && t->adaptiveRate >= 0.0f, false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->spawnSpacing ) && t->spawnSpacing > 0.0f, false );
 	return true;
 }
 
