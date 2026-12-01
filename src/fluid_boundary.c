@@ -1012,28 +1012,28 @@ static void ContactTask( int start, int end, int worker, void* context )
 
 // Reactions go to a chunk chosen by particle index, and chunks sum in order, so the total does not
 // depend on which worker ran which chunk.
-// A particle near two shapes of one body counts once for it, as close as its nearest shape. Zero for any but the
-// first contact with each body.
-static inline float ContactShare( const b2fContact* contacts, int count, int c )
+// A particle near two shapes of one body counts once for it, at its nearest shape: the index of the body's contact
+// with the largest share, for the body's first contact, and -1 for any other contact with the same body
+static inline int NearestContact( const b2fContact* contacts, int count, int c )
 {
 	int bodyIndex = contacts[c].bodyIndex;
 	for ( int e = 0; e < c; ++e )
 	{
 		if ( contacts[e].bodyIndex == bodyIndex )
 		{
-			return 0.0f;
+			return -1;
 		}
 	}
 
-	float share = contacts[c].share;
+	int nearest = c;
 	for ( int e = c + 1; e < count; ++e )
 	{
-		if ( contacts[e].bodyIndex == bodyIndex && contacts[e].share > share )
+		if ( contacts[e].bodyIndex == bodyIndex && contacts[e].share > contacts[nearest].share )
 		{
-			share = contacts[e].share;
+			nearest = e;
 		}
 	}
-	return share;
+	return nearest;
 }
 
 // Whether a point lies behind or in a shape of a rank above the given one: behind a chain segment's line within its
@@ -1158,7 +1158,8 @@ static void CollideTask( int start, int end, int worker, void* context )
 					reaction->y += impulseY;
 					reaction->angular += rx * impulseY - ry * impulseX;
 					reaction->unsettled += unsettled ? 1.0f : 0.0f;
-					float share = ContactShare( contacts, f->contactCount[i], c );
+					int nearest = NearestContact( contacts, f->contactCount[i], c );
+					float share = nearest >= 0 ? contacts[nearest].share : 0.0f;
 					if ( share > 0.0f )
 					{
 						reaction->wetMass += m;
@@ -1191,7 +1192,7 @@ static void CollideTask( int start, int end, int worker, void* context )
 					if ( share > 0.0f )
 					{
 						float lump = m * added * share;
-						float nx = contacts[c].normalX, ny = contacts[c].normalY, nw = rx * ny - ry * nx;
+						float nx = contacts[nearest].normalX, ny = contacts[nearest].normalY, nw = rx * ny - ry * nx;
 						reaction->addedXX += lump * nx * nx;
 						reaction->addedXY += lump * nx * ny;
 						reaction->addedYY += lump * ny * ny;
@@ -1658,11 +1659,12 @@ static void ShareTask( int start, int end, int worker, void* context )
 		for ( int c = 0; c < count; ++c )
 		{
 			const b2fBody* body = f->bodies.data + contacts[c].bodyIndex;
-			float share = body->sharing && added > 0.0f ? ContactShare( contacts, count, c ) : 0.0f;
+			int nearest = body->sharing && added > 0.0f ? NearestContact( contacts, count, c ) : -1;
+			float share = nearest >= 0 ? contacts[nearest].share : 0.0f;
 			if ( share > 0.0f )
 			{
 				float rx = (float)( f->pos[i].x - body->center.x ), ry = (float)( f->pos[i].y - body->center.y );
-				float nx = contacts[c].normalX, ny = contacts[c].normalY;
+				float nx = contacts[nearest].normalX, ny = contacts[nearest].normalY;
 				float along = ( body->shareVelocity.x - body->shareAngular * ry ) * nx + ( body->shareVelocity.y + body->shareAngular * rx ) * ny;
 				float scale = h * added * share * along;
 				f->pos[i].x += scale * nx;
