@@ -1012,28 +1012,28 @@ static void ContactTask( int start, int end, int worker, void* context )
 
 // Reactions go to a chunk chosen by particle index, and chunks sum in order, so the total does not
 // depend on which worker ran which chunk.
-// A particle near two shapes of one body counts once for it, as close as its nearest shape. Zero for any but the
-// first contact with each body.
-static inline float ContactShare( const b2fContact* contacts, int count, int c )
+// A particle near two shapes of one body counts once for it, at its nearest shape: the index of the body's contact
+// with the largest share, for the body's first contact, and -1 for any other contact with the same body
+static inline int NearestContact( const b2fContact* contacts, int count, int c )
 {
 	int bodyIndex = contacts[c].bodyIndex;
 	for ( int e = 0; e < c; ++e )
 	{
 		if ( contacts[e].bodyIndex == bodyIndex )
 		{
-			return 0.0f;
+			return -1;
 		}
 	}
 
-	float share = contacts[c].share;
+	int nearest = c;
 	for ( int e = c + 1; e < count; ++e )
 	{
-		if ( contacts[e].bodyIndex == bodyIndex && contacts[e].share > share )
+		if ( contacts[e].bodyIndex == bodyIndex && contacts[e].share > contacts[nearest].share )
 		{
-			share = contacts[e].share;
+			nearest = e;
 		}
 	}
-	return share;
+	return nearest;
 }
 
 // Whether a point lies behind or in a shape of a rank above the given one: behind a chain segment's line within its
@@ -1158,7 +1158,8 @@ static void CollideTask( int start, int end, int worker, void* context )
 					reaction->y += impulseY;
 					reaction->angular += rx * impulseY - ry * impulseX;
 					reaction->unsettled += unsettled ? 1.0f : 0.0f;
-					float share = ContactShare( contacts, f->contactCount[i], c );
+					int nearest = NearestContact( contacts, f->contactCount[i], c );
+					float share = nearest >= 0 ? contacts[nearest].share : 0.0f;
 					if ( share > 0.0f )
 					{
 						reaction->wetMass += m;
@@ -1183,14 +1184,21 @@ static void CollideTask( int start, int end, int worker, void* context )
 						}
 					}
 
+					// Added mass counts only the liquid's motion along the contact normal, the motion the body pushes it
+					// with, as Causin et al. 2005's added-mass operator (Eq. 13-14) and Banks et al. 2018's interface
+					// condition (Eq. 17, 29) do. A face turning about the centre moves the liquid along its normal, so
+					// a box has added inertia; a circle's normal runs through its centre, so it has none.
 					share = added > 0.0f && body->motion.invMass > 0.0f ? share : 0.0f;
 					if ( share > 0.0f )
 					{
 						float lump = m * added * share;
-						reaction->mass += lump;
-						reaction->momentX += lump * rx;
-						reaction->momentY += lump * ry;
-						reaction->inertia += lump * ( rx * rx + ry * ry );
+						float nx = contacts[nearest].normalX, ny = contacts[nearest].normalY, nw = rx * ny - ry * nx;
+						reaction->addedXX += lump * nx * nx;
+						reaction->addedXY += lump * nx * ny;
+						reaction->addedYY += lump * ny * ny;
+						reaction->addedXW += lump * nx * nw;
+						reaction->addedYW += lump * ny * nw;
+						reaction->addedWW += lump * nw * nw;
 					}
 				}
 				else if ( body->adheres == false && unsettled )
@@ -1571,16 +1579,17 @@ static void ApplyImpulse( b2fBody* body, b2Vec2 impulse, float angularImpulse )
 	body->state->angularVelocity += body->motion.invInertia * angularImpulse;
 }
 
-// The body and the liquid within its reach take the change of the body's motion this substep as one lump: the
-// liquid's push, and what Box2D added since the last substep. A light body then speeds up about as a body in
-// liquid does, rather than as one in air pushed by the liquid, and the liquid near it is carried along. A body
-// floating or resting at a steady speed has no change of motion to share, so nothing changes for it. The lump's
-// mass, first moment and inertia about the centre of mass give a 3x3 solve, which keeps momentum.
+// The body and the liquid within its reach take the change of the body's motion this substep together: the
+// liquid's push, and what Box2D added since the last substep. The liquid counts along each contact normal only
+// (Causin et al. 2005, Eq. 19: the structure's mass plus the added mass, solved as one; Banks et al. 2018, Eq. 30).
+// A light body then speeds up about as a body in liquid does, rather than as one in air pushed by the liquid, and
+// the liquid near it is pushed along. A body floating or resting at a steady speed has no change of motion to share,
+// so nothing changes for it. The body's mass and inertia plus the added mass give a 3x3 solve, which keeps momentum.
 static void Respond( b2fBody* body, const b2fReaction* total )
 {
 	const b2fMotion* motion = &body->motion;
 	body->sharing = false;
-	if ( motion->invMass == 0.0f || total->mass <= 0.0f )
+	if ( motion->invMass == 0.0f || total->addedXX + total->addedYY <= 0.0f )
 	{
 		if ( total->x != 0.0f || total->y != 0.0f || total->angular != 0.0f )
 		{
@@ -1591,35 +1600,47 @@ static void Respond( b2fBody* body, const b2fReaction* total )
 		return;
 	}
 
-	float bodyMass = 1.0f / motion->invMass, lumpMass = bodyMass + total->mass;
-	float forceX = total->x + bodyMass * body->solverDelta.x;
-	float forceY = total->y + bodyMass * body->solverDelta.y;
-	float dw = 0.0f, bodyInertia = 0.0f;
+	// The impulse that gives the body the motion it has now from the last substep's, plus the liquid's push
+	float bodyMass = 1.0f / motion->invMass;
+	float bodyInertia = motion->invInertia > 0.0f ? 1.0f / motion->invInertia : 0.0f;
+	double px = total->x + bodyMass * body->solverDelta.x;
+	double py = total->y + bodyMass * body->solverDelta.y;
+	double pw = total->angular + bodyInertia * body->solverAngularDelta;
+
+	// Solved in double: a body hundreds of times lighter than its added mass leaves the matrix nearly singular along
+	// directions the liquid does not touch
+	double a = bodyMass + total->addedXX, b = total->addedXY, c = total->addedXW;
+	double d = bodyMass + total->addedYY, e = total->addedYW, g = bodyInertia + total->addedWW;
+	double dvx, dvy, dw = 0.0;
 	if ( motion->invInertia > 0.0f )
 	{
-		bodyInertia = 1.0f / motion->invInertia;
-		float torque = total->angular + bodyInertia * body->solverAngularDelta;
-		float sx = total->momentX, sy = total->momentY;
-		float pivot = bodyInertia + total->inertia - ( sx * sx + sy * sy ) / lumpMass;
-		dw = ( torque + ( sy * forceX - sx * forceY ) / lumpMass ) / pivot;
-		forceX += sy * dw;
-		forceY -= sx * dw;
+		double minorX = d * g - e * e, minorY = b * g - e * c, minorW = b * e - d * c;
+		double det = a * minorX - b * minorY + c * minorW;
+		dvx = ( px * minorX - b * ( py * g - e * pw ) + c * ( py * e - d * pw ) ) / det;
+		dvy = ( a * ( py * g - e * pw ) - px * minorY + c * ( b * pw - py * c ) ) / det;
+		dw = ( a * ( d * pw - e * py ) - b * ( b * pw - py * c ) + px * minorW ) / det;
 	}
-	b2Vec2 dv = { forceX / lumpMass, forceY / lumpMass };
+	else
+	{
+		double det = a * d - b * b;
+		dvx = ( px * d - b * py ) / det;
+		dvy = ( a * py - b * px ) / det;
+	}
+	b2Vec2 dv = { (float)dvx, (float)dvy };
 
 	b2Vec2 bodyDelta = b2Sub( dv, body->solverDelta );
-	float bodyAngularDelta = motion->invInertia > 0.0f ? dw - body->solverAngularDelta : 0.0f;
+	float bodyAngularDelta = motion->invInertia > 0.0f ? (float)dw - body->solverAngularDelta : 0.0f;
 	ApplyImpulse( body, b2MulSV( bodyMass, bodyDelta ), bodyInertia * bodyAngularDelta );
 	body->lastVelocity = b2Add( body->lastVelocity, bodyDelta );
 	body->lastAngularVelocity += bodyAngularDelta;
 
 	body->shareVelocity = dv;
-	body->shareAngular = dw;
+	body->shareAngular = (float)dw;
 	body->sharing = true;
 }
 
-// Each particle within reach of a body moves with the body's change of motion, in proportion to how much of it the
-// lump counted
+// Each particle within reach of a body moves with the body's change of motion along its contact normal, in
+// proportion to how much of it the added mass counted. Sliding past the body is left to friction.
 static void ShareTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
@@ -1638,13 +1659,16 @@ static void ShareTask( int start, int end, int worker, void* context )
 		for ( int c = 0; c < count; ++c )
 		{
 			const b2fBody* body = f->bodies.data + contacts[c].bodyIndex;
-			float share = body->sharing && added > 0.0f ? ContactShare( contacts, count, c ) : 0.0f;
+			int nearest = body->sharing && added > 0.0f ? NearestContact( contacts, count, c ) : -1;
+			float share = nearest >= 0 ? contacts[nearest].share : 0.0f;
 			if ( share > 0.0f )
 			{
 				float rx = (float)( f->pos[i].x - body->center.x ), ry = (float)( f->pos[i].y - body->center.y );
-				float scale = h * added * share;
-				f->pos[i].x += scale * ( body->shareVelocity.x - body->shareAngular * ry );
-				f->pos[i].y += scale * ( body->shareVelocity.y + body->shareAngular * rx );
+				float nx = contacts[nearest].normalX, ny = contacts[nearest].normalY;
+				float along = ( body->shareVelocity.x - body->shareAngular * ry ) * nx + ( body->shareVelocity.y + body->shareAngular * rx ) * ny;
+				float scale = h * added * share * along;
+				f->pos[i].x += scale * nx;
+				f->pos[i].y += scale * ny;
 			}
 		}
 	}
@@ -1899,10 +1923,12 @@ void b2fCollide( b2fFluid* f, b2SubStepContext* context )
 			t->x += r->x;
 			t->y += r->y;
 			t->angular += r->angular;
-			t->mass += r->mass;
-			t->momentX += r->momentX;
-			t->momentY += r->momentY;
-			t->inertia += r->inertia;
+			t->addedXX += r->addedXX;
+			t->addedXY += r->addedXY;
+			t->addedYY += r->addedYY;
+			t->addedXW += r->addedXW;
+			t->addedYW += r->addedYW;
+			t->addedWW += r->addedWW;
 			t->wetMass += r->wetMass;
 			t->wetDensity += r->wetDensity;
 			t->wetLength += r->wetLength;
