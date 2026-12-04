@@ -487,17 +487,18 @@ static uint32_t StripSlot( b2fCoord across, float width, uint32_t mask )
 }
 
 // With b2FluidDef::enableSubmergedArea, the liquid's surface beside each awake body moved by forces, once a step, for
-// AreaShare. On each side, across gravity, a strip four spacings wide starting just past the body's reach, half a
-// spacing beyond the interaction radius from its bounds, and in it the highest particle level with the body, from its lowest point to two spacings over its highest,
+// AreaShare. On each side, across gravity, a strip from just past the body's reach, half a spacing beyond the
+// interaction radius from its bounds, to four spacings past the reach of the coarsest particles, and in it the highest
+// particle level with the body whose own reach stops half a spacing short of the body's edge, from its lowest point to two spacings over its highest,
 // that is not spray and is of a liquid its shapes collide with, plus half that particle's size. Liquid over the body
 // itself, such as a film or a splash lying on it, is in neither strip. Higher liquid only says the body is under, so
 // the strip stops there, and liquid in another pool far above beside the body is not taken for its surface. One loop
 // over the particles serves every strip: strips go into buckets a strip wide across gravity, hashed into a table.
 // Liquid within reach of a floating body stands lower than the surface further out, by about a spacing beside a
 // capsule, so the strip starts past it: starting half a spacing out read a floating capsule of 0.5 as 0.40 under
-// against 0.68 below the surface 3 m away, and past the reach 0.49. The strips start past the reach of the finest
-// particles; coarser ones near a body are rare, since the liquid grades fine round it, and a particle counts only by its
-// centre. A side is dropped when a shape stands between the body and the particle found, on a line across at the
+// against 0.68 below the surface 3 m away, and past the reach 0.49. Particles coarser than the finest were 42% of
+// those found beside the Tank's crates, and 4% reached the body from inside a strip that started past the finest
+// reach, so each particle is held to its own. A side is dropped when a shape stands between the body and the particle found, on a line across at the
 // particle's height from the body's edge: a thin wall, another body or the side of the next tank, whose liquid is not
 // this body's surface.
 static void FindSurfaces( b2fFluid* f )
@@ -512,7 +513,12 @@ static void FindSurfaces( b2fFluid* f )
 		return;
 	}
 	b2Vec2 up = b2MulSV( -1.0f / g, f->worldGravity ), across = { up.y, -up.x };
-	float width = 4.0f * f->spacing, out = f->radius + 0.5f * f->spacing, over = 2.0f * f->spacing;
+	// Each particle counts only half a spacing past its own reach from the body's edge, and its reach grows with its
+	// size, so the strip runs from there for the finest particles to four spacings past there for the coarsest, or for
+	// particles four times the finest, which keeps it near the body in deep coarse liquid
+	float reachMost = f->maxRadius < 4.0f * f->radius ? f->maxRadius : 4.0f * f->radius;
+	float gap = 0.5f * f->spacing, out = f->radius + gap, width = reachMost - f->radius + 4.0f * f->spacing;
+	float over = 2.0f * f->spacing, reachPerSize = f->radius / f->def.particleSpacing;
 
 	int bodyCount = 0;
 	for ( int b = 0; b < f->bodies.count; ++b )
@@ -628,6 +634,11 @@ static void FindSurfaces( b2fFluid* f )
 		{
 			b2fStrip* strip = strips + listed[e];
 			if ( a < strip->acrossLow || a > strip->acrossHigh || u < strip->upLow || u > strip->upHigh || ( strip->liquids & bit ) == 0 )
+			{
+				continue;
+			}
+			b2fCoord away = strip->side == 0 ? strip->edge - a : a - strip->edge;
+			if ( away < reachPerSize * f->size[i] + gap )
 			{
 				continue;
 			}
