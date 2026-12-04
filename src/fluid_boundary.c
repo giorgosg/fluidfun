@@ -193,9 +193,9 @@ static bool OverlapShape( int proxyId, uint64_t userData, void* context )
 	return true;
 }
 
-static void AddPatch( b2fFluid* f, int bodyIndex, int otherIndex, b2Vec2 normal )
+static void AddPatch( b2fFluid* f, int bodyIndex, b2Vec2 normal )
 {
-	b2Array_Push( f->patches, ( (b2fPatch){ normal.x, normal.y, bodyIndex, otherIndex } ) );
+	b2Array_Push( f->patches, ( (b2fPatch){ normal.x, normal.y } ) );
 	f->bodies.data[bodyIndex].patchCount += 1;
 }
 
@@ -687,10 +687,13 @@ static void FindSurfaces( b2fFluid* f )
 	b2StackFree( stack, strips );
 }
 
-// What each moving body touches or nearly touches, found once a step from where the bodies are then. Box2D's own
-// contacts end 2 cm apart, well short of the gap a particle fits in, so a body lifting off had nothing under it
-// in between. Only the shapes forces do not move whose bounds come within the gap of a shape's are measured, in
-// their order, which is the order a test of every pair found them in.
+// What shapes forces do not move each moving body touches or nearly touches, found once a step from where the bodies
+// are then. Box2D's own contacts end 2 cm apart, well short of the gap a particle fits in, so a body lifting off had
+// nothing under it in between. Only the shapes whose bounds come within the gap of a shape's are measured, in their
+// order, which is the order a test of every pair found them in. Between two moving bodies there are no patches: each
+// gets the liquid's push only where liquid reaches it, and a gap between them closes and opens as they move. Patches
+// between moving bodies pushed a hull down off its wet wheel or cargo and sank the boat, and with the downward part
+// taken out (findings 36) the sideways part kept touching floating crates rocking against each other (findings 98).
 static void FindPatches( b2fFluid* f )
 {
 	float range = B2F_PATCH_GAP * f->spacing;
@@ -749,8 +752,6 @@ static void FindPatches( b2fFluid* f )
 			b2ShapeProxy proxy = ShapeProxy( shape );
 			for ( int c = 0; c < candidateCount; ++c )
 			{
-				// Only shapes that forces do not move count from a distance. A wheel turning beside its hull is always
-				// close to it, and its thrust is the liquid's push towards the hull, which this would cancel.
 				const b2fShape* other = f->shapes.data + f->candidates.data[c];
 				int otherIndex = other->bodyIndex;
 				b2DistanceInput input = { 0 };
@@ -762,14 +763,13 @@ static void FindPatches( b2fFluid* f )
 				b2DistanceOutput output = b2ComputeShapeDistance( &input, &cache, NULL, 0 );
 				if ( output.distance < range && b2LengthSquared( output.normal ) > 0.5f )
 				{
-					AddPatch( f, bodyIndex, otherIndex, b2Neg( b2RotateVector( transform.q, output.normal ) ) );
+					AddPatch( f, bodyIndex, b2Neg( b2RotateVector( transform.q, output.normal ) ) );
 				}
 			}
 		}
 
-		// Shapes pressed into each other have no direction between them, so those come from Box2D's contacts, and so
-		// do moving bodies that touch, which bodies joined so as not to collide never do
-		// Every touching contact in the body's list
+		// Shapes pressed into each other have no direction between them, so those come from Box2D's contacts: every
+		// touching contact in the body's list with a body forces do not move
 		b2World* world = f->world;
 		int contactKey = source->headContactKey;
 		while ( contactKey != B2_NULL_INDEX )
@@ -794,7 +794,8 @@ static void FindPatches( b2fFluid* f )
 			bool first = shapeA->bodyId == body->id.index1 - 1;
 			int otherId = first ? shapeB->bodyId : shapeA->bodyId;
 			int otherIndex = otherId < f->bodyOfIndex.count ? f->bodyOfIndex.data[otherId] : -1;
-			if ( otherIndex < 0 || otherIndex >= f->bodies.count || f->bodies.data[otherIndex].id.index1 - 1 != otherId )
+			if ( otherIndex < 0 || otherIndex >= f->bodies.count || f->bodies.data[otherIndex].id.index1 - 1 != otherId ||
+				 f->bodies.data[otherIndex].adheres == false )
 			{
 				continue;
 			}
@@ -808,9 +809,9 @@ static void FindPatches( b2fFluid* f )
 			{
 				touching = touching || manifold->points[p].separation <= 0.0f;
 			}
-			if ( manifold->pointCount > 0 && ( f->bodies.data[otherIndex].adheres == false || touching ) )
+			if ( touching )
 			{
-				AddPatch( f, bodyIndex, otherIndex, first ? b2Neg( manifold->normal ) : manifold->normal );
+				AddPatch( f, bodyIndex, first ? b2Neg( manifold->normal ) : manifold->normal );
 			}
 		}
 	}
@@ -1666,7 +1667,7 @@ static b2Vec2 OpenSide( const b2fFluid* f, const b2fBody* body, const b2fReactio
 	{
 		b2Vec2 normal = { f->patches.data[i].normalX, f->patches.data[i].normalY };
 		float along = b2Dot( gap, normal );
-		if ( f->bodies.data[f->patches.data[i].otherIndex].adheres && along > 0.0f )
+		if ( along > 0.0f )
 		{
 			gap = b2MulSub( gap, along, normal );
 		}
@@ -1878,23 +1879,7 @@ static void ApplyPatches( b2fFluid* f, b2fReaction* totals )
 		for ( int i = body->firstPatch; i < body->firstPatch + body->patchCount; ++i )
 		{
 			const b2fPatch* patch = f->patches.data + i;
-			const b2fBody* other = f->bodies.data + patch->otherIndex;
 			b2Vec2 normal = { patch->normalX, patch->normalY };
-			if ( other->adheres == false )
-			{
-				// Off another moving body never downwards, and only when that body is awake in the liquid too. The
-				// area of a hull's planks says little about the lift of a hull, so pushing it down from a wet wheel or
-				// cargo to make up the difference sank the boat. Sideways still counts: liquid pressing on the outer
-				// sides of crates in a row otherwise clamps them together.
-				float down = b2Dot( normal, up );
-				normal = down < 0.0f ? b2MulSub( normal, down, up ) : normal;
-				float length = b2Length( normal );
-				if ( other->awake == false || totals[patch->otherIndex].wetMass <= 0.0f || length < 0.1f )
-				{
-					continue;
-				}
-				normal = b2MulSV( 1.0f / length, normal );
-			}
 
 			float impulse = needX * normal.x + needY * normal.y;
 			if ( impulse <= 0.0f )
