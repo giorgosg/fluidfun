@@ -642,7 +642,7 @@ public:
 		rebuild |= ImGui::SliderFloat( "Circle density", &s_circleDensity, 0.1f, 1.5f, "%.2f" );
 		rebuild |= ImGui::SliderFloat( "Settle, s", &s_settle, 2.0f, 20.0f, "%.1f" );
 		rebuild |= ImGui::SliderFloat( "Hold, s", &s_hold, 0.5f, 10.0f, "%.1f" );
-		ImGui::TextWrapped( "R starts again." );
+		ImGui::TextWrapped( "R starts again. The mouse drags bodies in the left pool only." );
 		if ( rebuild )
 		{
 			m_context->restart = true;

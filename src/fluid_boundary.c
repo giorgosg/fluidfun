@@ -437,11 +437,48 @@ static int BinFixedShapes( b2fFluid* f, float range )
 typedef struct b2fStrip
 {
 	b2fCoord acrossLow, acrossHigh, upLow, upHigh;
-	b2fCoord topUp, topAcross;
-	uint32_t liquids;
+	// The body's edge on this side, across gravity
+	b2fCoord edge;
+	// The highest particle found: the top of it, its centre and its liquid
+	b2fCoord topUp, centreUp, topAcross;
+	uint32_t liquids, topLiquid;
 	int bodyIndex, side;
 	bool found;
 } b2fStrip;
+
+// What a ray from a body's edge to the particle FindSurfaces found beside it meets: any shape but the body's own that
+// the particle's liquid collides with, sensors left out
+typedef struct b2fSurfaceRay
+{
+	const b2fFluid* f;
+	b2Pos origin;
+	int bodyId;
+	uint32_t liquid;
+	bool blocked;
+} b2fSurfaceRay;
+
+static float SurfaceRayCallback( const b2RayCastInput* input, int proxyId, uint64_t userData, void* context )
+{
+	(void)proxyId;
+	b2fSurfaceRay* ray = context;
+	b2World* world = ray->f->world;
+	const b2Shape* shape = b2Array_Get( world->shapes, (int)userData );
+	if ( shape->bodyId == ray->bodyId || shape->sensorIndex != B2_NULL_INDEX ||
+		 ( b2fLiquidsCollidingWith( ray->f, shape->filter ) & ray->liquid ) == 0 )
+	{
+		return input->maxFraction;
+	}
+	b2Body* body = b2Array_Get( world->bodies, shape->bodyId );
+	b2Transform transform = b2ToRelativeTransform( b2GetBodyTransformQuick( world, body ), ray->origin );
+	b2RayCastInput local = *input;
+	local.origin = b2Vec2_zero;
+	if ( b2RayCastShape( &local, shape, transform ).hit )
+	{
+		ray->blocked = true;
+		return 0.0f;
+	}
+	return input->maxFraction;
+}
 
 static uint32_t StripSlot( b2fCoord across, float width, uint32_t mask )
 {
@@ -458,7 +495,11 @@ static uint32_t StripSlot( b2fCoord across, float width, uint32_t mask )
 // over the particles serves every strip: strips go into buckets a strip wide across gravity, hashed into a table.
 // Liquid within reach of a floating body stands lower than the surface further out, by about a spacing beside a
 // capsule, so the strip starts past it: starting half a spacing out read a floating capsule of 0.5 as 0.40 under
-// against 0.68 below the surface 3 m away, and past the reach 0.49.
+// against 0.68 below the surface 3 m away, and past the reach 0.49. The strips start past the reach of the finest
+// particles; coarser ones near a body are rare, since the liquid grades fine round it, and a particle counts only by its
+// centre. A side is dropped when a shape stands between the body and the particle found, on a line across at the
+// particle's height from the body's edge: a thin wall, another body or the side of the next tank, whose liquid is not
+// this body's surface.
 static void FindSurfaces( b2fFluid* f )
 {
 	for ( int b = 0; b < f->bodies.count; ++b )
@@ -529,9 +570,12 @@ static void FindSurfaces( b2fFluid* f )
 			strip->acrossHigh = strip->acrossLow + width;
 			strip->upLow = upLow;
 			strip->upHigh = upHigh + over;
+			strip->edge = side == 0 ? acrossLow : acrossHigh;
 			strip->topUp = -FLT_MAX;
+			strip->centreUp = 0.0f;
 			strip->topAcross = 0.0f;
 			strip->liquids = liquids;
+			strip->topLiquid = 0;
 			strip->bodyIndex = b;
 			strip->side = side;
 			strip->found = false;
@@ -562,15 +606,23 @@ static void FindSurfaces( b2fFluid* f )
 		}
 	}
 
+	// The strips' range up and down, which most particles are outside
+	b2fCoord bandLow = FLT_MAX, bandHigh = -FLT_MAX;
+	for ( int i = 0; i < stripCount; ++i )
+	{
+		bandLow = strips[i].upLow < bandLow ? strips[i].upLow : bandLow;
+		bandHigh = strips[i].upHigh > bandHigh ? strips[i].upHigh : bandHigh;
+	}
+
 	float spray = 0.4f * f->restDensity;
 	for ( int i = 0; i < f->count; ++i )
 	{
-		if ( f->rho[i] < spray )
+		b2fCoord u = up.x * f->pos[i].x + up.y * f->pos[i].y;
+		if ( u < bandLow || u > bandHigh || f->rho[i] < spray )
 		{
 			continue;
 		}
 		b2fCoord a = across.x * f->pos[i].x + across.y * f->pos[i].y;
-		b2fCoord u = up.x * f->pos[i].x + up.y * f->pos[i].y;
 		uint32_t slot = StripSlot( a, width, mask ), bit = 1u << f->liquid[i];
 		for ( int e = start[slot]; e < start[slot + 1]; ++e )
 		{
@@ -583,7 +635,9 @@ static void FindSurfaces( b2fFluid* f )
 			if ( top > strip->topUp )
 			{
 				strip->topUp = top;
+				strip->centreUp = u;
 				strip->topAcross = a;
+				strip->topLiquid = bit;
 				strip->found = true;
 			}
 		}
@@ -595,6 +649,19 @@ static void FindSurfaces( b2fFluid* f )
 		b2fBody* body = f->bodies.data + strip->bodyIndex;
 		if ( strip->found )
 		{
+			// From the body's edge across to the particle, at its height
+			b2fCoord fromX = across.x * strip->edge + up.x * strip->centreUp, fromY = across.y * strip->edge + up.y * strip->centreUp;
+			b2fSurfaceRay ray = { f, { fromX, fromY }, body->id.index1 - 1, strip->topLiquid, false };
+			b2RayCastInput input = { b2Vec2_zero, b2MulSV( (float)( strip->topAcross - strip->edge ), across ), 1.0f };
+			input.origin = b2ToVec2( ray.origin );
+			for ( int t = 0; t < b2_bodyTypeCount && ray.blocked == false; ++t )
+			{
+				b2DynamicTree_CastRay( f->world->broadPhase.trees + t, &input, B2_DEFAULT_MASK_BITS, SurfaceRayCallback, &ray );
+			}
+			if ( ray.blocked )
+			{
+				continue;
+			}
 			b2fCoord originAcross = across.x * body->transform.p.x + across.y * body->transform.p.y;
 			b2fCoord originUp = up.x * body->transform.p.x + up.y * body->transform.p.y;
 			body->surfaceAcross[strip->side] = (float)( strip->topAcross - originAcross );
@@ -1625,35 +1692,33 @@ static float CutPolygon( const b2Vec2* points, int count, b2Vec2 normal, float l
 // A capsule's ends, drawn as this many segments each when its area is cut
 #define B2F_CAP_SEGMENTS 8
 
-// The share of the body's area below the liquid's surface beside it, as Chentanez and Müller 2010 take buoyancy from
-// the volume of a body below the water's surface (Eq. 14), each of its shapes cut by the line through the surface
-// FindSurfaces found on its two sides, or level with the one side that has liquid. Polygons are cut without their
-// rounding and a capsule's ends as B2F_CAP_SEGMENTS segments each; the share is of the same outlines, so it reads 1
-// for a body under the surface and 0 for one over it. Below zero for a body with no area, such as one of segments.
-static float AreaShare( const b2fFluid* f, const b2fBody* body, b2Vec2 up )
+// The liquid's surface beside the body as a line, from its centre of mass where the substep has it: points r below
+// it have dot(r, normal) < level. Through the two sides FindSurfaces found, or level with the one side, from where the
+// step started the body, which has moved since.
+static void SurfaceLine( const b2fBody* body, b2Vec2 up, b2Vec2* normal, float* level )
 {
-	// The surface's points across and up from the centre of mass where the substep has the body, which has moved from
-	// where the step started and the surface was found
 	b2Vec2 across = { up.y, -up.x };
 	b2Vec2 moved = { (float)( body->center.x - body->transform.p.x ), (float)( body->center.y - body->transform.p.y ) };
 	float movedAcross = b2Dot( moved, across ), movedUp = b2Dot( moved, up );
-	b2Vec2 normal = up;
-	float level;
-	if ( body->surfaceSides == 3 && body->surfaceAcross[1] - body->surfaceAcross[0] > f->spacing )
+	if ( body->surfaceSides == 3 )
 	{
+		// The strips lie on opposite sides of the body, so the two points are at least its width apart
 		float slope = ( body->surfaceUp[1] - body->surfaceUp[0] ) / ( body->surfaceAcross[1] - body->surfaceAcross[0] );
-		normal = b2MulSub( up, slope, across );
-		level = body->surfaceUp[0] - movedUp - slope * ( body->surfaceAcross[0] - movedAcross );
+		*normal = b2MulSub( up, slope, across );
+		*level = body->surfaceUp[0] - movedUp - slope * ( body->surfaceAcross[0] - movedAcross );
+		return;
 	}
-	else if ( body->surfaceSides == 3 )
-	{
-		level = 0.5f * ( body->surfaceUp[0] + body->surfaceUp[1] ) - movedUp;
-	}
-	else
-	{
-		level = body->surfaceUp[body->surfaceSides == 1 ? 0 : 1] - movedUp;
-	}
+	*normal = up;
+	*level = body->surfaceUp[body->surfaceSides == 1 ? 0 : 1] - movedUp;
+}
 
+// The share of the body's area below a line, as Chentanez and Müller 2010 take buoyancy from the volume of a body
+// below the water's surface (Eq. 14): each of its shapes cut where dot(r, normal) < level, r from the centre of mass.
+// Polygons are cut without their rounding and a capsule's ends as B2F_CAP_SEGMENTS segments each; the share is of the
+// same outlines, so it reads 1 for a body under the line and 0 for one over it. Below zero for a body with no area,
+// such as one of segments.
+static float AreaShare( const b2fFluid* f, const b2fBody* body, b2Vec2 normal, float level )
+{
 	b2Rot q = body->motion.rotation;
 	b2Vec2 offset = b2RotateVector( q, body->motion.localCenter );
 	float whole = 0.0f, below = 0.0f;
@@ -1714,15 +1779,22 @@ static float AreaShare( const b2fFluid* f, const b2fBody* body, b2Vec2 up )
 	return share < 0.0f ? 0.0f : ( share > 1.0f ? 1.0f : share );
 }
 
-// The share of the body under liquid. With b2FluidDef::enableSubmergedArea and liquid found beside the body, its area
-// below the surface there (AreaShare). Otherwise the liquid's level on it, its top over the body's height. Twice the
-// mean height of the liquid within reach, used before the level, counted the liquid under a floating body's bottom too
-// and read 0.37 for a crate half under.
+// The share of the body under liquid. With b2FluidDef::enableSubmergedArea, its area below the surface beside it
+// (AreaShare), or with no liquid beside it, below a level line at the liquid's level on it (wetTop), as in a container
+// barely wider than the body. Otherwise the liquid's level on it, its top over the body's height. Twice the mean height
+// of the liquid within reach, used before the level, counted the liquid under a floating body's bottom too and read
+// 0.37 for a crate half under.
 static float SubmergedShare( const b2fFluid* f, const b2fBody* body, const b2fReaction* total, b2Vec2 up )
 {
-	if ( body->surfaceSides != 0 )
+	if ( f->def.enableSubmergedArea )
 	{
-		float share = AreaShare( f, body, up );
+		b2Vec2 normal = up;
+		float level = body->low + total->wetTop;
+		if ( body->surfaceSides != 0 )
+		{
+			SurfaceLine( body, up, &normal, &level );
+		}
+		float share = AreaShare( f, body, normal, level );
 		if ( share >= 0.0f )
 		{
 			return share;
