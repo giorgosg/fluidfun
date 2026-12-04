@@ -673,6 +673,7 @@ b2FluidDef b2RecR_FLUIDDEF( b2RecReader* rdr )
 	def.capacity = b2RecR_I32( rdr );
 	def.maxCapacity = b2RecR_I32( rdr );
 	def.enableSleep = b2RecR_BOOL( rdr );
+	def.enableSubmergedArea = b2RecR_BOOL( rdr );
 	return def;
 }
 
@@ -2199,6 +2200,15 @@ static void b2RecDispatch_FluidEnableSleep( const b2RecArgs_FluidEnableSleep* a,
 	if ( b2RecFluidOk( rdr, id ) )
 	{
 		b2Fluid_EnableSleep( id, a->flag );
+	}
+}
+
+static void b2RecDispatch_FluidEnableSubmergedArea( const b2RecArgs_FluidEnableSubmergedArea* a, b2RecReader* rdr )
+{
+	b2FluidId id = b2RecMakeFluidId( rdr, a->fluid );
+	if ( b2RecFluidOk( rdr, id ) )
+	{
+		b2Fluid_EnableSubmergedArea( id, a->flag );
 	}
 }
 

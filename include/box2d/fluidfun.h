@@ -184,6 +184,15 @@ typedef struct b2FluidDef
 	/// costs much less until something wakes it. Bodies in liquid that is asleep around them may sleep too. It also
 	/// needs the world's sleep, b2World_EnableSleeping. On by default.
 	bool enableSleep;
+	/// How a body's share under liquid is read, for the buoyancy b2LiquidTuning::buoyancyAssist makes up and for
+	/// b2FluidBodyState::submerged. On: the share of the body's area below the liquid's surface beside it, its shapes
+	/// cut by the line through the surface just left and right of the body, against gravity, as Chentanez and Müller
+	/// 2010 take buoyancy from the volume below the water's surface (Eq. 14). A body turned at any angle, a circle or a
+	/// capsule counts what is under, and a body with liquid over it counts whole. Where neither side has liquid level
+	/// with the body, the level of the liquid against it stands in, as with this off. Off: the level of the liquid against
+	/// the body over its height, which leaves out liquid lying on faces within 60 degrees of up, so it reads a box
+	/// turned 30 to 60 degrees as about half under, and circles and capsules low. Off by default for now.
+	bool enableSubmergedArea;
 
 	/// Used internally to detect a valid definition. DO NOT SET.
 	int internalValue;
@@ -261,6 +270,11 @@ B2_API float b2Fluid_GetAdaptiveFullBox( b2FluidId fluidId );
 /// only while the world's sleep is on as well.
 B2_API void b2Fluid_EnableSleep( b2FluidId fluidId, bool flag );
 B2_API bool b2Fluid_IsSleepEnabled( b2FluidId fluidId );
+
+/// Whether a body's share under liquid is its area below the surface beside it, b2FluidDef::enableSubmergedArea. Takes
+/// effect at the next step.
+B2_API void b2Fluid_EnableSubmergedArea( b2FluidId fluidId, bool flag );
+B2_API bool b2Fluid_IsSubmergedAreaEnabled( b2FluidId fluidId );
 
 /// The most particles the fluid will grow to hold. It cannot go below the room the fluid already has, and a value
 /// below that keeps that room as the most.
@@ -519,6 +533,8 @@ typedef struct b2FluidBodyState
 	/// Measured on upright crates, with particles 0.08 apart, against the surface beside them, means over 2 s: a crate
 	/// 0.6 across afloat reads 0.47 at a level of 0.46, and 1.2 across reads 0.49 at 0.47 (0.49 at 0.49 in the Tank
 	/// scene); crates standing in shallow liquid read 0.39 at 0.39. Zero without gravity unless liquid is all round.
+	/// With b2FluidDef::enableSubmergedArea it is instead the share of the body's area below the liquid's surface
+	/// beside it, which holds for any shape and turn.
 	float submerged;
 	/// The liquid's push on the body, its impulse over the last step divided by the step's time, in Box2D's units of
 	/// force. It counts the particles pushed out of the body and their pressure across its outline, and the buoyancy

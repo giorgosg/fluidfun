@@ -7,8 +7,9 @@
 #include <imgui.h>
 
 // Draws every particle. Liquid 0 is blue, then amber and red. Speed lightens each toward white, and liquid 0 coarser
-// than the finest size is drawn greener. With showAsleep, sleeping particles are drawn dark.
-static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, float pointSize, const float* color, bool showAsleep )
+// than the finest size is drawn greener. With showAsleep, sleeping particles are drawn dark. Shift moves the drawing.
+static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, float pointSize, const float* color, bool showAsleep,
+						b2Vec2 shift = b2Vec2_zero )
 {
 	b2FluidParticles particles = b2Fluid_GetParticles( fluid );
 	static const float tints[3][3] = { { 40.0f, 110.0f, 255.0f }, { 230.0f, 170.0f, 40.0f }, { 200.0f, 40.0f, 60.0f } };
@@ -31,7 +32,7 @@ static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, 
 			green = green * 2 / 5;
 			blue = blue * 2 / 5;
 		}
-		DrawPoint( context->draw, particles.positions[i], pointSize * scale, b2HexColor( ( red << 16 ) | ( green << 8 ) | blue ) );
+		DrawPoint( context->draw, b2OffsetPos( particles.positions[i], shift ), pointSize * scale, b2HexColor( ( red << 16 ) | ( green << 8 ) | blue ) );
 	}
 }
 
@@ -402,3 +403,242 @@ public:
 };
 
 static int sampleHeldCrates = RegisterSample( "Fluid Tests", "Held Crates", SampleHeldCrates::Create );
+
+// A debug draw that passes everything on to another, moved by shift, so a second world can be drawn beside the first
+struct ShiftedDraw
+{
+	b2DebugDraw draw;
+	const b2DebugDraw* base;
+	b2Vec2 shift;
+
+	static const ShiftedDraw* Of( void* context )
+	{
+		return static_cast<const ShiftedDraw*>( context );
+	}
+
+	b2WorldTransform Move( b2WorldTransform t ) const
+	{
+		t.p = b2OffsetPos( t.p, shift );
+		return t;
+	}
+
+	explicit ShiftedDraw( const b2DebugDraw* from, b2Vec2 by )
+		: draw( *from )
+		, base( from )
+		, shift( by )
+	{
+		draw.context = this;
+		draw.drawingBounds = { b2Sub( from->drawingBounds.lowerBound, by ), b2Sub( from->drawingBounds.upperBound, by ) };
+		draw.DrawPolygonFcn = []( b2WorldTransform t, const b2Vec2* v, int n, b2HexColor c, void* x ) {
+			Of( x )->base->DrawPolygonFcn( Of( x )->Move( t ), v, n, c, Of( x )->base->context );
+		};
+		draw.DrawSolidPolygonFcn = []( b2WorldTransform t, const b2Vec2* v, int n, float r, b2HexColor c, void* x ) {
+			Of( x )->base->DrawSolidPolygonFcn( Of( x )->Move( t ), v, n, r, c, Of( x )->base->context );
+		};
+		draw.DrawCircleFcn = []( b2Pos p, float r, b2HexColor c, void* x ) {
+			Of( x )->base->DrawCircleFcn( b2OffsetPos( p, Of( x )->shift ), r, c, Of( x )->base->context );
+		};
+		draw.DrawSolidCircleFcn = []( b2WorldTransform t, b2Vec2 p, float r, b2HexColor c, void* x ) {
+			Of( x )->base->DrawSolidCircleFcn( Of( x )->Move( t ), p, r, c, Of( x )->base->context );
+		};
+		draw.DrawSolidCapsuleFcn = []( b2Pos a, b2Pos b, float r, b2HexColor c, void* x ) {
+			b2Vec2 d = Of( x )->shift;
+			Of( x )->base->DrawSolidCapsuleFcn( b2OffsetPos( a, d ), b2OffsetPos( b, d ), r, c, Of( x )->base->context );
+		};
+		draw.DrawLineFcn = []( b2Pos a, b2Pos b, b2HexColor c, void* x ) {
+			b2Vec2 d = Of( x )->shift;
+			Of( x )->base->DrawLineFcn( b2OffsetPos( a, d ), b2OffsetPos( b, d ), c, Of( x )->base->context );
+		};
+		draw.DrawTransformFcn = []( b2WorldTransform t, void* x ) {
+			Of( x )->base->DrawTransformFcn( Of( x )->Move( t ), Of( x )->base->context );
+		};
+		draw.DrawPointFcn = []( b2Pos p, float size, b2HexColor c, void* x ) {
+			Of( x )->base->DrawPointFcn( b2OffsetPos( p, Of( x )->shift ), size, c, Of( x )->base->context );
+		};
+		draw.DrawStringFcn = []( b2Pos p, const char* text, b2HexColor c, void* x ) {
+			Of( x )->base->DrawStringFcn( b2OffsetPos( p, Of( x )->shift ), text, c, Of( x )->base->context );
+		};
+		draw.DrawBoundsFcn = []( b2AABB box, b2HexColor c, void* x ) {
+			b2Vec2 d = Of( x )->shift;
+			Of( x )->base->DrawBoundsFcn( { b2Add( box.lowerBound, d ), b2Add( box.upperBound, d ) }, c, Of( x )->base->context );
+		};
+	}
+};
+
+// PLAN 5.1's decision on BG4 (findings 98): how much of a body is under liquid. The same pool twice, side by side, each
+// in a world of its own so nothing crosses between them, built the same way from the same start. Left, the share is
+// the liquid's level on the body over its height, which leaves out liquid on faces within 60 degrees of up; right, the
+// body's area below the surface beside it (b2FluidDef::enableSubmergedArea). In each, once the pool has settled, a
+// 1.2 m crate turned Crate angle is let go with its centre at mid-depth, and a 1.2 m circle is dropped from 0.35 m
+// over the surface. The share sets the buoyancy the make-up gives a still body all under, so on the left a crate
+// turned 30 to 60 degrees, or a circle near the liquid's density, gets about half its lift and sinks.
+class SampleSubmergedShare : public Sample
+{
+public:
+	explicit SampleSubmergedShare( SampleContext* context )
+		: Sample( context )
+	{
+		if ( m_context->restart == false )
+		{
+			m_context->camera.center = { 0.5f * s_shift, 2.5f };
+			m_context->camera.zoom = 11.0f;
+		}
+
+		b2WorldDef worldDef = b2DefaultWorldDef();
+		worldDef.workerCount = m_context->workerCount;
+		worldDef.userTaskContext = this;
+		worldDef.enableSleep = m_context->enableSleep;
+		worldDef.capacity = m_context->capacity;
+		m_other = b2CreateWorld( &worldDef );
+		b2World_SetContactRecycleDistance( m_other, m_context->recycleDistance );
+
+		Build( 0, m_worldId );
+		Build( 1, m_other );
+	}
+
+	~SampleSubmergedShare() override
+	{
+		b2DestroyFluid( m_fluids[0] );
+		b2DestroyFluid( m_fluids[1] );
+		b2DestroyWorld( m_other );
+	}
+
+	// One copy: a pool between walls, and the crate and the circle held kinematic over the walls while it settles
+	void Build( int copy, b2WorldId world )
+	{
+		float half = 0.5f * s_width, wallHeight = s_depth + 2.5f;
+		b2BodyDef bodyDef = b2DefaultBodyDef();
+		b2BodyId ground = b2CreateBody( world, &bodyDef );
+		b2ShapeDef shapeDef = b2DefaultShapeDef();
+		b2Polygon box = b2MakeOffsetBox( half + 0.5f, 0.25f, { 0.0f, -0.25f }, b2Rot_identity );
+		b2CreatePolygonShape( ground, &shapeDef, &box );
+		box = b2MakeOffsetBox( 0.25f, 0.5f * wallHeight, { -half - 0.25f, 0.5f * wallHeight }, b2Rot_identity );
+		b2CreatePolygonShape( ground, &shapeDef, &box );
+		box = b2MakeOffsetBox( 0.25f, 0.5f * wallHeight, { half + 0.25f, 0.5f * wallHeight }, b2Rot_identity );
+		b2CreatePolygonShape( ground, &shapeDef, &box );
+
+		b2FluidDef fluidDef = b2DefaultFluidDef();
+		fluidDef.enableSubmergedArea = copy == 1;
+		m_spacing = fluidDef.particleSpacing;
+		m_fluids[copy] = b2CreateFluid( world, &fluidDef );
+		b2LiquidDef liquidDef = b2DefaultLiquidDef();
+		b2LiquidId water = b2CreateLiquid( m_fluids[copy], &liquidDef );
+		b2Liquid_SpawnBox( water, { -half + 0.5f * m_spacing, 0.5f * m_spacing }, { half - 0.5f * m_spacing, s_depth }, b2Vec2_zero );
+
+		bodyDef.type = b2_kinematicBody;
+		bodyDef.position = { -0.25f * s_width, wallHeight + 1.0f };
+		bodyDef.rotation = b2MakeRot( s_angle * B2_PI / 180.0f );
+		m_crates[copy] = b2CreateBody( world, &bodyDef );
+		shapeDef.density = s_crateDensity;
+		b2Polygon crate = b2MakeSquare( 0.5f * s_size );
+		b2CreatePolygonShape( m_crates[copy], &shapeDef, &crate );
+
+		bodyDef.position = { 0.25f * s_width, wallHeight + 1.0f };
+		bodyDef.rotation = b2Rot_identity;
+		m_circles[copy] = b2CreateBody( world, &bodyDef );
+		shapeDef.density = s_circleDensity;
+		b2Circle circle = { { 0.0f, 0.0f }, 0.5f * s_size };
+		b2CreateCircleShape( m_circles[copy], &shapeDef, &circle );
+	}
+
+	// Both copies at once, in the same step: the crate with its centre at half the surface's height, the circle with
+	// its bottom 0.35 m over the surface, read beside it, and both made dynamic at rest
+	void Release()
+	{
+		for ( int copy = 0; copy < 2; ++copy )
+		{
+			b2Pos surface;
+			float level = b2Fluid_GetSurfaceHeight( m_fluids[copy], { 0.0f, 0.5f * s_depth }, &surface ) ? (float)surface.y : s_depth;
+			b2Body_SetTransform( m_crates[copy], { -0.25f * s_width, 0.5f * level }, b2MakeRot( s_angle * B2_PI / 180.0f ) );
+			b2Body_SetTransform( m_circles[copy], { 0.25f * s_width, level + 0.35f + 0.5f * s_size }, b2Rot_identity );
+			b2BodyId bodies[2] = { m_crates[copy], m_circles[copy] };
+			for ( b2BodyId body : bodies )
+			{
+				b2Body_SetType( body, b2_dynamicBody );
+				b2Body_SetLinearVelocity( body, b2Vec2_zero );
+				b2Body_SetAngularVelocity( body, 0.0f );
+			}
+		}
+		m_released = true;
+		m_releaseTime = m_time;
+	}
+
+	void Step() override
+	{
+		bool stepping = m_context->pause == false || m_context->singleStep > 0;
+		float dt = m_context->hertz > 0.0f ? 1.0f / m_context->hertz : 0.0f;
+		if ( stepping )
+		{
+			m_time += dt;
+			if ( m_released == false && m_time >= s_settle )
+			{
+				Release();
+			}
+		}
+
+		// The base steps and draws the left copy; the right one goes the same way, drawn shifted
+		b2World_EnableSleeping( m_other, m_context->enableSleep );
+		b2World_EnableWarmStarting( m_other, m_context->enableWarmStarting );
+		b2World_EnableContinuous( m_other, m_context->enableContinuous );
+		b2World_SetRestitutionIterations( m_other, m_context->restitutionIterations );
+		b2World_EnableRestitutionPropagation( m_other, m_context->enableRestitutionPropagation );
+		b2World_EnableSSE2Fallback( m_other, m_context->enableSSE2Fallback );
+		Sample::Step();
+		if ( stepping && dt > 0.0f )
+		{
+			b2World_Step( m_other, dt, m_context->subStepCount );
+		}
+		ShiftedDraw shifted( &m_context->debugDraw, { s_shift, 0.0f } );
+		b2World_Draw( m_other, &shifted.draw );
+
+		DrawLiquid( m_context, m_fluids[0], m_spacing, s_pointSize, nullptr, false );
+		DrawLiquid( m_context, m_fluids[1], m_spacing, s_pointSize, nullptr, false, { s_shift, 0.0f } );
+		float labelY = s_depth + 3.0f;
+		DrawString( m_context->draw, &m_context->camera, { -0.5f * s_width, labelY }, b2_colorWhite, "Level on the body (today)" );
+		DrawString( m_context->draw, &m_context->camera, { s_shift - 0.5f * s_width, labelY }, b2_colorWhite, "Area below the surface beside it" );
+	}
+
+	bool DrawControls() override
+	{
+		ImGui::Text( m_released ? "Released %.1f s ago" : "Settling, %.1f s", m_released ? m_time - m_releaseTime : m_time );
+		static const char* names[] = { "Level", "Area" };
+		for ( int copy = 0; copy < 2; ++copy )
+		{
+			b2FluidBodyState crate = b2Fluid_GetBodyState( m_fluids[copy], m_crates[copy] );
+			b2FluidBodyState circle = b2Fluid_GetBodyState( m_fluids[copy], m_circles[copy] );
+			float crateAngle = b2Rot_GetAngle( b2Body_GetRotation( m_crates[copy] ) ) * 180.0f / B2_PI;
+			ImGui::Text( "%s: crate y %.2f, %.0f deg, under %.2f", names[copy], (float)b2Body_GetPosition( m_crates[copy] ).y, crateAngle,
+						 crate.submerged );
+			ImGui::Text( "%s: circle y %.2f, under %.2f", names[copy], (float)b2Body_GetPosition( m_circles[copy] ).y, circle.submerged );
+		}
+		ImGui::SliderFloat( "Dot size", &s_pointSize, 1.0f, 12.0f, "%.1f" );
+
+		// These start again
+		bool rebuild = ImGui::SliderFloat( "Crate angle", &s_angle, 0.0f, 90.0f, "%.0f" );
+		rebuild |= ImGui::SliderFloat( "Crate density", &s_crateDensity, 0.1f, 1.5f, "%.2f" );
+		rebuild |= ImGui::SliderFloat( "Circle density", &s_circleDensity, 0.1f, 1.5f, "%.2f" );
+		rebuild |= ImGui::SliderFloat( "Settle, s", &s_settle, 2.0f, 20.0f, "%.1f" );
+		ImGui::TextWrapped( "R starts again." );
+		if ( rebuild )
+		{
+			m_context->restart = true;
+		}
+		return false;
+	}
+
+	static Sample* Create( SampleContext* context )
+	{
+		return new SampleSubmergedShare( context );
+	}
+
+	static inline float s_width = 8.0f, s_depth = 3.4f, s_size = 1.2f, s_shift = 10.0f;
+	static inline float s_angle = 35.0f, s_crateDensity = 0.8f, s_circleDensity = 0.9f, s_settle = 8.0f, s_pointSize = 4.0f;
+
+	b2WorldId m_other;
+	b2FluidId m_fluids[2];
+	b2BodyId m_crates[2], m_circles[2];
+	float m_spacing = 0.0f, m_time = 0.0f, m_releaseTime = 0.0f;
+	bool m_released = false;
+};
+
+static int sampleSubmergedShare = RegisterSample( "Fluid Tests", "Submerged Share", SampleSubmergedShare::Create );

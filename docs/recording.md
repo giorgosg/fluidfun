@@ -108,7 +108,7 @@ and continues with any worker count.
 
 This fork's fluid (`box2d/fluidfun.h`) is recorded and snapshotted with the world. Every call that
 changes the fluid is recorded: `b2CreateFluid`, `b2DestroyFluid`, the `b2Fluid_Set*` setters and
-`b2Fluid_EnableSleep`,
+`b2Fluid_EnableSleep`, `b2Fluid_EnableSubmergedArea`,
 `b2CreateLiquid`, `b2DestroyLiquid`, `b2Liquid_SetDef`, `b2Liquid_SetCohesionBetween`, the four
 `b2Liquid_Spawn*`, `b2Fluid_Remove`, `b2Fluid_Accelerate`, `b2Fluid_BlendVelocity`,
 `b2Fluid_Explode`, `b2CreateEmitter`, `b2DestroyEmitter` and `b2Emitter_SetDef`. `b2World_Explode`

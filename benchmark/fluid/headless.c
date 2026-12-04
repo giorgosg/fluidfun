@@ -5,7 +5,8 @@
 // The environment picks the run: LAB_SCENE (number from scene.h), LAB_CONTROL, LAB_CRATES, LAB_CRATE_HALF,
 // LAB_SUBSTEPS, LAB_FLOOR (tiles of the tank's floor, below 0 a chain) with LAB_FLOOR_MIXED and LAB_FLOOR_SEGMENTS,
 // LAB_LIQUID=width,height, LAB_ONE (6 workers only), LAB_WORKERS (that many only), LAB_SECOND_LIQUID, LAB_CHECK (fail
-// on differing hashes or leaks), and fluid settings, see ApplySettings, LAB_CAPACITY and LAB_SLEEP among them. Probes
+// on differing hashes or leaks), and fluid settings, see ApplySettings, LAB_CAPACITY, LAB_SLEEP and
+// LAB_SUBMERGED_AREA among them. Probes
 // print extra lines: LAB_LEVEL, LAB_CHANGES, LAB_BODIES, LAB_EVENTS, LAB_TRACE, LAB_LIQUIDS, LAB_CALM, LAB_ASLEEP,
 // LAB_SINK, LAB_SLEEPS, LAB_STATE, LAB_HOLES and LAB_SEAMS (every so many frames), LAB_SQUEEZE, LAB_SQUEEZE_DUMP,
 // LAB_FRAMES with LAB_FRAME_EVERY, LAB_START (every so many frames), and LAB_DUMP=frame,path (every particle after
@@ -209,6 +210,12 @@ static void ApplySettings( LabDef* def )
 	if ( getenv( "LAB_SLEEP" ) )
 	{
 		def->fluid.enableSleep = atoi( getenv( "LAB_SLEEP" ) ) != 0;
+	}
+	// LAB_SUBMERGED_AREA=1 reads a body's share under liquid from its area below the surface beside it
+	// (b2FluidDef::enableSubmergedArea)
+	if ( getenv( "LAB_SUBMERGED_AREA" ) )
+	{
+		def->fluid.enableSubmergedArea = atoi( getenv( "LAB_SUBMERGED_AREA" ) ) != 0;
 	}
 	// The room the fluid starts with, which it grows from as needed, to check that growing changes nothing
 	if ( getenv( "LAB_CAPACITY" ) )
