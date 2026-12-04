@@ -184,15 +184,6 @@ typedef struct b2FluidDef
 	/// costs much less until something wakes it. Bodies in liquid that is asleep around them may sleep too. It also
 	/// needs the world's sleep, b2World_EnableSleeping. On by default.
 	bool enableSleep;
-	/// How a body's share under liquid is read, for the buoyancy b2LiquidTuning::buoyancyAssist makes up and for
-	/// b2FluidBodyState::submerged. On: the share of the body's area below the liquid's surface beside it, its shapes
-	/// cut by the line through the surface just left and right of the body, against gravity, as Chentanez and Müller
-	/// 2010 take buoyancy from the volume below the water's surface (Eq. 14). A body turned at any angle, a circle or a
-	/// capsule counts what is under, and a body with liquid over it counts whole. Where neither side has liquid level
-	/// with the body, the level of the liquid against it stands in, as with this off. Off: the level of the liquid against
-	/// the body over its height, which leaves out liquid lying on faces within 60 degrees of up, so it reads a box
-	/// turned 30 to 60 degrees as about half under, and circles and capsules low. Off by default for now.
-	bool enableSubmergedArea;
 
 	/// Used internally to detect a valid definition. DO NOT SET.
 	int internalValue;
@@ -270,11 +261,6 @@ B2_API float b2Fluid_GetAdaptiveFullBox( b2FluidId fluidId );
 /// only while the world's sleep is on as well.
 B2_API void b2Fluid_EnableSleep( b2FluidId fluidId, bool flag );
 B2_API bool b2Fluid_IsSleepEnabled( b2FluidId fluidId );
-
-/// Whether a body's share under liquid is its area below the surface beside it, b2FluidDef::enableSubmergedArea. Takes
-/// effect at the next step.
-B2_API void b2Fluid_EnableSubmergedArea( b2FluidId fluidId, bool flag );
-B2_API bool b2Fluid_IsSubmergedAreaEnabled( b2FluidId fluidId );
 
 /// The most particles the fluid will grow to hold. It cannot go below the room the fluid already has, and a value
 /// below that keeps that room as the most.
@@ -524,17 +510,15 @@ typedef struct b2FluidBodyState
 	/// row, and false once there has been none for 3 steps in a row, so a drop that splashes past does not begin and
 	/// end it. The other fields are from the last step whatever this says.
 	bool inLiquid;
-	/// Share of the body's height under liquid, 0 to 1, averaged over the substeps of the last step: how high the
-	/// liquid against the body stands above its lowest point, against gravity, over the body's height, and 1 with
-	/// liquid all the way round it. The level is the highest particle within reach that is not spray (density under
-	/// 0.4 of rest) plus half its size. Liquid against a face that looks more up than sideways does not count, so a
-	/// film or a splash lying on top of a floating body leaves it alone; a wave washing down its sides raises it
-	/// while it lasts. It is a share of height, not of area, which differs for shapes other than upright boxes.
-	/// Measured on upright crates, with particles 0.08 apart, against the surface beside them, means over 2 s: a crate
-	/// 0.6 across afloat reads 0.47 at a level of 0.46, and 1.2 across reads 0.49 at 0.47 (0.49 at 0.49 in the Tank
-	/// scene); crates standing in shallow liquid read 0.39 at 0.39. Zero without gravity unless liquid is all round.
-	/// With b2FluidDef::enableSubmergedArea it is instead the share of the body's area below the liquid's surface
-	/// beside it, which holds for any shape and turn.
+	/// Share of the body's area under liquid, 0 to 1, averaged over the substeps of the last step, and 1 with liquid
+	/// all the way round it. Its shapes are cut by the liquid's surface beside it: on each side, across gravity, the
+	/// highest particle that is not spray (density under 0.4 of rest) just past the reach of the body, plus half its
+	/// size, and the line through the two sides, or level with the one side found. Liquid over the body, such as a film
+	/// or a splash lying on it, does not count, nor liquid behind a shape. With no liquid beside the body, as in a
+	/// container barely wider than it, the cut is level with the highest particle against it that is not lying on a
+	/// face looking more up than sideways. Holds for any shape and turn. Floating circles, boxes and capsules of 0.3-0.9
+	/// read within 0.04 of their density on average, with particles 0.08 apart. Zero without gravity unless liquid is
+	/// all round.
 	float submerged;
 	/// The liquid's push on the body, its impulse over the last step divided by the step's time, in Box2D's units of
 	/// force. It counts the particles pushed out of the body and their pressure across its outline, and the buoyancy

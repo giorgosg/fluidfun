@@ -486,7 +486,7 @@ static uint32_t StripSlot( b2fCoord across, float width, uint32_t mask )
 	return (uint32_t)( ( (uint64_t)bucket * 0x9E3779B97F4A7C15ull ) >> 32 ) & mask;
 }
 
-// With b2FluidDef::enableSubmergedArea, the liquid's surface beside each awake body moved by forces, once a step, for
+// The liquid's surface beside each awake body moved by forces, once a step, for
 // AreaShare. On each side, across gravity, a strip from just past the body's reach, half a spacing beyond the
 // interaction radius from its bounds, to four spacings past the reach of the coarsest particles, and in it the highest
 // particle level with the body whose own reach stops half a spacing short of the body's edge, from its lowest point to two spacings over its highest,
@@ -508,7 +508,7 @@ static void FindSurfaces( b2fFluid* f )
 		f->bodies.data[b].surfaceSides = 0;
 	}
 	float g = b2Length( f->worldGravity );
-	if ( f->def.enableSubmergedArea == false || g == 0.0f || f->count == 0 )
+	if ( g == 0.0f || f->count == 0 )
 	{
 		return;
 	}
@@ -1790,34 +1790,21 @@ static float AreaShare( const b2fFluid* f, const b2fBody* body, b2Vec2 normal, f
 	return share < 0.0f ? 0.0f : ( share > 1.0f ? 1.0f : share );
 }
 
-// The share of the body under liquid. With b2FluidDef::enableSubmergedArea, its area below the surface beside it
-// (AreaShare), or with no liquid beside it, below a level line at the liquid's level on it (wetTop), as in a container
-// barely wider than the body. Otherwise the liquid's level on it, its top over the body's height. Twice the mean height
-// of the liquid within reach, used before the level, counted the liquid under a floating body's bottom too and read
-// 0.37 for a crate half under.
+// The share of the body under liquid: its area below the liquid's surface beside it (FindSurfaces, AreaShare), or with
+// no liquid found beside it, below a level line at the liquid's level on it (wetTop), as in a container barely wider
+// than the body. The level alone, the highest particle against the body over its height, used before (findings 39),
+// left out liquid on faces within 60 degrees of up, and so read a box turned 30 to 60 degrees as about half under and
+// circles and capsules low (findings 69, 98). A body with no area, such as one of segments, has none under.
 static float SubmergedShare( const b2fFluid* f, const b2fBody* body, const b2fReaction* total, b2Vec2 up )
 {
-	if ( f->def.enableSubmergedArea )
+	b2Vec2 normal = up;
+	float level = body->low + total->wetTop;
+	if ( body->surfaceSides != 0 )
 	{
-		b2Vec2 normal = up;
-		float level = body->low + total->wetTop;
-		if ( body->surfaceSides != 0 )
-		{
-			SurfaceLine( body, up, &normal, &level );
-		}
-		float share = AreaShare( f, body, normal, level );
-		if ( share >= 0.0f )
-		{
-			return share;
-		}
+		SurfaceLine( body, up, &normal, &level );
 	}
-	float height = body->high - body->low;
-	if ( height <= 0.0f )
-	{
-		return 0.0f;
-	}
-	float share = total->wetTop / height;
-	return share > 1.0f ? 1.0f : share;
+	float share = AreaShare( f, body, normal, level );
+	return share > 0.0f ? share : 0.0f;
 }
 
 // Liquid cannot fill a gap narrower than a few particles, so a body touching or nearly touching something misses the

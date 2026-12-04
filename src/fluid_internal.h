@@ -482,9 +482,9 @@ typedef struct b2fBody
 	// patches
 	b2WorldTransform transform;
 	int firstShape, shapeCount;
-	// With b2FluidDef::enableSubmergedArea, the liquid's surface beside the body at the start of the step: for each
-	// side, left and right across gravity, a point on it, across and up from the body's origin then (transform.p),
-	// and a bit in surfaceSides for each side that found liquid level with the body (FindSurfaces)
+	// The liquid's surface beside the body at the start of the step: for each side, left and right across gravity, a
+	// point on it, across and up from the body's origin then (transform.p), and a bit in surfaceSides for each side that
+	// found liquid level with the body (FindSurfaces)
 	float surfaceAcross[2], surfaceUp[2];
 	int surfaceSides;
 } b2fBody;
@@ -575,7 +575,8 @@ typedef struct b2fReaction
 	// sums to nothing for a body with liquid all the way round
 	float wetLength, wetNormalX, wetNormalY;
 	// How high the liquid against the body stands above its lowest point: the highest particle that is not spray, and
-	// not lying on an upward face, plus half its size, or zero
+	// not lying on an upward face, plus half its size, or zero. The share under liquid is cut at it only where no
+	// liquid is found beside the body (SubmergedShare).
 	float wetTop;
 	// How many particles in reach have not been still for B2_TIME_TO_SLEEP, which keep the body from sleeping and wake
 	// it if it sleeps
