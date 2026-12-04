@@ -469,8 +469,8 @@ struct ShiftedDraw
 // in a world of its own so nothing crosses between them, built the same way from the same start. Left, the share is
 // the liquid's level on the body over its height, which leaves out liquid on faces within 60 degrees of up; right, the
 // body's area below the surface beside it (b2FluidDef::enableSubmergedArea). In each, once the pool has settled, a
-// 1.2 m crate turned Crate angle is let go with its centre at mid-depth, and a 1.2 m circle is dropped from 0.35 m
-// over the surface. The share sets the buoyancy the make-up gives a still body all under, so on the left a crate
+// 1.2 m crate turned Crate angle is lowered kinematic to its centre at mid-depth, held there Hold seconds, and let go,
+// and at the same moment a 1.2 m circle is dropped from 0.35 m over the surface. The share sets the buoyancy the make-up gives a still body all under, so on the left a crate
 // turned 30 to 60 degrees, or a circle near the liquid's density, gets about half its lift and sinks.
 class SampleSubmergedShare : public Sample
 {
@@ -541,15 +541,14 @@ public:
 		b2CreateCircleShape( m_circles[copy], &shapeDef, &circle );
 	}
 
-	// Both copies at once, in the same step: the crate with its centre at half the surface's height, the circle with
-	// its bottom 0.35 m over the surface, read beside it, and both made dynamic at rest
+	// Both copies at once, in the same step: the circle put with its bottom 0.35 m over the surface, read beside the
+	// pool's middle, and the crate and the circle made dynamic at rest
 	void Release()
 	{
 		for ( int copy = 0; copy < 2; ++copy )
 		{
 			b2Pos surface;
 			float level = b2Fluid_GetSurfaceHeight( m_fluids[copy], { 0.0f, 0.5f * s_depth }, &surface ) ? (float)surface.y : s_depth;
-			b2Body_SetTransform( m_crates[copy], { -0.25f * s_width, 0.5f * level }, b2MakeRot( s_angle * B2_PI / 180.0f ) );
 			b2Body_SetTransform( m_circles[copy], { 0.25f * s_width, level + 0.35f + 0.5f * s_size }, b2Rot_identity );
 			b2BodyId bodies[2] = { m_crates[copy], m_circles[copy] };
 			for ( b2BodyId body : bodies )
@@ -559,8 +558,8 @@ public:
 				b2Body_SetAngularVelocity( body, 0.0f );
 			}
 		}
-		m_released = true;
-		m_releaseTime = m_time;
+		m_phase = phase_released;
+		m_phaseStart = m_time;
 	}
 
 	void Step() override
@@ -570,7 +569,30 @@ public:
 		if ( stepping )
 		{
 			m_time += dt;
-			if ( m_released == false && m_time >= s_settle )
+			if ( m_phase == phase_settling && m_time >= s_settle )
+			{
+				// The crate goes down to its centre at half the surface's height, read once the pool has settled
+				b2Pos surface;
+				m_target = 0.5f * ( b2Fluid_GetSurfaceHeight( m_fluids[0], { 0.0f, 0.5f * s_depth }, &surface ) ? (float)surface.y : s_depth );
+				m_phase = phase_lowering;
+			}
+			if ( m_phase == phase_lowering )
+			{
+				// The same velocity in both copies, from the left crate's height, slowing over the last step to stop on
+				// the target
+				float y = (float)b2Body_GetPosition( m_crates[0] ).y;
+				float speed = b2MinFloat( s_lowerSpeed, b2MaxFloat( 0.0f, y - m_target ) / b2MaxFloat( dt, 1e-6f ) );
+				for ( b2BodyId crate : m_crates )
+				{
+					b2Body_SetLinearVelocity( crate, { 0.0f, -speed } );
+				}
+				if ( speed <= 0.0f )
+				{
+					m_phase = phase_holding;
+					m_phaseStart = m_time;
+				}
+			}
+			if ( m_phase == phase_holding && m_time - m_phaseStart >= s_hold )
 			{
 				Release();
 			}
@@ -600,7 +622,8 @@ public:
 
 	bool DrawControls() override
 	{
-		ImGui::Text( m_released ? "Released %.1f s ago" : "Settling, %.1f s", m_released ? m_time - m_releaseTime : m_time );
+		static const char* phases[] = { "settling", "lowering the crate", "holding it", "released" };
+		ImGui::Text( "%s, %.1f s", phases[m_phase], m_phase == phase_released ? m_time - m_phaseStart : m_time );
 		static const char* names[] = { "Level", "Area" };
 		for ( int copy = 0; copy < 2; ++copy )
 		{
@@ -618,6 +641,7 @@ public:
 		rebuild |= ImGui::SliderFloat( "Crate density", &s_crateDensity, 0.1f, 1.5f, "%.2f" );
 		rebuild |= ImGui::SliderFloat( "Circle density", &s_circleDensity, 0.1f, 1.5f, "%.2f" );
 		rebuild |= ImGui::SliderFloat( "Settle, s", &s_settle, 2.0f, 20.0f, "%.1f" );
+		rebuild |= ImGui::SliderFloat( "Hold, s", &s_hold, 0.5f, 10.0f, "%.1f" );
 		ImGui::TextWrapped( "R starts again." );
 		if ( rebuild )
 		{
@@ -631,14 +655,23 @@ public:
 		return new SampleSubmergedShare( context );
 	}
 
-	static inline float s_width = 8.0f, s_depth = 3.4f, s_size = 1.2f, s_shift = 10.0f;
-	static inline float s_angle = 35.0f, s_crateDensity = 0.8f, s_circleDensity = 0.9f, s_settle = 8.0f, s_pointSize = 4.0f;
+	enum Phase
+	{
+		phase_settling,
+		phase_lowering,
+		phase_holding,
+		phase_released,
+	};
+
+	static inline float s_width = 8.0f, s_depth = 3.4f, s_size = 1.2f, s_shift = 10.0f, s_lowerSpeed = 1.0f;
+	static inline float s_angle = 35.0f, s_crateDensity = 0.8f, s_circleDensity = 0.9f, s_settle = 8.0f, s_hold = 3.0f;
+	static inline float s_pointSize = 4.0f;
 
 	b2WorldId m_other;
 	b2FluidId m_fluids[2];
 	b2BodyId m_crates[2], m_circles[2];
-	float m_spacing = 0.0f, m_time = 0.0f, m_releaseTime = 0.0f;
-	bool m_released = false;
+	float m_spacing = 0.0f, m_time = 0.0f, m_phaseStart = 0.0f, m_target = 0.0f;
+	Phase m_phase = phase_settling;
 };
 
 static int sampleSubmergedShare = RegisterSample( "Fluid Tests", "Submerged Share", SampleSubmergedShare::Create );
