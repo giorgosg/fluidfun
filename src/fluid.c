@@ -569,6 +569,11 @@ void b2Fluid_SetAdaptiveDepth( b2FluidId fluidId, float adaptiveDepth )
 {
 	B2_CHECK_INPUT( b2IsValidFloat( adaptiveDepth ) && adaptiveDepth >= 0.0f );
 	b2fFluid* f = b2fGetFluid( fluidId );
+	if ( f->def.adaptiveDepth == adaptiveDepth )
+	{
+		// The same value again changes nothing, so it wakes nothing, as b2Shape_SetDensity returns early
+		return;
+	}
 	f->def.adaptiveDepth = adaptiveDepth;
 	b2fWakeAll( f );
 	B2_REC( f->world, FluidSetAdaptiveDepth, fluidId, adaptiveDepth );
@@ -583,6 +588,11 @@ void b2Fluid_SetAdaptiveFullBox( b2FluidId fluidId, float adaptiveFullBox )
 {
 	B2_CHECK_INPUT( b2IsValidFloat( adaptiveFullBox ) && adaptiveFullBox > 0.0f );
 	b2fFluid* f = b2fGetFluid( fluidId );
+	if ( f->def.adaptiveFullBox == adaptiveFullBox )
+	{
+		// The same value again changes nothing, so it wakes nothing, as b2Shape_SetDensity returns early
+		return;
+	}
 	f->def.adaptiveFullBox = adaptiveFullBox;
 	b2fWakeAll( f );
 	B2_REC( f->world, FluidSetAdaptiveFullBox, fluidId, adaptiveFullBox );
@@ -987,7 +997,9 @@ void b2Liquid_SetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB, float 
 	int a = b2fGetLiquid( liquidA, &f ), b = b2fGetLiquid( liquidB, &other );
 	B2_ASSERT( f == other );
 	B2_CHECK_INPUT( b2IsValidFloat( cohesion ) && cohesion >= 0.0f );
-	if ( f == other && a != b )
+	// The same value again changes nothing, so it wakes nothing: a caller that sets it every step, as the Three Liquids
+	// scene does, would otherwise keep the liquid from ever falling asleep (findings 99)
+	if ( f == other && a != b && f->cohesionBetween[a][b] != cohesion )
 	{
 		f->cohesionBetween[a][b] = cohesion;
 		f->cohesionBetween[b][a] = cohesion;
