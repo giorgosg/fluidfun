@@ -799,8 +799,16 @@ static void FindPatches( b2fFluid* f )
 				continue;
 			}
 
+			// Against a fixed shape, once some point of the manifold touches: a crate resting on one corner may have it as
+			// the second point, and with the first alone it got no patch, so BG2 took the side on the floor for open and
+			// trapped particles propped the crate up (findings 98)
 			const b2Manifold* manifold = &b2GetContactSim( world, contact )->manifold;
-			if ( manifold->pointCount > 0 && ( f->bodies.data[otherIndex].adheres == false || manifold->points[0].separation <= 0.0f ) )
+			bool touching = false;
+			for ( int p = 0; p < manifold->pointCount; ++p )
+			{
+				touching = touching || manifold->points[p].separation <= 0.0f;
+			}
+			if ( manifold->pointCount > 0 && ( f->bodies.data[otherIndex].adheres == false || touching ) )
 			{
 				AddPatch( f, bodyIndex, otherIndex, first ? b2Neg( manifold->normal ) : manifold->normal );
 			}
