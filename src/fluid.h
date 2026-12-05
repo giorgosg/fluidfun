@@ -25,8 +25,8 @@ void b2SubStep_ParallelFor( b2SubStepContext* context, b2ParallelForCallback* ta
 // for a step of this time and gathers the shapes near the liquid
 void b2PrepareFluid( struct b2fFluid* fluid, float timeStep, int subStepCount );
 
-// Once per sub-step, before Box2D integrates velocities: hands the bodies the liquid's push from the last sub-step, so
-// the sub-step's contacts see it
+// Once per sub-step after the first, before Box2D integrates velocities: hands the bodies the liquid's push from the
+// last sub-step, an impulse that waited on the fluid's bodies (b2fApplyPending)
 void b2FluidBeforeSubStep( struct b2fFluid* fluid );
 
 // Once per sub-step, after the bodies have moved

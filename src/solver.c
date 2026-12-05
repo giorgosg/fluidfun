@@ -1206,7 +1206,7 @@ static void b2SolverTask( void* taskContext )
 			// syncBits still increases monotonically because the upper bits increase each iteration
 			int iterationStageIndex = stageIndex;
 
-			// fluidfun: the liquid's push from the last sub-step, before the contacts are solved
+			// fluidfun: the liquid's push from the last sub-step, held so that a step ends without it
 			if ( subStepWorld->fluid != NULL && subStepIndex > 0 )
 			{
 				b2FluidBeforeSubStep( subStepWorld->fluid );

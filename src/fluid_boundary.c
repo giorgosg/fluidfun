@@ -1962,14 +1962,17 @@ static void RecordReactions( b2fFluid* f, const b2fReaction* totals )
 	}
 }
 
-// The liquid's push is handed to Box2D before the next substep integrates and solves its contacts, as a force for
-// that substep, not added to the body's velocity after Box2D has solved this one. Akinci et al. 2012 turn the fluid's
-// forces into a force and torque on the rigid body and then step the rigid solver (§2.5, Algorithm 1), so contacts and
-// friction answer the push in the same solve. Added after the solve, a body the liquid pressed against a contact, a
-// floor, a wall or another body, ended every step on a velocity the next substep's contacts undid: nothing moved, but
-// Box2D's sleep test read it and the body and the liquid round it never slept, and a body floating free reported g
-// times the substep (findings 56, 98). The substeps in between see the same velocities as before; only the last
-// substep's push moves to the start of the next step.
+// The liquid's push, an impulse, waits on the fluid's body and goes to Box2D just before the next substep integrates
+// velocities, rather than straight into the body's velocity. Within a step that changes nothing: the push added after
+// a substep's contact solve reached the next substep's solve either way. What changes is where the step ends. The
+// last substep's push no longer sits in the velocity at the end of the step, where it skipped no contact solve but
+// went through Box2D's restitution, its end-of-step finalize (the sleep test and the fast-body check) and whatever
+// the caller read; it lands at the start of the next step instead (b2PrepareFluid). So the velocity the step ends on
+// is the one Box2D moves the body with. Before, a body the liquid pressed against a contact, a floor, a wall or another
+// body, ended every step on a velocity the next substep's contacts undid: nothing moved, but the sleep test read it
+// and the body and the liquid round it never slept, and a body floating free reported g times the substep (findings
+// 56, 98). A velocity or transform the caller sets between steps still gets the last push added at the next step, as
+// Box2D adds a force the caller applied; a held crate stays still that way.
 static void ApplyImpulse( b2fBody* body, b2Vec2 impulse, float angularImpulse )
 {
 	body->pendingImpulse = b2Add( body->pendingImpulse, impulse );
@@ -1977,8 +1980,8 @@ static void ApplyImpulse( b2fBody* body, b2Vec2 impulse, float angularImpulse )
 }
 
 // Hands each awake body the liquid's push from the last substep, before Box2D integrates the next one, and between
-// steps before the next step gathers the bodies. A body Box2D put to sleep at the end of the step, or that the caller
-// destroyed, drops it: asleep its velocity is zero anyway.
+// steps before the next step gathers the bodies. A body Box2D put to sleep at the end of the step, one the caller made
+// static or kinematic, or one the caller destroyed, drops it: asleep its velocity is zero anyway.
 void b2fApplyPending( b2fFluid* f )
 {
 	b2World* world = f->world;
@@ -1991,11 +1994,15 @@ void b2fApplyPending( b2fFluid* f )
 		}
 		int id = body->id.index1 - 1;
 		b2Body* source = id < world->bodies.count ? b2Array_Get( world->bodies, id ) : NULL;
-		if ( source != NULL && source->generation == body->id.generation && source->setIndex == b2_awakeSet )
+		// The body's mass now, not when the push was worked out: the caller may have made it kinematic or changed its
+		// shapes between steps, and a body forces do not move takes no push
+		if ( source != NULL && source->generation == body->id.generation && source->setIndex == b2_awakeSet &&
+			 source->type == b2_dynamicBody )
 		{
+			const b2BodySim* sim = b2GetBodySim( world, source );
 			b2BodyState* state = b2GetBodyState( world, source );
-			state->linearVelocity = b2MulAdd( state->linearVelocity, body->motion.invMass, body->pendingImpulse );
-			state->angularVelocity += body->motion.invInertia * body->pendingAngular;
+			state->linearVelocity = b2MulAdd( state->linearVelocity, sim->invMass, body->pendingImpulse );
+			state->angularVelocity += sim->invInertia * body->pendingAngular;
 		}
 		body->pendingImpulse = b2Vec2_zero;
 		body->pendingAngular = 0.0f;
