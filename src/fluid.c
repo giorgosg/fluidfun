@@ -1032,6 +1032,9 @@ void b2PrepareFluid( b2fFluid* f, float timeStep, int subStepCount )
 	uint64_t ticks = b2GetTicks();
 	memset( &f->profile, 0, sizeof( f->profile ) );
 
+	// The last substep's push on the bodies, which the last step left for Box2D to take before it integrates again
+	b2fApplyPending( f );
+
 	// Spawned particles waiting for their sizes get them first, at this step's substep, and settle into place, which
 	// gathers the shapes itself, where they are now. Sleep comes first: a change of gravity wakes everything.
 	uint64_t sleepTicks = b2GetTicks();
@@ -1097,6 +1100,11 @@ void b2FinishFluid( b2fFluid* f )
 	p->fluidCollide = f->profile.collide;
 	p->fluidSleep = f->profile.sleep;
 	p->fluidSizes = f->profile.sizes;
+}
+
+void b2FluidBeforeSubStep( b2fFluid* f )
+{
+	b2fApplyPending( f );
 }
 
 void b2FluidSubStep( b2SubStepContext* context, int subStepIndex, float h, b2fFluid* f )

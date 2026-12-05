@@ -487,6 +487,10 @@ typedef struct b2fBody
 	// found liquid level with the body (FindSurfaces)
 	float surfaceAcross[2], surfaceUp[2];
 	int surfaceSides;
+	// What the liquid gives the body in a substep, an impulse and an angular impulse, handed to Box2D before the next
+	// substep integrates and solves its contacts (b2fApplyPending): the next step's first, after the last substep
+	b2Vec2 pendingImpulse;
+	float pendingAngular;
 } b2fBody;
 
 // Shapes sorted into the squares of a grid by their bounds, so that a point or a box finds the shapes it could touch
@@ -1006,6 +1010,7 @@ void b2fBuildWallTable( b2fFluid* f );
 void b2fGatherShapes( b2fFluid* f );
 void b2fWakeReached( b2fFluid* f );
 void b2fUpdateBodies( b2fFluid* f );
+void b2fApplyPending( b2fFluid* f );
 // The contacts of the awake particles and the shell, which this finds first (b2fFindShell); with all, of every asleep
 // particle too, as in the first substep of a step
 void b2fFindContacts( b2fFluid* f, b2SubStepContext* context, bool all );

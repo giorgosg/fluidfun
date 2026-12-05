@@ -1962,11 +1962,44 @@ static void RecordReactions( b2fFluid* f, const b2fReaction* totals )
 	}
 }
 
-// Changes an awake body's velocity in Box2D's state, as b2Body_ApplyLinearImpulseToCenter does
+// The liquid's push is handed to Box2D before the next substep integrates and solves its contacts, as a force for
+// that substep, not added to the body's velocity after Box2D has solved this one. Akinci et al. 2012 turn the fluid's
+// forces into a force and torque on the rigid body and then step the rigid solver (§2.5, Algorithm 1), so contacts and
+// friction answer the push in the same solve. Added after the solve, a body the liquid pressed against a contact, a
+// floor, a wall or another body, ended every step on a velocity the next substep's contacts undid: nothing moved, but
+// Box2D's sleep test read it and the body and the liquid round it never slept, and a body floating free reported g
+// times the substep (findings 56, 98). The substeps in between see the same velocities as before; only the last
+// substep's push moves to the start of the next step.
 static void ApplyImpulse( b2fBody* body, b2Vec2 impulse, float angularImpulse )
 {
-	body->state->linearVelocity = b2MulAdd( body->state->linearVelocity, body->motion.invMass, impulse );
-	body->state->angularVelocity += body->motion.invInertia * angularImpulse;
+	body->pendingImpulse = b2Add( body->pendingImpulse, impulse );
+	body->pendingAngular += angularImpulse;
+}
+
+// Hands each awake body the liquid's push from the last substep, before Box2D integrates the next one, and between
+// steps before the next step gathers the bodies. A body Box2D put to sleep at the end of the step, or that the caller
+// destroyed, drops it: asleep its velocity is zero anyway.
+void b2fApplyPending( b2fFluid* f )
+{
+	b2World* world = f->world;
+	for ( int i = 0; i < f->bodies.count; ++i )
+	{
+		b2fBody* body = f->bodies.data + i;
+		if ( body->pendingImpulse.x == 0.0f && body->pendingImpulse.y == 0.0f && body->pendingAngular == 0.0f )
+		{
+			continue;
+		}
+		int id = body->id.index1 - 1;
+		b2Body* source = id < world->bodies.count ? b2Array_Get( world->bodies, id ) : NULL;
+		if ( source != NULL && source->generation == body->id.generation && source->setIndex == b2_awakeSet )
+		{
+			b2BodyState* state = b2GetBodyState( world, source );
+			state->linearVelocity = b2MulAdd( state->linearVelocity, body->motion.invMass, body->pendingImpulse );
+			state->angularVelocity += body->motion.invInertia * body->pendingAngular;
+		}
+		body->pendingImpulse = b2Vec2_zero;
+		body->pendingAngular = 0.0f;
+	}
 }
 
 // The body and the liquid within its reach take the change of the body's motion this substep together: the
