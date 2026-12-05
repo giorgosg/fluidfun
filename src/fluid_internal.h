@@ -394,11 +394,11 @@ typedef struct b2fShape
 	uint32_t liquids;
 } b2fShape;
 
-// Something a body touches or nearly touches, closer than liquid can fill the gap between them
+// A shape forces do not move that a body touches or nearly touches, closer than liquid can fill the gap between them,
+// by the direction that pushes the body away from it. A body's patches are its firstPatch to firstPatch + patchCount.
 typedef struct b2fPatch
 {
-	float normalX, normalY;	 // pushes this body away from the other
-	int bodyIndex, otherIndex;
+	float normalX, normalY;
 } b2fPatch;
 
 b2DeclareArray( b2fShape );
