@@ -158,6 +158,7 @@ static b2Shape* b2CreateShapeInternal( b2World* world, b2Body* body, b2WorldTran
 	shape->type = shapeType;
 	shape->density = def->density;
 	shape->material = def->material;
+	shape->liquidAdhesion = -1.0f;
 	shape->filter = def->filter;
 	shape->userData = def->userData;
 	shape->enableSensorEvents = def->enableSensorEvents;

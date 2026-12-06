@@ -19,6 +19,8 @@ typedef struct b2Shape
 	int sensorIndex;
 	b2ShapeType type;
 	b2SurfaceMaterial material;
+	// fluidfun: the factor on a liquid's adhesion at this shape (b2Shape_SetLiquidAdhesion), negative until set
+	float liquidAdhesion;
 	float density;
 	float aabbMargin;
 	b2AABB aabb;
