@@ -98,9 +98,10 @@ typedef struct b2LiquidDef
 	/// Archimedes depth, but a weightless drop does not hold together, and disturbed water takes longer to settle than
 	/// at 0.04 and above.
 	float cohesion;
-	/// Pull of static and kinematic shapes on the liquid, after Akinci et al. 2013: particles between half and all of
-	/// the interaction radius from such a shape are drawn towards it. Bodies moved by forces do not pull. It helps a
-	/// light body pressed onto the floor come back up. Zero turns it off. In the units of cohesion; the default is 0.01,
+	/// Pull of shapes on the liquid, after Akinci et al. 2013: particles between half and all of the interaction radius
+	/// from a shape are drawn towards it. Each shape scales this by its own factor, b2Shape_SetLiquidAdhesion, which by
+	/// default is 1 at static and kinematic bodies and 0 at bodies moved by forces. It helps a light body pressed onto
+	/// the floor come back up. Zero turns it off. In the units of cohesion; the default is 0.01,
 	/// since with little cohesion more holds particles up the walls above the surface. Above about 0.06 bodies slightly
 	/// heavier than the liquid stop settling, and by 0.15 thin films creep up walls.
 	float adhesion;
@@ -496,6 +497,15 @@ typedef struct b2FluidParticles
 
 B2_API b2FluidParticles b2Fluid_GetParticles( b2FluidId fluidId );
 B2_API b2FluidProfile b2Fluid_GetProfile( b2FluidId fluidId );
+
+/// How strongly liquid sticks to a shape: a factor on each liquid's adhesion (b2LiquidDef::adhesion) at this shape,
+/// as each solid has its own adhesion coefficient in Akinci et al. 2013. Zero, no pull; 1, the liquid's own adhesion.
+/// Until set, it is 1 on static and kinematic bodies and 0 on bodies moved by forces, and follows the body's type if
+/// that changes. At a dynamic body the pull acts on the body too and draws it into the liquid: a light crate floats
+/// deeper than its density alone gives. It wakes the fluid when it changes. It may be set without a fluid.
+B2_API void b2Shape_SetLiquidAdhesion( b2ShapeId shapeId, float adhesion );
+/// The shape's factor on the liquids' adhesion, as set, or as its body's type gives it until set
+B2_API float b2Shape_GetLiquidAdhesion( b2ShapeId shapeId );
 
 /// What the liquid did to a body over the last step. It is worked out at the end of each b2World_Step and is good
 /// until the next one.

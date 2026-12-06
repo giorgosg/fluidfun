@@ -174,7 +174,7 @@ static void UpdateBodies( b2fFluid* f )
 
 		// A body moved by forces that fell asleep in the liquid keeps what it last reported, in liquid or not, until
 		// it wakes: the liquid round it is still, and asleep it feels none of it
-		if ( r >= 0 && body->awake == false && body->adheres == false )
+		if ( r >= 0 && body->awake == false && body->fixed == false )
 		{
 			f->records.data[r].seen = true;
 			f->records.data[r].wet = f->records.data[r].state.inLiquid;

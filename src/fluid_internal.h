@@ -392,6 +392,8 @@ typedef struct b2fShape
 	// gathered at all, so this only matters when b2fFluid::shapesFiltered says some shape leaves some liquid out.
 	uint64_t categoryBits, maskBits;
 	uint32_t liquids;
+	// The factor on the liquids' adhesion at this shape, b2Shape_GetLiquidAdhesion
+	float adhesion;
 } b2fShape;
 
 // A shape forces do not move that a body touches or nearly touches, closer than liquid can fill the gap between them,
@@ -458,8 +460,8 @@ typedef struct b2fBody
 	b2Vec2 shareVelocity;
 	float shareAngular;
 	bool sharing;
-	// Static and kinematic bodies pull on the liquid with adhesion; bodies moved by forces do not
-	bool adheres;
+	// Static and kinematic bodies, which forces do not move
+	bool fixed;
 	// Static bodies never move, so their shapes keep where they are against each other, as a body's own shapes do
 	bool isStatic;
 	// Area of the body's shapes near the liquid, and how far they reach below and above its centre of mass, against
@@ -558,6 +560,8 @@ typedef struct b2fContact
 	float move;
 	// One where the particle touches the shape, falling to zero at the edge of its reach
 	float share;
+	// The shape's factor on the liquid's adhesion
+	float adhesion;
 } b2fContact;
 
 // A neighbour within reach, found by the density pass. Nothing moves before the move pass reads it, so the
@@ -1037,6 +1041,11 @@ bool b2fWakeHeld( b2fFluid* f );
 void b2fCountAsleep( b2fFluid* f );
 void b2fWakeParticle( b2fFluid* f, int i );
 void b2fWakeAll( b2fFluid* f );
+
+// A shape's factor on the liquids' adhesion, as set or as its body's type gives it (b2Shape_GetLiquidAdhesion)
+struct b2Shape;
+float b2fShapeAdhesion( struct b2World* world, const struct b2Shape* shape );
+
 // Wakes the particles whose centres are in a box
 void b2fWakeBox( b2fFluid* f, b2fCoord minX, b2fCoord minY, b2fCoord maxX, b2fCoord maxY );
 // Fills the id table for this substep's order (fluid_solver.c)

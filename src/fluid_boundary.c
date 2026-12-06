@@ -73,7 +73,7 @@ static int FindBody( b2fFluid* f, int bodyId )
 		.id = { bodyId + 1, world->worldId, body->generation },
 		.lastVelocity = state != NULL ? state->linearVelocity : b2Vec2_zero,
 		.lastAngularVelocity = state != NULL ? state->angularVelocity : 0.0f,
-		.adheres = body->type != b2_dynamicBody,
+		.fixed = body->type != b2_dynamicBody,
 		.isStatic = body->type == b2_staticBody,
 	};
 	f->bodyOfIndex.data[bodyId] = added;
@@ -122,6 +122,7 @@ static bool OverlapShape( int proxyId, uint64_t userData, void* context )
 		.categoryBits = source->filter.categoryBits,
 		.maskBits = source->filter.maskBits,
 		.liquids = liquids,
+		.adhesion = b2fShapeAdhesion( world, source ),
 	};
 	switch ( source->type )
 	{
@@ -246,7 +247,7 @@ static inline int BinOf( const b2fShapeBins* bins, b2fCoord x, b2fCoord y )
 // one-sided chain nothing brought it back.
 static inline int PushRank( const b2fBody* body )
 {
-	return body->isStatic ? 2 : ( body->adheres ? 1 : 0 );
+	return body->isStatic ? 2 : ( body->fixed ? 1 : 0 );
 }
 
 // Sorts the shapes into the bins, whose grid the caller has set, by the bounds in the shapes: every shape, or only
@@ -262,7 +263,7 @@ static void FillBins( b2fFluid* f, b2fShapeBins* bins, bool fixedOnly )
 	for ( int si = 0; si < f->shapes.count; ++si )
 	{
 		const b2fShape* s = f->shapes.data + si;
-		if ( fixedOnly && f->bodies.data[s->bodyIndex].adheres == false )
+		if ( fixedOnly && f->bodies.data[s->bodyIndex].fixed == false )
 		{
 			continue;
 		}
@@ -387,7 +388,7 @@ static int BinFixedShapes( b2fFluid* f, float range )
 		b2fBody* body = f->bodies.data + s->bodyIndex;
 		SetBounds( s, body->transform.p, body->transform.q, s->radius, NULL, b2Vec2_zero );
 		body->shapeCount += 1;
-		if ( body->adheres )
+		if ( body->fixed )
 		{
 			minX = minX < s->minX ? minX : s->minX;
 			minY = minY < s->minY ? minY : s->minY;
@@ -572,7 +573,7 @@ static void FindSurfaces( b2fFluid* f )
 	{
 		const b2fBody* body = f->bodies.data + b;
 		const b2Body* source = b2Array_Get( f->world->bodies, body->id.index1 - 1 );
-		bodyCount += body->adheres == false && source->setIndex == b2_awakeSet && body->shapeCount > 0 ? 1 : 0;
+		bodyCount += body->fixed == false && source->setIndex == b2_awakeSet && body->shapeCount > 0 ? 1 : 0;
 	}
 	if ( bodyCount == 0 )
 	{
@@ -595,7 +596,7 @@ static void FindSurfaces( b2fFluid* f )
 	{
 		const b2fBody* body = f->bodies.data + b;
 		const b2Body* source = b2Array_Get( f->world->bodies, body->id.index1 - 1 );
-		if ( body->adheres || source->setIndex != b2_awakeSet || body->shapeCount == 0 )
+		if ( body->fixed || source->setIndex != b2_awakeSet || body->shapeCount == 0 )
 		{
 			continue;
 		}
@@ -782,7 +783,7 @@ static void FindPatches( b2fFluid* f )
 		body->firstPatch = f->patches.count;
 		body->patchCount = 0;
 		const b2Body* source = b2Array_Get( f->world->bodies, body->id.index1 - 1 );
-		if ( body->adheres || source->setIndex != b2_awakeSet )
+		if ( body->fixed || source->setIndex != b2_awakeSet )
 		{
 			continue;
 		}
@@ -867,7 +868,7 @@ static void FindPatches( b2fFluid* f )
 			int otherId = first ? shapeB->bodyId : shapeA->bodyId;
 			int otherIndex = otherId < f->bodyOfIndex.count ? f->bodyOfIndex.data[otherId] : -1;
 			if ( otherIndex < 0 || otherIndex >= f->bodies.count || f->bodies.data[otherIndex].id.index1 - 1 != otherId ||
-				 f->bodies.data[otherIndex].adheres == false )
+				 f->bodies.data[otherIndex].fixed == false )
 			{
 				continue;
 			}
@@ -1098,7 +1099,7 @@ void b2fWakeReached( b2fFluid* f )
 	for ( int i = 0; i < f->bodies.count; ++i )
 	{
 		const b2fBody* body = f->bodies.data + i;
-		if ( body->reached && body->adheres == false )
+		if ( body->reached && body->fixed == false )
 		{
 			b2WakeBody( f->world, b2Array_Get( f->world->bodies, body->id.index1 - 1 ) );
 		}
@@ -1319,7 +1320,8 @@ static void ContactTask( int start, int end, int worker, void* context )
 			density += a[0] + blend * ( b[0] - a[0] );
 			nearDensity += a[1] + blend * ( b[1] - a[1] );
 			float share = 1.0f - distance / h;
-			contacts[c] = (b2fContact){ found[e].shape->bodyIndex, found[e].normal.x, found[e].normal.y, a[2] + blend * ( b[2] - a[2] ), a[3] + blend * ( b[3] - a[3] ), 0.0f, share };
+			contacts[c] = (b2fContact){ found[e].shape->bodyIndex, found[e].normal.x, found[e].normal.y, a[2] + blend * ( b[2] - a[2] ), a[3] + blend * ( b[3] - a[3] ), 0.0f, share,
+										found[e].shape->adhesion };
 		}
 		f->contactCount[i] = count;
 		f->wallDensity[i] = density;
@@ -1537,7 +1539,7 @@ static void CollideTask( int start, int end, int worker, void* context )
 						reaction->addedWW += lump * nw * nw;
 					}
 				}
-				else if ( body->adheres == false && unsettled )
+				else if ( body->fixed == false && unsettled )
 				{
 					// A sleeping body feels nothing, but liquid within its reach that has not been still for
 					// B2_TIME_TO_SLEEP wakes it after the step. Still liquid, awake or asleep, lets it sleep on.
@@ -2048,7 +2050,7 @@ static void RecordReactions( b2fFluid* f, const b2fReaction* totals )
 		// slept for a step and was woken about once a second. Once the liquid round it is still, Box2D's own
 		// threshold and timer decide, the liquid falls asleep round the sleeping body (fluid_sleep.c), and the two
 		// sleep together until moving liquid reaches the body or the body wakes, which wakes the liquid it touches.
-		if ( body->adheres == false && total->unsettled > 0.0f )
+		if ( body->fixed == false && total->unsettled > 0.0f )
 		{
 			b2Array_Get( f->world->bodies, body->id.index1 - 1 )->sleepTime = 0.0f;
 		}
