@@ -444,6 +444,8 @@ typedef struct b2fStrip
 	uint32_t liquids, topLiquid;
 	int bodyIndex, side;
 	bool found;
+	// For layers: the area of each liquid's particles in the strip, and that times their height over upLow
+	float area[B2F_MAX_LIQUIDS], areaUp[B2F_MAX_LIQUIDS];
 } b2fStrip;
 
 // What a ray from a body's edge to the particle FindSurfaces found beside it meets: any shape but the body's own that
@@ -486,6 +488,45 @@ static uint32_t StripSlot( b2fCoord across, float width, uint32_t mask )
 	return (uint32_t)( ( (uint64_t)bucket * 0x9E3779B97F4A7C15ull ) >> 32 ) & mask;
 }
 
+// A body's layers from the area of each liquid in the strips beside it and that times its height, over a column of the
+// given height from the surface down to the body's lowest point: each liquid's share of the area is its share of the
+// column, stacked by mean height, the highest on top. With no liquid there the body has no layers.
+static void SetLayers( const b2fFluid* f, b2fBody* body, const float* area, const float* areaUp, float height )
+{
+	int order[B2F_MAX_LIQUIDS], count = 0;
+	float sum = 0.0f;
+	for ( int l = 0; l < f->liquidCount; ++l )
+	{
+		if ( area[l] <= 0.0f )
+		{
+			continue;
+		}
+		sum += area[l];
+		// Insert by mean height, highest first
+		float mean = areaUp[l] / area[l];
+		int k = count++;
+		while ( k > 0 && areaUp[order[k - 1]] / area[order[k - 1]] < mean )
+		{
+			order[k] = order[k - 1];
+			k -= 1;
+		}
+		order[k] = l;
+	}
+	if ( count == 0 || height <= 0.0f )
+	{
+		return;
+	}
+	float depth = 0.0f;
+	for ( int k = 0; k < count; ++k )
+	{
+		const b2LiquidDef* def = &f->liquids[order[k]].def;
+		depth += height * area[order[k]] / sum;
+		body->layerDensity[k] = def->tuning.buoyancyAssist * def->density * def->gravityScale;
+		body->layerDepth[k] = depth;
+	}
+	body->layerCount = count;
+}
+
 // The liquid's surface beside each awake body moved by forces, once a step, for
 // AreaShare. On each side, across gravity, a strip from just past the body's reach, half a spacing beyond the
 // interaction radius from its bounds, to four spacings past the reach of the coarsest particles, and in it the highest
@@ -501,11 +542,17 @@ static uint32_t StripSlot( b2fCoord across, float width, uint32_t mask )
 // reach, so each particle is held to its own. A side is dropped when a shape stands between the body and the particle found, on a line across at the
 // particle's height from the body's edge: a thin wall, another body or the side of the next tank, whose liquid is not
 // this body's surface.
+// The same strips give the layers of liquid beside the body, for the weight of what it displaces (SubmergedShare). The
+// column from the surface found down to the body's lowest point is shared out among the liquids in the strips by the
+// area of their particles there, and they are stacked in the order of their mean heights. A liquid's layer is so where the bulk of it is: a drop of water lying on oil, or a film of oil on the
+// floor under syrup, as Three Liquids leaves them (findings 99), adds only its own area, where its topmost particle
+// would have put the whole layer's level there.
 static void FindSurfaces( b2fFluid* f )
 {
 	for ( int b = 0; b < f->bodies.count; ++b )
 	{
 		f->bodies.data[b].surfaceSides = 0;
+		f->bodies.data[b].layerCount = 0;
 	}
 	float g = b2Length( f->worldGravity );
 	if ( g == 0.0f || f->count == 0 )
@@ -585,6 +632,8 @@ static void FindSurfaces( b2fFluid* f )
 			strip->bodyIndex = b;
 			strip->side = side;
 			strip->found = false;
+			memset( strip->area, 0, sizeof( strip->area ) );
+			memset( strip->areaUp, 0, sizeof( strip->areaUp ) );
 		}
 	}
 
@@ -620,6 +669,7 @@ static void FindSurfaces( b2fFluid* f )
 		bandHigh = strips[i].upHigh > bandHigh ? strips[i].upHigh : bandHigh;
 	}
 
+
 	float spray = 0.4f * f->restDensity;
 	for ( int i = 0; i < f->count; ++i )
 	{
@@ -642,6 +692,9 @@ static void FindSurfaces( b2fFluid* f )
 			{
 				continue;
 			}
+			float area = f->size[i] * f->size[i];
+			strip->area[f->liquid[i]] += area;
+			strip->areaUp[f->liquid[i]] += area * (float)( u - strip->upLow );
 			b2fCoord top = u + 0.5f * f->size[i];
 			if ( top > strip->topUp )
 			{
@@ -654,11 +707,20 @@ static void FindSurfaces( b2fFluid* f )
 		}
 	}
 
+	// A body's two strips are next to each other, its left side first. Its layers sum both sides it keeps.
+	float columnArea[B2F_MAX_LIQUIDS], columnUp[B2F_MAX_LIQUIDS], columnHeight = 0.0f;
 	for ( int i = 0; i < stripCount; ++i )
 	{
 		const b2fStrip* strip = strips + i;
 		b2fBody* body = f->bodies.data + strip->bodyIndex;
-		if ( strip->found )
+		if ( strip->side == 0 )
+		{
+			memset( columnArea, 0, sizeof( columnArea ) );
+			memset( columnUp, 0, sizeof( columnUp ) );
+			columnHeight = 0.0f;
+		}
+		bool kept = strip->found;
+		if ( kept )
 		{
 			// From the body's edge across to the particle, at its height
 			b2fCoord fromX = across.x * strip->edge + up.x * strip->centreUp, fromY = across.y * strip->edge + up.y * strip->centreUp;
@@ -669,15 +731,25 @@ static void FindSurfaces( b2fFluid* f )
 			{
 				b2DynamicTree_CastRay( f->world->broadPhase.trees + t, &input, B2_DEFAULT_MASK_BITS, SurfaceRayCallback, &ray );
 			}
-			if ( ray.blocked )
-			{
-				continue;
-			}
+			kept = ray.blocked == false;
+		}
+		if ( kept )
+		{
 			b2fCoord originAcross = across.x * body->transform.p.x + across.y * body->transform.p.y;
 			b2fCoord originUp = up.x * body->transform.p.x + up.y * body->transform.p.y;
 			body->surfaceAcross[strip->side] = (float)( strip->topAcross - originAcross );
 			body->surfaceUp[strip->side] = (float)( strip->topUp - originUp );
 			body->surfaceSides |= 1 << strip->side;
+			for ( int l = 0; l < f->liquidCount; ++l )
+			{
+				columnArea[l] += strip->area[l];
+				columnUp[l] += strip->areaUp[l];
+			}
+			columnHeight += (float)( strip->topUp - strip->upLow );
+		}
+		if ( strip->side == 1 && body->surfaceSides != 0 )
+		{
+			SetLayers( f, body, columnArea, columnUp, columnHeight / ( body->surfaceSides == 3 ? 2.0f : 1.0f ) );
 		}
 	}
 
@@ -1804,7 +1876,12 @@ static float AreaShare( const b2fFluid* f, const b2fBody* body, b2Vec2 normal, f
 // than the body. The level alone, the highest particle against the body over its height, used before (findings 39),
 // left out liquid on faces within 60 degrees of up, and so read a box turned 30 to 60 degrees as about half under and
 // circles and capsules low (findings 69, 98). A body with no area, such as one of segments, has none under.
-static float SubmergedShare( const b2fFluid* f, const b2fBody* body, const b2fReaction* total, b2Vec2 up )
+// With layers found beside the body, weight is set to the weight of the liquid it displaces over its area and g: each layer's buoyant density times the share of the body's area in it, between
+// lines parallel to the surface line at the layers' depths, the lowest layer reaching down past the body. That is
+// Chentanez and Müller's g ρ (η - y) of Eq. 14 with the pressure of a column of layers, Σ ρ_k g t_k, in place of one
+// liquid's, which sums over the body to Σ ρ_k g V_k, and layered is set. Otherwise layered is cleared, and the buoyant
+// density is the mean over the particles touching the body (b2fReaction::wetDensity). Either may be NULL.
+static float SubmergedShare( const b2fFluid* f, const b2fBody* body, const b2fReaction* total, b2Vec2 up, bool* layered, float* weight )
 {
 	b2Vec2 normal = up;
 	float level = body->low + total->wetTop;
@@ -1813,7 +1890,25 @@ static float SubmergedShare( const b2fFluid* f, const b2fBody* body, const b2fRe
 		SurfaceLine( body, up, &normal, &level );
 	}
 	float share = AreaShare( f, body, normal, level );
-	return share > 0.0f ? share : 0.0f;
+	share = share > 0.0f ? share : 0.0f;
+	if ( layered != NULL )
+	{
+		*layered = body->surfaceSides != 0 && body->layerCount > 0 && share > 0.0f;
+		if ( *layered )
+		{
+			// The share above each layer's bottom less the share above the one before it
+			float above = share, sum = 0.0f;
+			for ( int k = 0; k < body->layerCount; ++k )
+			{
+				float below = k + 1 < body->layerCount ? AreaShare( f, body, normal, level - body->layerDepth[k] ) : 0.0f;
+				below = below > 0.0f ? below : 0.0f;
+				sum += body->layerDensity[k] * ( above - below );
+				above = below;
+			}
+			*weight = sum;
+		}
+	}
+	return share;
 }
 
 // Liquid cannot fill a gap narrower than a few particles, so a body touching or nearly touching something misses the
@@ -1838,13 +1933,32 @@ static void ApplyPatches( b2fFluid* f, b2fReaction* totals )
 		const b2fBody* body = f->bodies.data + bodyIndex;
 		b2fReaction* total = totals + bodyIndex;
 		float height = body->high - body->low;
-		if ( body->awake == false || body->motion.invMass == 0.0f || total->wetDensity <= 0.0f || height <= 0.0f )
+		if ( body->awake == false || body->motion.invMass == 0.0f || total->wetMass <= 0.0f || height <= 0.0f )
 		{
 			continue;
 		}
 
-		float share = SubmergedShare( f, body, total, up );
-		float lift = total->wetDensity / total->wetMass * body->area * share * g * f->h;
+		// The weight of the liquid the body displaces, over g, and the same with nine tenths under counted as whole.
+		// Nothing to make up where that is none: a body touching only liquid that makes up no buoyancy still gets the
+		// layers' beside it.
+		bool layered;
+		float weight = 0.0f;
+		float share = SubmergedShare( f, body, total, up, &layered, &weight );
+		if ( layered ? weight <= 0.0f : total->wetDensity <= 0.0f )
+		{
+			continue;
+		}
+		float lift, full;
+		if ( layered )
+		{
+			lift = weight * body->area * g * f->h;
+			full = share > 0.9f ? lift / share : lift;
+		}
+		else
+		{
+			lift = total->wetDensity / total->wetMass * body->area * share * g * f->h;
+			full = total->wetDensity / total->wetMass * body->area * g * f->h * ( share > 0.9f ? 1.0f : share );
+		}
 		float needX = lift * up.x - total->x, needY = lift * up.y - total->y, needAngular = -total->angular;
 		float arm = 0.5f * sqrtf( body->area );
 
@@ -1862,7 +1976,6 @@ static void ApplyPatches( b2fFluid* f, b2fReaction* totals )
 		{
 			// With liquid over nine tenths of its height all of it counts as under, since the estimate above is only
 			// good to a few percent. A crate standing in shallow liquid has its sides wet and counts for what is under.
-			float full = total->wetDensity / total->wetMass * body->area * g * f->h * ( share > 0.9f ? 1.0f : share );
 			float impulse = round * still * ( full - total->x * up.x - total->y * up.y );
 			total->x += impulse * up.x;
 			total->y += impulse * up.y;
@@ -1942,7 +2055,7 @@ static void RecordReactions( b2fFluid* f, const b2fReaction* totals )
 
 		// Without gravity there is no under, and only liquid all round counts
 		body->stepWet = true;
-		float share = g > 0.0f ? SubmergedShare( f, body, total, up ) : 0.0f;
+		float share = g > 0.0f ? SubmergedShare( f, body, total, up, NULL, NULL ) : 0.0f;
 		body->stepSubmerged += b2Length( OpenSide( f, body, total, up ) ) < 0.1f ? 1.0f : share;
 	}
 }

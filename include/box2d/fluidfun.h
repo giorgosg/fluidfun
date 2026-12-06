@@ -36,7 +36,8 @@ typedef struct b2LiquidTuning
 	/// b2GetLengthUnitsPerMeter for other units; the default of zero needs nothing.
 	float quadraticViscosity;
 	/// Share of its buoyancy a body is made up to where the particles' push falls short of it. Still liquid pushes on
-	/// a body with the weight of the liquid it displaces. Particles cannot fill a gap narrower than a few of them, so a
+	/// a body with the weight of the liquid it displaces: between liquids, the weight of each layer it reaches into,
+	/// as the liquids stand beside it. Particles cannot fill a gap narrower than a few of them, so a
 	/// body touching a static or kinematic shape, or within three particle spacings of one, gets the missing push along
 	/// the direction away from it; between two bodies moved by forces there is none. A nearly still body with liquid all the way round gets it up or down, since settled
 	/// particles can otherwise hold it in place. At 1 a body lighter than the liquid lifts off the floor and rises, and

@@ -487,6 +487,10 @@ typedef struct b2fBody
 	// found liquid level with the body (FindSurfaces)
 	float surfaceAcross[2], surfaceUp[2];
 	int surfaceSides;
+	// With liquid beside the body, the layers the liquids stand in there, from the top: each one's buoyant density and
+	// how far below the surface line its bottom is (FindSurfaces)
+	float layerDensity[B2F_MAX_LIQUIDS], layerDepth[B2F_MAX_LIQUIDS];
+	int layerCount;
 	// What the liquid gives the body in a substep, an impulse and an angular impulse, handed to Box2D before the next
 	// substep integrates and solves its contacts (b2fApplyPending): the next step's first, after the last substep
 	b2Vec2 pendingImpulse;
