@@ -3,12 +3,14 @@
 #include "fluid_internal.h"
 
 #include "bitset.h"
+#include "body.h"
 
 #include "core.h"
 #include "fluid.h"
 #include "physics_world.h"
 #include "platform.h"
 #include "recording.h"
+#include "shape.h"
 
 b2LiquidDef b2DefaultLiquidDef( void )
 {
@@ -617,6 +619,50 @@ void b2Fluid_EnableSleep( b2FluidId fluidId, bool flag )
 bool b2Fluid_IsSleepEnabled( b2FluidId fluidId )
 {
 	return b2fGetFluid( fluidId )->def.enableSleep;
+}
+
+float b2fShapeAdhesion( b2World* world, const b2Shape* shape )
+{
+	if ( shape->liquidAdhesion >= 0.0f )
+	{
+		return shape->liquidAdhesion;
+	}
+	const b2Body* body = b2Array_Get( world->bodies, shape->bodyId );
+	return body->type == b2_dynamicBody ? 0.0f : 1.0f;
+}
+
+// As shape.c's b2GetShape
+static b2Shape* GetShape( b2World* world, b2ShapeId shapeId )
+{
+	b2Shape* shape = b2Array_Get( world->shapes, shapeId.index1 - 1 );
+	B2_ASSERT( shape->id == shapeId.index1 - 1 && shape->generation == shapeId.generation );
+	return shape;
+}
+
+void b2Shape_SetLiquidAdhesion( b2ShapeId shapeId, float adhesion )
+{
+	B2_CHECK_INPUT( b2IsValidFloat( adhesion ) && adhesion >= 0.0f );
+	b2World* world = b2GetWorld( shapeId.world0 );
+	B2_ASSERT( world->locked == false );
+	if ( world->locked )
+	{
+		return;
+	}
+
+	B2_REC( world, ShapeSetLiquidAdhesion, shapeId, adhesion );
+	b2Shape* shape = GetShape( world, shapeId );
+	// Asleep liquid against the shape wakes to feel the change; the same value again changes nothing
+	if ( world->fluid != NULL && b2fShapeAdhesion( world, shape ) != adhesion )
+	{
+		b2fWakeAll( world->fluid );
+	}
+	shape->liquidAdhesion = adhesion;
+}
+
+float b2Shape_GetLiquidAdhesion( b2ShapeId shapeId )
+{
+	b2World* world = b2GetWorld( shapeId.world0 );
+	return b2fShapeAdhesion( world, GetShape( world, shapeId ) );
 }
 
 void b2Fluid_SetMaxCapacity( b2FluidId fluidId, int maxCapacity )

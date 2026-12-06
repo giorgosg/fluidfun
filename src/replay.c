@@ -2202,6 +2202,11 @@ static void b2RecDispatch_FluidEnableSleep( const b2RecArgs_FluidEnableSleep* a,
 	}
 }
 
+static void b2RecDispatch_ShapeSetLiquidAdhesion( const b2RecArgs_ShapeSetLiquidAdhesion* a, b2RecReader* rdr )
+{
+	b2Shape_SetLiquidAdhesion( b2RecMakeShapeId( rdr, a->shape ), a->adhesion );
+}
+
 static void b2RecDispatch_CreateLiquid( const b2RecArgs_CreateLiquid* a, b2RecReader* rdr )
 {
 	b2LiquidId recorded = b2RecR_LIQUIDID( rdr );
