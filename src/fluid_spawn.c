@@ -2,9 +2,14 @@
 // Adding particles: spawning in shapes, and emitters.
 #include "fluid_internal.h"
 
+#include "aabb.h"
+#include "body.h"
 #include "core.h"
 #include "physics_world.h"
 #include "recording.h"
+#include "shape.h"
+
+#include <string.h>
 
 // Liquid spawns its spawnSpacing of the solver's spacings apart, 1.09 by default, which is 0.97 of particleSpacing. A
 // settled pool is that much tighter than liquid at rest on average, from its own weight: spawned at particleSpacing,
@@ -104,6 +109,79 @@ static void WakeAround( b2fFluid* f, b2Pos center, float halfWidth, float halfHe
 	b2fWakeBox( f, center.x - w, center.y - h, center.x + w, center.y + h );
 }
 
+// The lattice of a spawn, and which of its points a shape leaves out
+typedef struct b2fSpawnLattice
+{
+	b2fFluid* f;
+	const b2fSpawnShape* s;
+	const b2DynamicTree* tree;
+	uint32_t liquid;
+	float spacing, rowSpacing, clearance;
+	int rows, columns;
+	// One for each point, row by row from -rows, each from column -columns - 1 to columns; null until a shape is found
+	bool* blocked;
+} b2fSpawnLattice;
+
+static size_t LatticeBytes( const b2fSpawnLattice* lattice )
+{
+	return (size_t)( 2 * lattice->rows + 1 ) * (size_t)( 2 * lattice->columns + 2 ) * sizeof( bool );
+}
+
+static int LatticeIndex( const b2fSpawnLattice* lattice, int row, int column )
+{
+	return ( row + lattice->rows ) * ( 2 * lattice->columns + 2 ) + column + lattice->columns + 1;
+}
+
+// Leaves out the points inside a shape the liquid collides with, or within the clearance of it, as the liquid's
+// collision takes shapes: not sensors, nor shapes the liquid's filter and the shape's keep apart, and of a chain
+// segment only its front. Only the points within the shape's broadphase bounds, grown by the clearance, are tested.
+static bool BlockLattice( int proxyId, uint64_t userData, void* context )
+{
+	b2fSpawnLattice* lattice = context;
+	b2World* world = lattice->f->world;
+	const b2Shape* source = b2Array_Get( world->shapes, (int)userData );
+	b2fShape shape = { 0 };
+	if ( source->sensorIndex != B2_NULL_INDEX || ( b2fLiquidsCollidingWith( lattice->f, source->filter ) & lattice->liquid ) == 0 ||
+		 b2fShapeOutline( source, &shape ) == false )
+	{
+		return true;
+	}
+
+	if ( lattice->blocked == NULL )
+	{
+		lattice->blocked = b2Alloc( LatticeBytes( lattice ) );
+		memset( lattice->blocked, 0, LatticeBytes( lattice ) );
+	}
+
+	b2WorldTransform transform = b2GetBodyTransform( world, source->bodyId );
+	b2AABB bounds = b2DynamicTree_GetProxyBounds( lattice->tree, proxyId );
+	b2Pos center = lattice->s->center;
+	float c = lattice->clearance;
+	float x0 = (float)( bounds.lowerBound.x - center.x ) - c, x1 = (float)( bounds.upperBound.x - center.x ) + c;
+	float y0 = (float)( bounds.lowerBound.y - center.y ) - c, y1 = (float)( bounds.upperBound.y - center.y ) + c;
+	int row0 = (int)b2MaxFloat( (float)-lattice->rows, floorf( y0 / lattice->rowSpacing ) );
+	int row1 = (int)b2MinFloat( (float)lattice->rows, ceilf( y1 / lattice->rowSpacing ) );
+	for ( int row = row0; row <= row1; ++row )
+	{
+		float y = (float)row * lattice->rowSpacing, shift = row & 1 ? 0.5f * lattice->spacing : 0.0f;
+		int column0 = (int)b2MaxFloat( (float)( -lattice->columns - 1 ), floorf( ( x0 - shift ) / lattice->spacing ) );
+		int column1 = (int)b2MinFloat( (float)lattice->columns, ceilf( ( x1 - shift ) / lattice->spacing ) );
+		for ( int column = column0; column <= column1; ++column )
+		{
+			int k = LatticeIndex( lattice, row, column );
+			b2Pos p = b2OffsetPos( center, ( b2Vec2 ){ (float)column * lattice->spacing + shift, y } );
+			b2Vec2 local = b2InvRotateVector( transform.q, b2SubPos( p, transform.p ) );
+			float distance;
+			b2Vec2 normal;
+			if ( lattice->blocked[k] == false && b2fShapeDistance( &shape, local, &distance, &normal ) && distance < c )
+			{
+				lattice->blocked[k] = true;
+			}
+		}
+	}
+	return true;
+}
+
 static int SpawnLattice( b2LiquidId liquidId, const b2fSpawnShape* s, b2Vec2 velocity )
 {
 	b2fFluid* f;
@@ -116,6 +194,27 @@ static int SpawnLattice( b2LiquidId liquidId, const b2fSpawnShape* s, b2Vec2 vel
 	float spacing = SpawnSpacing( f, liquid ), rowSpacing = 0.8660254f * spacing;
 	int rows = (int)( s->halfHeight / rowSpacing ) + 1, columns = (int)( s->halfWidth / spacing ) + 1;
 	CoarsenFromHere( f, liquid );
+
+	// Points inside a solid shape, or within half a particleSpacing of one, are left out, as the liquid would push
+	// particles there out at once. Liquid already there is not looked at.
+	b2fSpawnLattice lattice = {
+		.f = f,
+		.s = s,
+		.liquid = 1u << liquid,
+		.spacing = spacing,
+		.rowSpacing = rowSpacing,
+		.clearance = 0.5f * f->def.particleSpacing,
+		.rows = rows,
+		.columns = columns,
+	};
+	float w = s->halfWidth + lattice.clearance, h = s->halfHeight + lattice.clearance;
+	b2AABB box = b2OffsetAABB( ( b2AABB ){ { -w, -h }, { w, h } }, s->center );
+	for ( int t = 0; t < b2_bodyTypeCount; ++t )
+	{
+		lattice.tree = f->world->broadPhase.trees + t;
+		b2DynamicTree_OverlapAABB( lattice.tree, box, B2_DEFAULT_MASK_BITS, BlockLattice, &lattice );
+	}
+
 	int added = 0;
 	for ( int row = -rows; row <= rows; ++row )
 	{
@@ -123,7 +222,8 @@ static int SpawnLattice( b2LiquidId liquidId, const b2fSpawnShape* s, b2Vec2 vel
 		for ( int column = -columns - 1; column <= columns; ++column )
 		{
 			b2Vec2 p = { (float)column * spacing + shift, y };
-			if ( InsideSpawnShape( s, p ) == false )
+			bool blocked = lattice.blocked != NULL && lattice.blocked[LatticeIndex( &lattice, row, column )];
+			if ( blocked || InsideSpawnShape( s, p ) == false )
 			{
 				continue;
 			}
@@ -131,6 +231,7 @@ static int SpawnLattice( b2LiquidId liquidId, const b2fSpawnShape* s, b2Vec2 vel
 			if ( AddParticle( f, liquid, world.x, world.y, f->def.particleSpacing, velocity ) == false )
 			{
 				WakeAround( f, s->center, s->halfWidth, s->halfHeight );
+				b2Free( lattice.blocked, LatticeBytes( &lattice ) );
 				return added;
 			}
 			added += 1;
@@ -140,6 +241,7 @@ static int SpawnLattice( b2LiquidId liquidId, const b2fSpawnShape* s, b2Vec2 vel
 	{
 		WakeAround( f, s->center, s->halfWidth, s->halfHeight );
 	}
+	b2Free( lattice.blocked, LatticeBytes( &lattice ) );
 	return added;
 }
 
