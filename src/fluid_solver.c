@@ -51,12 +51,11 @@ static inline void Density( b2fFluid* f, int i, b2fPair* pairs, float* density, 
 // only shapes that forces do not move, static and kinematic, pull (b2Shape_SetLiquidAdhesion).
 static inline void ApplyWallMoves( b2fFluid* f, int i, float pressure, float nearPressure, float adhesion, float h )
 {
-	float limit = 0.5f * b2fLatticeSize( f->size[i] );
 	b2fContact* contacts = f->contacts + B2F_CONTACTS_PER_PARTICLE * i;
 	for ( int c = 0; c < f->contactCount[i]; ++c )
 	{
 		float move = pressure * contacts[c].pressureWeight + nearPressure * contacts[c].nearWeight;
-		move = move < 0.0f ? 0.0f : ( move > limit ? limit : move );
+		move = move < 0.0f ? 0.0f : move;
 		float pull = adhesion * contacts[c].adhesion;
 		if ( pull > 0.0f )
 		{
