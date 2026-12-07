@@ -404,19 +404,14 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 
 		case lab_slime:
 			// Thick, sticky and slow, and all one size
-			def->liquid.cohesion = 0.25f;
-			def->liquid.adhesion = 0.025f;
-			def->liquid.viscosity = 10.0f;
-			def->liquid.friction = 0.5f;
+			def->liquid = b2MakeSlimeDef();
 			def->liquid.tuning.adaptiveRatio = 1.0f;
 			break;
 
 		case lab_mercury:
 			// Mercury is 13.6 times as dense as water. Higher cohesion leaves its surface in lumps, and the sunk block
 			// jitters on the floor.
-			def->liquid.density = 13.6f;
-			def->liquid.cohesion = 0.1f;
-			def->liquid.adhesion = 0.025f;
+			def->liquid = b2MakeMercuryDef();
 			break;
 
 		case lab_plunge:
@@ -787,6 +782,7 @@ static b2FluidId CreateLayers( b2WorldId worldId, LabScene* scene, const LabDef*
 	oil.cohesion = 0.1f;
 	syrup.cohesion = 0.1f;
 	oil.adhesion = syrup.adhesion = 0.025f;
+	oil.tuning.spawnSpacing = b2MakeOilDef().tuning.spawnSpacing;
 	syrup.viscosity = 4.0f;
 	b2LiquidId light = b2CreateLiquid( fluid, &oil );
 	scene->liquids[1] = light;
@@ -916,6 +912,7 @@ static b2FluidId CreateHoney( b2WorldId worldId, LabScene* scene, const LabDef* 
 	honey.adhesion = 0.025f;
 	honey.friction = 0.3f;
 	honey.viscosity = scene->control;
+	honey.tuning.spawnSpacing = b2MakeHoneyDef().tuning.spawnSpacing;
 	scene->second = honey;
 	b2LiquidId liquid = b2CreateLiquid( fluid, &honey );
 	scene->liquids[1] = liquid;

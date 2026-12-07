@@ -98,6 +98,9 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		// A thin layer of honey behind the wall, which falls asleep while the water still moves
 		b2LiquidDef honey = b2MakeHoneyDef();
 		honey.tuning.adaptiveRatio = 1.0f;
+		// Laid at water's spacing: how soon so thin a layer first sleeps swings with it (first asleep at frame 53 at
+		// 1.09, 222 at honey's 0.99, 60 at 0.97), and here it must be by SNAPSHOT_FRAME
+		honey.tuning.spawnSpacing = b2DefaultLiquidDef().tuning.spawnSpacing;
 		s->honey = b2CreateLiquid( s->fluid, &honey );
 		b2Liquid_SpawnBox( s->honey, ( b2Pos ){ 0.7f, 0.05f }, ( b2Pos ){ 1.95f, 0.2f }, b2Vec2_zero );
 	}
