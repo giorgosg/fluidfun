@@ -1036,13 +1036,15 @@ static b2FluidId CreateSlime( b2WorldId worldId, LabScene* scene, const LabDef* 
 {
 	// The room is one chain loop: down the left wall, a landing at the top, steps 0.8 m deep and 0.5 m high down to the
 	// floor, up the right wall and back across the top. Chains collide on their right side, so it is reversed below to
-	// run clockwise.
+	// run clockwise. The landing slopes down 7.5° to its lip, so the slime always starts off it the same way and how far
+	// it gets depends on its settings: level, it slid off when its first frames happened to tip it, from 8.75 to
+	// 10.65 s to the floor over eight starts (box2d-fluids findings section 106).
 	b2Vec2 points[2 * LAB_SLIME_STEPS + 8];
 	int count = 0;
 	float x = -4.5f, top = 4.0f;
 	points[count++] = (b2Vec2){ -6.0f, 7.0f };
 	points[count++] = (b2Vec2){ -6.0f, top };
-	points[count++] = (b2Vec2){ x, top };
+	points[count++] = (b2Vec2){ x, top - 1.5f * tanf( 7.5f * B2_PI / 180.0f ) };
 	for ( int i = 1; i <= LAB_SLIME_STEPS; ++i )
 	{
 		float y = top - 0.5f * (float)i;
