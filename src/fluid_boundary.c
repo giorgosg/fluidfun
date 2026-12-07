@@ -1450,7 +1450,7 @@ static void CollideTask( int start, int end, int worker, void* context )
 	(void)worker;
 	b2fFluid* f = context;
 	float h = f->h, inv = 1.0f / h, fineSize = f->def.particleSpacing;
-	bool adaptive = f->adaptive, filtered = f->shapesFiltered;
+	bool filtered = f->shapesFiltered;
 	float g = b2Length( f->worldGravity );
 	b2Vec2 up = g > 0.0f ? b2MulSV( -1.0f / g, f->worldGravity ) : b2Vec2_zero;
 	float spray = 0.4f * f->restDensity;
@@ -1660,12 +1660,6 @@ static void CollideTask( int start, int end, int worker, void* context )
 
 				b2Vec2 n = b2RotateVector( body->motion.rotation, normal );
 				float push = margin - distance;
-
-				// Sizes can change next to a shape. What a body feels is limited to what a particle could carry in.
-				if ( adaptive && crossed == false && push > 2.0f * margin )
-				{
-					push = 2.0f * margin;
-				}
 				float moveX = push * n.x, moveY = push * n.y;
 
 				// Wet friction, as in Clavet et al. 2005 section 6.1: a fixed share of the sliding speed along the
@@ -1685,9 +1679,19 @@ static void CollideTask( int start, int end, int worker, void* context )
 				f->pos[i].x = x + moveX;
 				f->pos[i].y = y + moveY;
 
+				// The body takes the impulse that stops the particle's motion into it, and friction's, as the collision
+				// impulse of Clavet et al. 2005 (Algorithm 6). The rest of the push extracts a particle that was already
+				// inside, a position correction the body does not feel (Clavet's line 15; Becker et al. 2009 section
+				// III-C). Given the whole push, a body took what particles inside it never carried in: a crate on tiles
+				// rocked for good, and a shape that started colliding inside liquid was thrown out of it.
 				if ( body->awake )
 				{
-					float impulseX = -m * moveX * inv, impulseY = -m * moveY * inv;
+					float inX = (float)( x - f->prev[i].x ) * inv - bodyVx, inY = (float)( y - f->prev[i].y ) * inv - bodyVy;
+					float inward = -( inX * n.x + inY * n.y ) * h;
+					inward = inward > 0.0f ? inward : 0.0f;
+					float kept = push < inward ? push : inward;
+					float reactX = moveX + ( kept - push ) * n.x, reactY = moveY + ( kept - push ) * n.y;
+					float impulseX = -m * reactX * inv, impulseY = -m * reactY * inv;
 					b2fReaction* reaction = reactions + s->bodyIndex;
 					reaction->x += impulseX;
 					reaction->y += impulseY;
