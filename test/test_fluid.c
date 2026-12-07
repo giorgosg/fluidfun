@@ -1276,7 +1276,7 @@ static int FluidCrowdedSprings( void )
 }
 
 // A closed square tank 6 m across, its floor at y = 0, with water 2 m deep against the left wall, or a 2 m square of it
-// in the middle for no gravity, and the depth limit on
+// in the middle for no gravity
 static void MakeAdaptiveTank( b2WorldId worldId, b2Vec2 gravity )
 {
 	b2BodyDef bodyDef = b2DefaultBodyDef();
@@ -1297,7 +1297,6 @@ static void MakeAdaptiveTank( b2WorldId worldId, b2Vec2 gravity )
 	def.capacity = 4000;
 	b2FluidId fluidId = b2CreateFluid( worldId, &def );
 	b2LiquidDef water = b2DefaultLiquidDef();
-	water.tuning.adaptiveDepthLimit = true;
 	b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
 	float s = def.particleSpacing;
 	b2Pos lower = { -3.0f + s, s }, upper = { -1.0f, 6.0f - s };
@@ -1309,8 +1308,8 @@ static void MakeAdaptiveTank( b2WorldId worldId, b2Vec2 gravity )
 	b2Liquid_SpawnBox( waterId, lower, upper, b2Vec2_zero );
 }
 
-// Adaptive sizes go by gravity's strength, not by its y: with sideways gravity or none at all nothing reads as unsafe,
-// nothing is divided by zero, and the depth limit does not make every particle coarsest
+// Adaptive sizes do not go by gravity's direction: with sideways gravity or none at all nothing is divided by zero, and
+// the liquid does not turn coarsest
 static int FluidAdaptiveGravity( void )
 {
 	b2Vec2 gravities[2] = { { -10.0f, 0.0f }, { 0.0f, 0.0f } };
@@ -1330,13 +1329,11 @@ static int FluidAdaptiveGravity( void )
 		int coarsest = 0;
 		for ( int i = 0; i < f->count; ++i )
 		{
-			ENSURE( isfinite( f->adaptPressure[i] ) && isfinite( f->adaptDepth[i] ) );
+			ENSURE( isfinite( f->adaptDepth[i] ) );
 			ENSURE( isfinite( (float)f->pos[i].x ) && isfinite( (float)f->pos[i].y ) );
 			ENSURE( f->size[i] >= 0.2f * fine && f->size[i] <= 1.01f * coarse );
 			coarsest += f->size[i] > 0.7f * coarse ? 1 : 0;
 		}
-		// On main, without gravity down the depth limit read NaN and made three in four particles coarser than 3 times
-		// the finest
 		ENSURE( coarsest < f->count / 10 );
 		b2DestroyWorld( worldId );
 	}
@@ -1530,10 +1527,8 @@ static int FluidCoarsenSpawns( void )
 		b2DestroyWorld( worldId );
 	}
 
-	// A box coarsens before its first step as other shapes do, at any substep: here 1 a step, with adaptiveDepth at
-	// zero, where sizes reach far less deep than at 4
+	// A box coarsens before its first step as other shapes do, at any substep: here 1 a step
 	b2WorldId worldId = b2CreateWorld( &worldDef );
-	def.adaptiveDepth = 0.0f;
 	b2FluidId fluidId = b2CreateFluid( worldId, &def );
 	b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
 	int boxed = b2Liquid_SpawnBox( waterId, ( b2Pos ){ -1.5f, 0.0f }, ( b2Pos ){ 1.5f, 6.0f }, b2Vec2_zero );
@@ -1698,8 +1693,8 @@ static int FluidLateAdaptive( void )
 	ENSURE( memcmp( small.positions, large.positions, (size_t)smallCount * sizeof( b2Pos ) ) == 0 );
 	ENSURE( memcmp( small.sizes, large.sizes, (size_t)smallCount * sizeof( float ) ) == 0 );
 
-	// Nine adaptive fields of 30 bytes a particle, and speed memory, sorted, of 8
-	ENSURE( smallBytes == 38 && largeBytes == 38 );
+	// Eight adaptive fields of 26 bytes a particle, and speed memory, sorted, of 8
+	ENSURE( smallBytes == 34 && largeBytes == 34 );
 	free( (void*)small.positions );
 	free( (void*)small.sizes );
 	free( (void*)large.positions );

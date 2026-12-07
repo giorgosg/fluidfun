@@ -571,7 +571,6 @@ void b2RecW_LIQUIDDEF( b2RecBuffer* buf, b2LiquidDef v )
 	b2RecW_F32( buf, t->addedMass );
 	b2RecW_F32( buf, t->adaptiveRatio );
 	b2RecW_F32( buf, t->adaptiveSpeed );
-	b2RecW_BOOL( buf, t->adaptiveDepthLimit );
 	b2RecW_F32( buf, t->adaptiveTolerance );
 	b2RecW_F32( buf, t->adaptiveLimit );
 	b2RecW_F32( buf, t->adaptiveRate );

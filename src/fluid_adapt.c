@@ -5,16 +5,6 @@
 
 #include "physics_world.h"
 
-// Depth at which particles of a liquid reach its coarsest size
-static float AdaptiveReach( const b2fFluid* f, int liquid, float g, float h )
-{
-	const b2LiquidDef* def = &f->liquids[liquid].def;
-	float coarse = def->tuning.adaptiveRatio * f->spacing;
-	float stiffness = def->tuning.stiffness * b2fStepScale( h );
-	float reach = g > 0.0f && h > 0.0f ? 0.5f * B2F_DEPTH_LIMIT_SCALE * stiffness * coarse * coarse / ( g * h * h ) : FLT_MAX;
-	return f->def.adaptiveDepth > 0.0f && f->def.adaptiveDepth < reach ? f->def.adaptiveDepth : reach;
-}
-
 // Particles are classed by mass relative to the target for their depth, as in Winchenbach et al. 2017.
 enum
 {
@@ -52,7 +42,7 @@ enum
 // Box grid cells, in units of the finest spacing
 #define B2F_BOX_CELL 2.0f
 
-// Half width of the box flow and squeeze are averaged over, as a fraction of the largest particle
+// Half width of the box flow is averaged over, as a fraction of the largest particle
 #define B2F_FLOW_BOX 0.87f
 
 // A box this full sits on a flat surface, so depth below the smallest box runs to zero at this fill
@@ -158,7 +148,7 @@ static inline bool Evaluated( const b2fFluid* f, int i, bool settle )
 // is worked out only where one of them reads it. While a spawn's sizes settle, before
 // it moves, its particles stand on the spawn lattice and count as liquid at rest, so it takes the sizes it keeps once
 // it has loosened or tightened to rest: counted by area, water would read over-full there and honey short.
-static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float* pressureDepth, float reach, const float* perMetre, bool wantFlow,
+static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, bool wantFlow,
 						uint32_t counted, uint32_t measured, int part, const b2fBox* near, const int* list, int first,
 						int last, bool settle )
 {
@@ -254,10 +244,8 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float* pressureD
 		f->boxMass = b2fGrowArray( f->boxMass, old, capacity, sizeof( double ) );
 		f->boxPx = b2fGrowArray( f->boxPx, old, capacity, sizeof( double ) );
 		f->boxPy = b2fGrowArray( f->boxPy, old, capacity, sizeof( double ) );
-		f->boxWeight = b2fGrowArray( f->boxWeight, old, capacity, sizeof( double ) );
 		f->boxMixed = b2fGrowArray( f->boxMixed, old, capacity, sizeof( double ) );
 		f->boxLiquid = b2fGrowArray( f->boxLiquid, old, capacity, 1 );
-		f->boxPressure = b2fGrowArray( f->boxPressure, old, capacity, sizeof( float ) );
 		f->boxDepth = b2fGrowArray( f->boxDepth, old, capacity, sizeof( float ) );
 		f->boxFlow = b2fGrowArray( f->boxFlow, old, capacity, sizeof( float ) );
 		f->boxNeeded = b2fGrowArray( f->boxNeeded, old, capacity, 1 );
@@ -267,7 +255,6 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float* pressureD
 	memset( f->boxMass, 0, (size_t)nodes * sizeof( double ) );
 	memset( f->boxPx, 0, (size_t)nodes * sizeof( double ) );
 	memset( f->boxPy, 0, (size_t)nodes * sizeof( double ) );
-	memset( f->boxWeight, 0, (size_t)nodes * sizeof( double ) );
 
 	// Mass here is the area a particle fills at rest, whatever its liquid's density, over how full that liquid packs
 	// when still, so each liquid fills a box to 1 at rest
@@ -299,10 +286,6 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float* pressureD
 		f->boxMass[c] += m;
 		f->boxPx[c] += m * f->vx[i];
 		f->boxPy[c] += m * f->vy[i];
-		// Weightless liquid is squeezed by nothing, so squeeze says nothing about its depth
-		float slope = perMetre[l];
-		float squeezeDepth = slope > 0.0f ? ( f->rho[i] / f->restDensity - 1.0f - B2F_SQUEEZE_SURFACE ) * ( f->size[i] / fineSize ) / slope : 0.0f;
-		f->boxWeight[c] += m * ( squeezeDepth > 0.0f ? squeezeDepth : 0.0f );
 	}
 
 	// With several liquids, a cell holding more than one is on an interface. Interfaces count as surface, so particles
@@ -334,8 +317,8 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float* pressureD
 		}
 	}
 
-	double* tables[5] = { f->boxMass, f->boxPx, f->boxPy, f->boxWeight, f->boxMixed };
-	for ( int t = 0; t < ( multi ? 5 : 4 ); ++t )
+	double* tables[4] = { f->boxMass, f->boxPx, f->boxPy, f->boxMixed };
+	for ( int t = 0; t < ( multi ? 4 : 3 ); ++t )
 	{
 		double* table = tables[t];
 		for ( int y = 1; y <= height; ++y )
@@ -382,7 +365,6 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float* pressureD
 			int c = y * width + x;
 			f->boxDepth[c] = 0.0f;
 			f->boxFlow[c] = 0.0f;
-			f->boxPressure[c] = 0.0f;
 			if ( f->boxNeeded[c] == 0 )
 			{
 				continue;
@@ -434,18 +416,6 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float* pressureD
 			}
 			f->boxDepth[c] = best;
 
-			// One particle's squeeze is noisy, so depth from it is a mass weighted mean over the same box as flow
-			{
-				int k = flowSize;
-				int x0 = x > k ? x - k : 0, y0 = y > k ? y - k : 0;
-				int x1 = x + k + 1 < width ? x + k + 1 : width, y1 = y + k + 1 < height ? y + k + 1 : height;
-				double mass = BoxSum( f->boxMass, stride, x0, y0, x1, y1 );
-				if ( mass > 0.0 )
-				{
-					f->boxPressure[c] = (float)( BoxSum( f->boxWeight, stride, x0, y0, x1, y1 ) / mass );
-				}
-			}
-
 			if ( wantFlow )
 			{
 				int k = flowSize;
@@ -475,7 +445,6 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float* pressureD
 		float a = ( 1.0f - fx ) * ( 1.0f - fy ), b = fx * ( 1.0f - fy ), e = ( 1.0f - fx ) * fy, d = fx * fy;
 		depth[i] = a * f->boxDepth[c] + b * f->boxDepth[c + 1] + e * f->boxDepth[c + width] + d * f->boxDepth[c + width + 1];
 		flow[i] = a * f->boxFlow[c] + b * f->boxFlow[c + 1] + e * f->boxFlow[c + width] + d * f->boxFlow[c + width + 1];
-		pressureDepth[i] = a * f->boxPressure[c] + b * f->boxPressure[c + 1] + e * f->boxPressure[c + width] + d * f->boxPressure[c + width + 1];
 	}
 	return true;
 }
@@ -541,14 +510,14 @@ static int FindParts( b2fFluid* f, float reach )
 // bulk count only each other, so a stray drop reads as a drop, and a pool far away as a pool, with cells as coarse as
 // the spread of everything outside the bulk takes. Otherwise liquid in parts far apart is measured a part at a time
 // (FindParts).
-static void MeasureDepth( b2fFluid* f, float reach, const float* perMetre, bool wantFlow, uint32_t counted, uint32_t measured, bool settle )
+static void MeasureDepth( b2fFluid* f, float reach, bool wantFlow, uint32_t counted, uint32_t measured, bool settle )
 {
 	if ( f->activeCount == 0 || f->grid.bulkOnly == false )
 	{
 		int parts = FindParts( f, reach );
 		if ( parts == 1 )
 		{
-			BoxMeasure( f, f->adaptDepth, f->adaptFlow, f->adaptPressure, reach, perMetre, wantFlow, counted, measured, b2f_allParticles, NULL,
+			BoxMeasure( f, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_allParticles, NULL,
 						NULL, 0, f->count, settle );
 			return;
 		}
@@ -556,7 +525,7 @@ static void MeasureDepth( b2fFluid* f, float reach, const float* perMetre, bool 
 		{
 			if ( f->partStart.data[p] < f->partStart.data[p + 1] )
 			{
-				BoxMeasure( f, f->adaptDepth, f->adaptFlow, f->adaptPressure, reach, perMetre, wantFlow, counted, measured, b2f_allParticles,
+				BoxMeasure( f, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_allParticles,
 							NULL, f->partList.data, f->partStart.data[p], f->partStart.data[p + 1], settle );
 			}
 		}
@@ -565,17 +534,16 @@ static void MeasureDepth( b2fFluid* f, float reach, const float* perMetre, bool 
 
 	float margin = (float)f->grid.border * f->grid.cell;
 	b2fBox near = { f->grid.bulk.minX - margin, f->grid.bulk.minY - margin, f->grid.bulk.maxX + margin, f->grid.bulk.maxY + margin };
-	BoxMeasure( f, f->adaptDepth, f->adaptFlow, f->adaptPressure, reach, perMetre, wantFlow, counted, measured, b2f_nearBulk, &near, NULL, 0,
+	BoxMeasure( f, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_nearBulk, &near, NULL, 0,
 				f->count, settle );
-	BoxMeasure( f, f->adaptDepth, f->adaptFlow, f->adaptPressure, reach, perMetre, wantFlow, counted, measured, b2f_awayFromBulk, &near,
+	BoxMeasure( f, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_awayFromBulk, &near,
 				NULL, 0, f->count, settle );
 }
 
 // What the size pass reads per liquid
 typedef struct b2fLiquidSizes
 {
-	float baseMass, ratio, reach, fastSpeed, tolerance, limit, rate, safeScale, partnerReach;
-	bool depthLimit;
+	float baseMass, ratio, reach, fastSpeed, tolerance, limit, rate, partnerReach;
 } b2fLiquidSizes;
 
 // Runs at the end of a step, or before one when settling, on one thread, in particle order, so that the result does not
@@ -587,44 +555,35 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 	f->sizeChanges = 0;
 	int n = f->count;
 
-	// Mass linear in depth, as in Winchenbach et al. 2017, reaching the coarsest size at half the depth that size can
-	// hold up by pressure alone. That grows sizes fastest right at a surface, twice the finest within 0.4 m at the
-	// default settings, which keeps small, soft particles to a thin layer along a deep floor. Next to a moving body it
-	// cost lift, a quarter of it for a crate near the floor, so there size grows in a line with distance instead.
-	// Masses are the areas particles fill at rest, whatever the liquid.
-	float spacing = f->spacing, fineSize = f->def.particleSpacing, fineArea = f->fineArea;
+	// Mass linear in depth, as in Winchenbach et al. 2017, reaching the coarsest size at adaptiveDepth. That grows
+	// sizes fastest right at a surface, twice the finest within 0.4 m at the default settings, which keeps small, soft
+	// particles to a thin layer along a deep floor. Next to a moving body it cost lift, a quarter of it for a crate near
+	// the floor, so there size grows in a line with distance instead. Masses are the areas particles fill at rest,
+	// whatever the liquid.
+	float fineSize = f->def.particleSpacing, fineArea = f->fineArea;
 	b2fLiquidSizes sizes[B2F_MAX_LIQUIDS];
-	float perMetre[B2F_MAX_LIQUIDS];
 	float deepest = 0.0f;
 	bool wantFlow = false;
 	for ( int l = 0; l < f->liquidCount; ++l )
 	{
 		const b2LiquidDef* def = &f->liquids[l].def;
 		float ratio = def->tuning.adaptiveRatio > 1.0f ? def->tuning.adaptiveRatio : 1.0f;
-		// Depth is measured the same way in every direction, by boxes and by squeeze, so only how strong gravity is
-		// matters, not which way it points. Without gravity nothing has weight, so no size is unsafe: the reach is
-		// adaptiveDepth alone, and the depth limit does nothing.
-		float g = b2AbsFloat( def->gravityScale ) * b2Length( f->worldGravity );
-		float reach = AdaptiveReach( f, l, g, f->h );
-		// The stiffness the solver moves by at this substep
-		float stiffness = def->tuning.stiffness * b2fStepScale( f->h );
+		// Depth is measured by boxes, the same way in every direction, so neither gravity's direction nor its strength
+		// matters
+		float reach = f->def.adaptiveDepth;
 		sizes[l] = ( b2fLiquidSizes ){
 			.baseMass = fineArea * ratio * ratio,
 			.ratio = ratio,
 			.reach = reach,
-			// At uniform sizes every target is the finest, so neither the flow nor the squeeze is read: with no liquid
-			// adaptive the boxes that measure them are skipped, and adaptFlow is another particle's from an earlier step
+			// At uniform sizes every target is the finest, so the flow is not read: with no liquid adaptive the boxes
+			// that measure it are skipped, and adaptFlow is another particle's from an earlier step
 			.fastSpeed = ratio > 1.0f ? def->tuning.adaptiveSpeed : 0.0f,
 			.tolerance = def->tuning.adaptiveTolerance,
 			.limit = def->tuning.adaptiveLimit,
 			.rate = def->tuning.adaptiveRate,
-			.safeScale = fineArea * 2.0f * g * f->h * f->h / ( B2F_DEPTH_LIMIT_SCALE * stiffness * spacing * spacing ),
-			.depthLimit = ratio > 1.0f && def->tuning.adaptiveDepthLimit,
 			.partnerReach = def->tuning.spawnSpacing * B2F_PARTNER_MARGIN,
 		};
-		perMetre[l] = B2F_SQUEEZE_SLOPE * g * f->h * f->h / ( stiffness * spacing * spacing );
-		// A liquid with no reach, weightless and with no adaptiveDepth, stays fine and needs no boxes
-		if ( ratio > 1.0f && reach < FLT_MAX )
+		if ( ratio > 1.0f )
 		{
 			deepest = deepest > reach ? deepest : reach;
 			wantFlow = wantFlow || def->tuning.adaptiveSpeed > 0.0f;
@@ -638,7 +597,7 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 	uint64_t ticks = b2GetTicks();
 	if ( f->adaptiveLiquids && f->liquidsFiltered == false )
 	{
-		MeasureDepth( f, deepest, perMetre, wantFlow, UINT32_MAX, UINT32_MAX, settle );
+		MeasureDepth( f, deepest, wantFlow, UINT32_MAX, UINT32_MAX, settle );
 	}
 	else if ( f->adaptiveLiquids )
 	{
@@ -654,7 +613,7 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			{
 				measured |= f->liquids[k].alive && f->liquidSees[k] == f->liquidSees[l] ? 1u << k : 0u;
 			}
-			MeasureDepth( f, deepest, perMetre, wantFlow, f->liquidSees[l], measured, settle );
+			MeasureDepth( f, deepest, wantFlow, f->liquidSees[l], measured, settle );
 			done |= measured;
 		}
 	}
@@ -751,14 +710,6 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			float k = 2.0f * memory / fastSpeed - 1.0f;
 			k = k < 0.0f ? 0.0f : ( k > 1.0f ? 1.0f : k );
 			target += ( fineArea - target ) * k;
-		}
-
-		if ( liquid->depthLimit )
-		{
-			// Boxes read walls and floors as air, so the limit goes by squeeze, which feels the weight above
-			float safe = liquid->safeScale * f->adaptPressure[i];
-			safe = safe < baseMass ? safe : baseMass;
-			target = target > safe ? target : safe;
 		}
 
 		float s = f->size[i] / fineSize;

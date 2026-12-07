@@ -700,7 +700,6 @@ b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr )
 	t->addedMass = b2RecR_F32( rdr );
 	t->adaptiveRatio = b2RecR_F32( rdr );
 	t->adaptiveSpeed = b2RecR_F32( rdr );
-	t->adaptiveDepthLimit = b2RecR_BOOL( rdr );
 	t->adaptiveTolerance = b2RecR_F32( rdr );
 	t->adaptiveLimit = b2RecR_F32( rdr );
 	t->adaptiveRate = b2RecR_F32( rdr );

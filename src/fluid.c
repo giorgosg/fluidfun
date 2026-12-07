@@ -32,7 +32,6 @@ b2LiquidDef b2DefaultLiquidDef( void )
 	def.formSpringsAfterSpawn = true;
 	def.tuning.adaptiveRatio = 10.0f;
 	def.tuning.adaptiveSpeed = 0.0f;
-	def.tuning.adaptiveDepthLimit = false;
 	def.tuning.adaptiveTolerance = 0.3f;
 	def.tuning.adaptiveLimit = 3.0f;
 	def.tuning.adaptiveRate = 3.0f;
@@ -129,7 +128,7 @@ static bool IsValidFluidDef( const b2FluidDef* def )
 {
 	B2_CHECK_DEF( def );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->particleSpacing ) && def->particleSpacing > 0.0f, false );
-	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->adaptiveDepth ) && def->adaptiveDepth >= 0.0f, false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->adaptiveDepth ) && def->adaptiveDepth > 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->adaptiveFullBox ) && def->adaptiveFullBox > 0.0f, false );
 	B2_CHECK_INPUT_RETURN( def->capacity >= 0 && def->maxCapacity >= 0, false );
 	return true;
@@ -548,11 +547,9 @@ void b2FreeFluid( b2fFluid* f )
 	b2Free( f->boxMass, boxes * sizeof( double ) );
 	b2Free( f->boxPx, boxes * sizeof( double ) );
 	b2Free( f->boxPy, boxes * sizeof( double ) );
-	b2Free( f->boxWeight, boxes * sizeof( double ) );
 	b2Free( f->boxMixed, boxes * sizeof( double ) );
 	b2Free( f->boxLiquid, boxes );
 	b2Free( f->boxNeeded, boxes );
-	b2Free( f->boxPressure, boxes * sizeof( float ) );
 	b2Free( f->boxDepth, boxes * sizeof( float ) );
 	b2Free( f->boxFlow, boxes * sizeof( float ) );
 	b2Array_Destroy( f->partList );
@@ -569,7 +566,7 @@ void b2FreeFluid( b2fFluid* f )
 
 void b2Fluid_SetAdaptiveDepth( b2FluidId fluidId, float adaptiveDepth )
 {
-	B2_CHECK_INPUT( b2IsValidFloat( adaptiveDepth ) && adaptiveDepth >= 0.0f );
+	B2_CHECK_INPUT( b2IsValidFloat( adaptiveDepth ) && adaptiveDepth > 0.0f );
 	b2fFluid* f = b2fGetFluid( fluidId );
 	if ( f->def.adaptiveDepth == adaptiveDepth )
 	{
