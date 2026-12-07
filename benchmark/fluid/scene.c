@@ -372,6 +372,16 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.floorTiles = 32;
 			break;
 
+		case lab_blade:
+			s.name = "Spinning Blade";
+			s.viewCenter = (b2Vec2){ 0.0f, 4.0f };
+			s.viewHalfWidth = 7.0f;
+			s.controlLabel = "Spin speed";
+			s.control = 10.0f;
+			s.controlMin = -15.0f;
+			s.controlMax = 15.0f;
+			break;
+
 		default:
 			break;
 	}
@@ -1200,6 +1210,27 @@ static b2FluidId CreateSprinkler( b2WorldId worldId, LabScene* scene, const LabD
 	return fluid;
 }
 
+// A blade 5 m long and 4 cm thick, a kinematic body, spun at the control's rate through water in a closed room. At 10
+// rad/s its tips move at 25 m/s, faster than the liquid may move by itself, so it shows whether a thin shape that fast
+// sweeps the liquid ahead of it or lets it through.
+static b2FluidId CreateBlade( b2WorldId worldId, LabScene* scene, const LabDef* def )
+{
+	b2BodyId room = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
+	float w = 5.0f, h = 8.0f, t = 0.5f;
+	AddBox( room, 0.0f, -t, w + 2.0f * t, t, 0.0f, 0.0f );
+	AddBox( room, 0.0f, h + t, w + 2.0f * t, t, 0.0f, 0.0f );
+	AddBox( room, -w - t, 0.5f * h, t, 0.5f * h, 0.0f, 0.0f );
+	AddBox( room, w + t, 0.5f * h, t, 0.5f * h, 0.0f, 0.0f );
+	float margin = def->fluid.particleSpacing;
+	b2FluidId fluid = AddLiquid( worldId, scene, def, (b2Vec2){ -w + margin, margin }, (b2Vec2){ w - margin, 4.0f } );
+
+	b2BodyId blade = AddBody( scene, worldId, b2_kinematicBody, 0.0f, 3.0f );
+	AddBox( blade, 0.0f, 0.0f, 2.5f, 0.02f, 0.0f, 0.0f );
+	b2Body_SetAngularVelocity( blade, scene->control );
+	scene->driven = blade;
+	return fluid;
+}
+
 // An open tank of the given inside width and wall height, its floor's top at (x, y)
 static b2BodyId AddOpenTank( LabScene* scene, b2WorldId worldId, float x, float y, float width, float height )
 {
@@ -1342,6 +1373,9 @@ b2FluidId LabCreateScene( b2WorldId worldId, LabScene* scene, const LabDef* def 
 		case lab_tiles:
 			fluid = CreateTiles( worldId, scene, def );
 			break;
+		case lab_blade:
+			fluid = CreateBlade( worldId, scene, def );
+			break;
 		case lab_tanks:
 			fluid = CreateTanks( worldId, scene, def );
 			break;
@@ -1380,6 +1414,7 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 			break;
 
 		case lab_drum:
+		case lab_blade:
 			b2Body_SetAngularVelocity( scene->driven, scene->control );
 			break;
 

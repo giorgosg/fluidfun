@@ -401,9 +401,9 @@ B2_API int b2Fluid_BlendVelocity( b2FluidId fluidId, b2LiquidId liquidId, b2Flui
 /// 2.2 m/s.
 ///
 /// Liquid casts no shadow, as bodies cast none in Box2D, so particles deep in a pool get the same push as those facing
-/// the blast. The solver moves no particle more than 0.89 particleSpacing a substep, about 17 m/s at 60 Hz and 4
-/// substeps with particles 0.08 apart, so a larger push throws the liquid at that speed and the rest of it is lost.
-/// Liquid that fast can pass through walls thinner than one such move, as any liquid that fast can. Only liquids whose
+/// the blast. The solver moves no particle more than 0.89 particleSpacing a substep of its own, about 17 m/s at 60 Hz
+/// and 4 substeps with particles 0.08 apart, so a larger push throws the liquid at that speed and the rest of it is
+/// lost. Only a body pushing a particle out of its shape moves it further. Only liquids whose
 /// b2LiquidDef::categoryBits the explosion's maskBits includes are thrown, as Box2D throws only shapes whose category
 /// it includes. Returns how many particles it pushed. Call between steps.
 B2_API int b2Fluid_Explode( b2FluidId fluidId, const b2ExplosionDef* def );
