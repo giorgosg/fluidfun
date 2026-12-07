@@ -77,9 +77,10 @@ b2DeclareArrayNative( b2fFloat );
 // density is 0.72 of rest (B2F_REST_RATIO). This is the area the liquid fills then, as a share of that lattice's.
 // Particle mass, the density a wall counts as and a particle's weight all go by it, so that a volume of liquid weighs
 // its mass density times that volume however tightly depth or particle size has packed it.
-#define B2F_REST_FILL 0.79f
-// The same as a distance: how far apart liquid at rest sits, over the spacing of that lattice. The fluid's
-// particleSpacing is the rest distance, so the lattice the solver works from is this much finer.
+#define B2F_REST_FILL ( 1.0f / ( B2F_REST_PITCH * B2F_REST_PITCH ) )
+// The same as a distance, and the one number the fill comes from: how far apart liquid at rest sits, over the spacing
+// of that lattice. The fluid's particleSpacing is the rest distance, so the lattice the solver works from is this much
+// finer.
 #define B2F_REST_PITCH 1.125f
 // How much the fill grows per unit of density over rest density, from lattices 1 to 1.13 spacings apart
 #define B2F_FILL_SLOPE 0.75f
