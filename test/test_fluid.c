@@ -421,7 +421,7 @@ static int FluidState( void )
 	ENSURE( surface.x == -0.5f );
 	ENSURE( b2Fluid_GetSurfaceHeight( fluidId, ( b2Pos ){ 3.0f, 0.1f }, &surface ) == false );
 
-	// A ball in the water for one step, as a passing splash would be, does not begin; one held there for three does
+	// A ball in the water for one step, as a passing splash would be, begins and ends with it, and again when it comes back
 	b2BodyDef ballDef = b2DefaultBodyDef();
 	ballDef.type = b2_dynamicBody;
 	ballDef.gravityScale = 0.0f;
@@ -439,9 +439,9 @@ static int FluidState( void )
 		b2FluidEvents events = b2Fluid_GetEvents( fluidId );
 		ballBegins += events.bodyBeginCount;
 		ballEnds += events.bodyEndCount;
-		ENSURE( b2Fluid_GetBodyState( fluidId, ballId ).inLiquid == ( frame == 5 ) );
+		ENSURE( b2Fluid_GetBodyState( fluidId, ballId ).inLiquid == inWater );
 	}
-	ENSURE( ballBegins == 1 && ballEnds == 0 );
+	ENSURE( ballBegins == 2 && ballEnds == 1 );
 
 	// Destroyed in the liquid, the crate ends once at the next step, and its id gives nothing after
 	b2DestroyBody( crateId );
@@ -1413,8 +1413,8 @@ static CircleRun RunCircleAndCrate( float hz, int subSteps, bool coarsen, int st
 }
 
 // Adaptive sizes and spawns. Size changes and a body's inLiquid go by seconds, not steps: at 120 Hz with the same
-// substep, liquid coarsens about as fast as at 60 Hz, and a crate begins in it at the same time, B2F_WET_TIME after
-// it comes in reach. Before, 120 Hz coarsened about twice as fast. With adaptive sizes a spawn coarsens before its first step, keeping its area; spawned
+// substep, liquid coarsens about as fast as at 60 Hz, and a crate begins in it at the same time, the step it comes in
+// reach. Before, 120 Hz coarsened about twice as fast. With adaptive sizes a spawn coarsens before its first step, keeping its area; spawned
 // before the liquid had them, it starts fine.
 static int FluidCoarsenSpawns( void )
 {

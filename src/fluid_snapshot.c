@@ -469,7 +469,6 @@ uint64_t b2fHashFluid( const b2World* world, uint64_t hash, bool deep )
 		const b2fBodyRecord* record = f->records.data + r;
 		hash = MixBits( hash, &record->id.index1, sizeof( int ) );
 		hash = ( hash ^ (uint64_t)record->state.inLiquid ) * B2_SNAP_FNV_PRIME;
-		hash = MixBits( hash, &record->run, sizeof( float ) );
 	}
 	for ( int s = 0; s < f->sensors.count; ++s )
 	{

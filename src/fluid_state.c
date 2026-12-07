@@ -59,22 +59,14 @@ static void RemoveRecord( b2fFluid* f, int r )
 	}
 }
 
-// inLiquid follows whether liquid was in reach, once that has held for B2F_WET_TIME in a row
+// inLiquid follows whether liquid was in reach this step, as Box2D's sensor events follow overlap
 static void Settle( b2fFluid* f, b2fBodyRecord* record, bool wet )
 {
 	if ( wet == record->state.inLiquid )
 	{
-		record->run = 0.0f;
 		return;
 	}
 
-	record->run += f->stepTime;
-	if ( record->run < B2F_WET_TIME )
-	{
-		return;
-	}
-
-	record->run = 0.0f;
 	record->state.inLiquid = wet;
 	if ( wet )
 	{
@@ -178,7 +170,6 @@ static void UpdateBodies( b2fFluid* f )
 		{
 			f->records.data[r].seen = true;
 			f->records.data[r].wet = f->records.data[r].state.inLiquid;
-			f->records.data[r].run = 0.0f;
 			continue;
 		}
 
@@ -209,7 +200,7 @@ static void UpdateBodies( b2fFluid* f )
 		bool wet = record->seen && record->wet;
 		if ( record->seen == false && b2Body_IsValid( record->id ) == false )
 		{
-			// Destroyed, so it ends now whatever the delay
+			// Destroyed, so it ends now
 			if ( record->state.inLiquid )
 			{
 				EndBody( f, record->id );
