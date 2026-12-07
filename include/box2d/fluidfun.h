@@ -515,9 +515,9 @@ typedef struct b2FluidBodyState
 {
 	/// Whether liquid has been within reach of the body: within the interaction radius of its outline, 1.78 particle
 	/// spacings for particles at the finest size. Only liquid that collides with the body's shapes counts
-	/// (b2LiquidDef::categoryBits), and the fields below come from that liquid alone. It turns true once there has been liquid in reach for 3 steps in a
-	/// row, and false once there has been none for 3 steps in a row, so a drop that splashes past does not begin and
-	/// end it. The other fields are from the last step whatever this says.
+	/// (b2LiquidDef::categoryBits), and the fields below come from that liquid alone. It turns true in the step liquid
+	/// comes in reach and false in the step none is left, as Box2D's sensor events follow overlap, so a drop that
+	/// splashes past begins and ends it. The other fields are from the last step whatever this says.
 	bool inLiquid;
 	/// Share of the body's area under liquid, 0 to 1, averaged over the substeps of the last step, and 1 with liquid
 	/// all the way round it. Its shapes are cut by the liquid's surface beside it: on each side, across gravity, the
@@ -597,9 +597,12 @@ B2_API b2FluidEvents b2Fluid_GetEvents( b2FluidId fluidId );
 
 /// How much liquid a sensor shape held after the last step, as the area it fills at rest, in length units squared:
 /// a particle of size s, as b2FluidParticles::sizes gives it, fills 0.866 s^2. Zero for a shape that is not a sensor
-/// or is far from the liquid. Liquid squeezed by depth packs a little tighter than at rest, so a sensor under liquid
-/// reads a little over its own area: 3% over, averaged over a second, for a box 0.8 by 0.3 between 0.25 and 0.55
-/// under the surface with particles 0.08 apart. Particles crossing its edges make it vary from step to step.
+/// or is far from the liquid. Liquid does not stand exactly at its rest packing, so a sensor under liquid reads near
+/// its own area but not on it. Averaged over a second, with particles 0.08 apart: a band 9.6 by 0.5 in a pool 3 m deep
+/// read 0.93 of its area from just under the surface to 2 m down, and 1.06 along the floor, where the particles are
+/// finest; with uniform sizes (b2LiquidTuning::adaptiveRatio 1) it read 0.98 just under the surface and 1.23 at 2 m, as
+/// depth squeezes the liquid. A box 1 by 0.3 read 0.79 to 1.24, holding a few coarse particles, and a box 0.8 by 0.3
+/// in a pool 0.8 m deep 1.07 to 1.11. Particles crossing its edges make it vary from step to step.
 B2_API float b2Fluid_GetSensorArea( b2FluidId fluidId, b2ShapeId sensorShapeId );
 
 /// An amount of liquid
