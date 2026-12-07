@@ -69,10 +69,6 @@ enum
 #define B2F_PACKING_MAX 1.3f
 // Pressure's pull, for stiffness times tensilePressure, as cohesion
 #define B2F_PACKING_TENSILE 2.5f
-// How full a spawn lattice at the default spawnSpacing of 1.09 packs a lattice at particleSpacing,
-// ( B2F_REST_PITCH / 1.09 )^2 rounded. Other spacings scale it by ( 1.09 / spawnSpacing )^2; the unrounded 1.06525 at
-// 1.09 changed 16 scenes' hashes for a difference of 0.005%.
-#define B2F_SPAWN_PACKING 1.0652f
 
 static float RestPacking( const b2LiquidTuning* t, float cohesion )
 {
@@ -264,8 +260,10 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 	{
 		const b2LiquidDef* def = &f->liquids[l].def;
 		inverse[l] = 1.0f / ( fineSize * fineSize * RestPacking( &def->tuning, def->cohesion ) );
-		float scale = 1.09f / def->tuning.spawnSpacing;
-		spawnInverse[l] = 1.0f / ( fineSize * fineSize * B2F_SPAWN_PACKING * scale * scale );
+		// spawnSpacing is in the solver's lattice spacings and particleSpacing is B2F_REST_PITCH of them, so the spawn
+		// lattice packs one at particleSpacing this squared
+		float pitch = B2F_REST_PITCH / def->tuning.spawnSpacing;
+		spawnInverse[l] = 1.0f / ( fineSize * fineSize * pitch * pitch );
 	}
 	FOR_RUN( list, first, last, i )
 	{
