@@ -99,9 +99,10 @@ typedef struct b2LiquidDef
 	/// Pull of shapes on the liquid, after Akinci et al. 2013: particles between half and all of the interaction radius
 	/// from a shape are drawn towards it. Each shape scales this by its own factor, b2Shape_SetLiquidAdhesion, which by
 	/// default is 1 at static and kinematic bodies and 0 at bodies moved by forces. It helps a light body pressed onto
-	/// the floor come back up. Zero turns it off. In the units of cohesion; the default is 0.01,
-	/// since with little cohesion more holds particles up the walls above the surface. Above about 0.06 bodies slightly
-	/// heavier than the liquid stop settling, and by 0.15 thin films creep up walls.
+	/// the floor come back up. Zero turns it off. In the units of cohesion: at equal values a shape pulls a particle as
+	/// hard as liquid at rest would in its place. The default is 0.02, equal to cohesion's, since with little cohesion
+	/// more holds particles up the walls above the surface. Above about 0.12 bodies slightly heavier than the liquid
+	/// stop settling, and by 0.3 thin films creep up walls.
 	float adhesion;
 	/// Share of a particle's sliding speed along a shape lost in each substep it touches it, from 0, free slip, to
 	/// 1, no slip. It does not grow with how hard the particle is pressed. Values above 0.98 are not supported: near no

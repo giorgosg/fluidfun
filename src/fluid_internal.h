@@ -117,9 +117,13 @@ static inline float b2fLatticeSize( float size )
 // then churn indefinitely at fine spacings, even at depths it would hold if it started still.
 #define B2F_MOVE_LIMIT 0.1f
 
-// Peak move per substep of adhesion at 1, as a share of the interaction radius. About what cohesion at 1 gives a
-// particle from three neighbours at its peak distance, so the two settings compare. Not calibrated further.
-#define B2F_ADHESION_SCALE 0.19f
+// Peak move per substep of adhesion at 1, as a share of the interaction radius: the most cohesion at 1 pulls a particle
+// towards a half-space of liquid at rest (B2F_REST_FILL) beside it, so adhesion and cohesion mean the same strength,
+// and a shape at adhesion equal to cohesion pulls like the liquid it stands in for. Akinci et al. 2013 (§3, Eq. 7)
+// pick a factor by hand for the same purpose, β ≈ γ being moderately wetting. Derived, not fitted: the move pass's
+// cohesion move, 0.5 c h q (1 - 2q) per neighbour (q = 1 - r / h), integrated over the half-space at the rest fill,
+// peaks at 0.0928 h, 0.39 h from its edge (box2d-fluids findings sections 102 and 106).
+#define B2F_ADHESION_SCALE 0.0928f
 
 // Fields every particle carries, kept in sort order. Sorting, compaction, splits and spawning all go through
 // this list, so a new field is one entry here. Densities are among them since the caller reads them between steps,

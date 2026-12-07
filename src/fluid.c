@@ -20,7 +20,7 @@ b2LiquidDef b2DefaultLiquidDef( void )
 	def.tuning.nearStiffness = 0.09f;
 	def.tuning.tensilePressure = 0.5f;
 	def.cohesion = 0.02f;
-	def.adhesion = 0.01f;
+	def.adhesion = 0.02f;
 	def.viscosity = 0.5f;
 	def.friction = 0.1f;
 	def.gravityScale = 1.0f;
@@ -42,8 +42,9 @@ b2LiquidDef b2DefaultLiquidDef( void )
 	return def;
 }
 
-// The values the sample scenes use for these liquids. Those with cohesion of their own keep adhesion 0.025, water's
-// until 2026-11-30, when water's went to 0.01 with its cohesion at 0.02 (findings section 90)
+// The values the sample scenes use for these liquids. Those with cohesion of their own keep adhesion 0.05, water's
+// until 2026-11-30, when water's was halved with its cohesion at 0.02 (findings section 90). Both were half these
+// until adhesion's scale was derived, at half the old one (box2d-fluids findings section 106).
 // Cohesion packs a liquid tighter at rest, so each spawns at the spacing that keeps a 1, 3 and 10 m pool's level within
 // about 1.5%; at water's 1.09 oil and mercury sank 7-8%, honey 14-18% and slime 16-22% as they settled (box2d-fluids
 // findings section 104)
@@ -52,7 +53,7 @@ b2LiquidDef b2MakeOilDef( void )
 	b2LiquidDef def = b2DefaultLiquidDef();
 	def.density = 0.6f;
 	def.cohesion = 0.1f;
-	def.adhesion = 0.025f;
+	def.adhesion = 0.05f;
 	def.tuning.spawnSpacing = 1.045f;
 	return def;
 }
@@ -62,7 +63,7 @@ b2LiquidDef b2MakeHoneyDef( void )
 	b2LiquidDef def = b2DefaultLiquidDef();
 	def.density = 1.4f;
 	def.cohesion = 0.2f;
-	def.adhesion = 0.025f;
+	def.adhesion = 0.05f;
 	def.friction = 0.3f;
 	def.viscosity = 20.0f;
 	def.tuning.spawnSpacing = 0.99f;
@@ -74,7 +75,7 @@ b2LiquidDef b2MakeMercuryDef( void )
 	b2LiquidDef def = b2DefaultLiquidDef();
 	def.density = 13.6f;
 	def.cohesion = 0.1f;
-	def.adhesion = 0.025f;
+	def.adhesion = 0.05f;
 	def.tuning.spawnSpacing = 1.045f;
 	return def;
 }
@@ -83,7 +84,7 @@ b2LiquidDef b2MakeSlimeDef( void )
 {
 	b2LiquidDef def = b2DefaultLiquidDef();
 	def.cohesion = 0.25f;
-	def.adhesion = 0.025f;
+	def.adhesion = 0.05f;
 	def.viscosity = 10.0f;
 	def.friction = 0.5f;
 	def.tuning.spawnSpacing = 0.97f;
