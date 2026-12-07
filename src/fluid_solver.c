@@ -448,7 +448,7 @@ static void ApplyTask( int start, int end, int worker, void* context )
 	(void)worker;
 	b2fFluid* f = context;
 	float dt = f->h, step = b2fStepScale( dt );
-	float invRest = 1.0f / f->restDensity;
+	float invRest = 1.0f / f->restDensity, speedLimit = 0.5f * f->radius;
 	for ( int i = start; i < end; ++i )
 	{
 		if ( f->asleep[i] != 0 )
@@ -486,6 +486,19 @@ static void ApplyTask( int start, int end, int worker, void* context )
 			float excess = TensileClamp( f->rho[i] - f->restDensity, def->tuning.tensilePressure );
 			ApplyWallMoves( f, i, def->tuning.stiffness * step * radius * excess, def->tuning.nearStiffness * step * radius * f->rhoNear[i],
 							def->adhesion * step, radius );
+		}
+
+		// The speed cap: the solver's own move this substep, prediction and relaxation, goes no further than half the
+		// fine radius, one lattice spacing. It is the CFL limit, as Macklin et al. 2019 section 6.4 caps a particle's
+		// move a substep. Collision comes after it and is not capped: a body moving faster than this pushes the
+		// particle out of its shape as far as the shape moved, so a fast thin shape sweeps liquid ahead of it rather
+		// than letting it through.
+		float ox = (float)( f->pos[i].x - f->prev[i].x ), oy = (float)( f->pos[i].y - f->prev[i].y ), o2 = ox * ox + oy * oy;
+		if ( o2 > speedLimit * speedLimit )
+		{
+			float scale = speedLimit / sqrtf( o2 );
+			f->pos[i].x = f->prev[i].x + scale * ox;
+			f->pos[i].y = f->prev[i].y + scale * oy;
 		}
 	}
 }
@@ -537,7 +550,7 @@ static void VelocityTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
 	b2fFluid* f = context;
-	float h = f->h, inv = 1.0f / h, limit = 0.5f * f->radius, limit2 = limit * limit;
+	float h = f->h, inv = 1.0f / h;
 	float sleep2 = B2F_SLEEP_SPEED * B2F_SLEEP_SPEED, smooth = h < B2F_CALM_TIME ? h / B2F_CALM_TIME : 1.0f;
 	uint32_t springLiquids = f->springLiquids;
 	bool sleepOn = f->sleepOn;
@@ -553,15 +566,7 @@ static void VelocityTask( int start, int end, int worker, void* context )
 			continue;
 		}
 
-		float dx = (float)( f->pos[i].x - f->prev[i].x ), dy = (float)( f->pos[i].y - f->prev[i].y ), d2 = dx * dx + dy * dy;
-		if ( d2 > limit2 )
-		{
-			float scale = limit / sqrtf( d2 );
-			dx *= scale;
-			dy *= scale;
-			f->pos[i].x = f->prev[i].x + dx;
-			f->pos[i].y = f->prev[i].y + dy;
-		}
+		float dx = (float)( f->pos[i].x - f->prev[i].x ), dy = (float)( f->pos[i].y - f->prev[i].y );
 		f->vx[i] = dx * inv;
 		f->vy[i] = dy * inv;
 		if ( f->springFormed != NULL )
