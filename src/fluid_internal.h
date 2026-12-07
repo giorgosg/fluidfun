@@ -1016,6 +1016,10 @@ void b2fCollide( b2fFluid* f, b2SubStepContext* context );
 void b2fHoldBodies( b2fFluid* f );
 void b2fCollideHeld( b2fFluid* f );
 bool b2fShapeDistance( const b2fShape* s, b2Vec2 p, float* distance, b2Vec2* normal );
+// A Box2D shape's outline in its body's frame, into shape's type, p1, p2, radius and polygon; false for a type the
+// liquid does not handle
+struct b2Shape;
+bool b2fShapeOutline( const struct b2Shape* source, b2fShape* shape );
 
 // sleep.c
 // Reads whether particles may sleep this step, and wakes them all if they may not or if gravity changed

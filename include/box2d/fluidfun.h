@@ -303,10 +303,13 @@ B2_API void b2Liquid_SetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB,
 
 /// Spawning fills a shape with new particles of a liquid, all moving at the given velocity, and returns how many it
 /// added. Particles go on a triangular lattice 0.97 particleSpacing apart, a little tighter than liquid at rest, so a
-/// pool settles to about the depth it was spawned at. A spawn does not look at what is already there: particles put
-/// inside other liquid or inside a shape are pushed out hard on the next step, so keeping them clear is the caller's
-/// business. When the fluid is full it grows (b2FluidDef::capacity); a spawn that returns fewer than the shape holds
-/// has reached b2FluidDef::maxCapacity, which b2Fluid_GetParticleCount then equals. Call between steps.
+/// pool settles to about the depth it was spawned at. Lattice points inside a shape the liquid collides with, or
+/// within half a particleSpacing of one, are left out, so a spawn over a body fills round it; sensors, and shapes the
+/// liquid's filter leaves out (b2LiquidDef::categoryBits), do not count, and of a chain segment only its front side
+/// does. A spawn does not look at liquid already there: particles put inside other liquid are pushed out hard on the
+/// next step, so keeping them clear of it is the caller's business. When the fluid is full it grows
+/// (b2FluidDef::capacity); at b2FluidDef::maxCapacity a spawn stops short, and b2Fluid_GetParticleCount then equals
+/// it. Call between steps.
 ///
 /// With adaptive sizes (b2LiquidTuning::adaptiveRatio) a spawn's particles start at the finest size and take the sizes
 /// their depth asks for at the start of the next step, before they first move: sizes change pass after pass with

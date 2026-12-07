@@ -80,6 +80,42 @@ static int FindBody( b2fFluid* f, int bodyId )
 	return added;
 }
 
+bool b2fShapeOutline( const b2Shape* source, b2fShape* shape )
+{
+	shape->type = source->type;
+	switch ( source->type )
+	{
+		case b2_circleShape:
+			shape->p1 = shape->p2 = source->circle.center;
+			shape->radius = source->circle.radius;
+			return true;
+
+		case b2_capsuleShape:
+			shape->p1 = source->capsule.center1;
+			shape->p2 = source->capsule.center2;
+			shape->radius = source->capsule.radius;
+			return true;
+
+		case b2_segmentShape:
+			shape->p1 = source->segment.point1;
+			shape->p2 = source->segment.point2;
+			return true;
+
+		case b2_chainSegmentShape:
+			shape->p1 = source->chainSegment.segment.point1;
+			shape->p2 = source->chainSegment.segment.point2;
+			return true;
+
+		case b2_polygonShape:
+			shape->polygon = source->polygon;
+			shape->radius = source->polygon.radius;
+			return true;
+
+		default:
+			return false;
+	}
+}
+
 static bool OverlapShape( int proxyId, uint64_t userData, void* context )
 {
 	(void)proxyId;
@@ -115,52 +151,34 @@ static bool OverlapShape( int proxyId, uint64_t userData, void* context )
 		return true;
 	}
 
-	float area = 0.0f;
-	b2Vec2 center = b2Vec2_zero;
 	b2fShape shape = {
-		.type = source->type,
 		.categoryBits = source->filter.categoryBits,
 		.maskBits = source->filter.maskBits,
 		.liquids = liquids,
 		.adhesion = b2fShapeAdhesion( world, source ),
 	};
-	switch ( source->type )
+	// A shape of a type the liquid does not handle is not there for it, and does not bring in its body
+	if ( b2fShapeOutline( source, &shape ) == false )
+	{
+		return true;
+	}
+
+	float area = 0.0f;
+	b2Vec2 center = b2Vec2_zero;
+	switch ( shape.type )
 	{
 		case b2_circleShape:
-		{
-			b2Circle c = source->circle;
-			shape.p1 = shape.p2 = c.center;
-			shape.radius = c.radius;
-			area = B2_PI * c.radius * c.radius;
-			center = c.center;
-		}
-		break;
-
-		case b2_capsuleShape:
-		{
-			b2Capsule c = source->capsule;
-			shape.p1 = c.center1;
-			shape.p2 = c.center2;
-			shape.radius = c.radius;
-			area = B2_PI * c.radius * c.radius + 2.0f * c.radius * b2Distance( c.center1, c.center2 );
-			center = b2Lerp( c.center1, c.center2, 0.5f );
-		}
-		break;
-
-		case b2_segmentShape:
-			shape.p1 = source->segment.point1;
-			shape.p2 = source->segment.point2;
+			area = B2_PI * shape.radius * shape.radius;
+			center = shape.p1;
 			break;
 
-		case b2_chainSegmentShape:
-			shape.p1 = source->chainSegment.segment.point1;
-			shape.p2 = source->chainSegment.segment.point2;
+		case b2_capsuleShape:
+			area = B2_PI * shape.radius * shape.radius + 2.0f * shape.radius * b2Distance( shape.p1, shape.p2 );
+			center = b2Lerp( shape.p1, shape.p2, 0.5f );
 			break;
 
 		case b2_polygonShape:
 		{
-			shape.polygon = source->polygon;
-			shape.radius = shape.polygon.radius;
 			// Its thickness, the least depth behind any face, radius included
 			float thickness = FLT_MAX;
 			for ( int e = 0; e < shape.polygon.count; ++e )
@@ -181,8 +199,7 @@ static bool OverlapShape( int proxyId, uint64_t userData, void* context )
 		break;
 
 		default:
-			// A shape of a type the liquid does not handle is not there for it, and does not bring in its body
-			return true;
+			break;
 	}
 
 	shape.bodyIndex = FindBody( f, source->bodyId );
