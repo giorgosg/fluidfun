@@ -58,9 +58,6 @@ typedef struct b2LiquidTuning
 	float adaptiveRatio;
 	/// Particles moving at this speed stay fine. They turn fine quickly and relax slowly. Zero turns this off.
 	float adaptiveSpeed;
-	/// Keep particles no smaller than the safe size for the weight of liquid above them, read from how squeezed
-	/// they are, since walls and floors make liquid near them fine whatever its depth.
-	bool adaptiveDepthLimit;
 	/// A particle within this fraction of its target mass is left alone. Wider means fewer changes and sizes
 	/// further from their targets.
 	float adaptiveTolerance;
@@ -161,8 +158,7 @@ typedef struct b2FluidDef
 	/// b2GetLengthUnitsPerMeter when b2DefaultFluidDef is called, as Box2D's own defaults are.
 	float particleSpacing;
 	/// How far from anything that is not liquid particles reach the coarsest size, in length units. Air, walls
-	/// and bodies all count, so liquid is fine around each of them. Other liquids do not count. Zero or anything
-	/// past the deepest safe value uses that value, which barely coarsens anything shallower than that.
+	/// and bodies all count, so liquid is fine around each of them. Other liquids do not count. Must be above zero.
 	float adaptiveDepth;
 	/// How full a box has to be, compared with liquid at rest, to count as full
 	float adaptiveFullBox;
@@ -171,8 +167,8 @@ typedef struct b2FluidDef
 	/// and does not change how the liquid moves. The default of 4096 is about 2 MB, and a scene with more grows into
 	/// it once.
 	int capacity;
-	/// The most particles the fluid will grow to hold. Each particle of room takes 288 bytes with uniform sizes, 318
-	/// once some liquid has adaptive sizes, as the default liquid does, and 326 once one also has adaptiveSpeed;
+	/// The most particles the fluid will grow to hold. Each particle of room takes 288 bytes with uniform sizes, 314
+	/// once some liquid has adaptive sizes, as the default liquid does, and 322 once one also has adaptiveSpeed;
 	/// springs add 28 to 44, and a build for large worlds 32 more. Springs themselves take 12 bytes each, and 24 more
 	/// for the scratch steps work them out in, which is kept, so about 220 bytes for each particle of jelly, which has
 	/// about 6. So the default of 1,000,000 is up to 0.33 GB, or 0.37 GB with springs and about 0.6 GB full of jelly.

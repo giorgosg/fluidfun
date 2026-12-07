@@ -201,10 +201,6 @@ static void ApplySettings( LabDef* def )
 		def->liquid.tuning.stiffness = (float)atof( getenv( "LAB_STIFFNESS" ) );
 		def->liquid.tuning.nearStiffness = 2.5f * def->liquid.tuning.stiffness;
 	}
-	if ( getenv( "LAB_DEPTH_LIMIT" ) )
-	{
-		def->liquid.tuning.adaptiveDepthLimit = atoi( getenv( "LAB_DEPTH_LIMIT" ) ) != 0;
-	}
 	// LAB_SLEEP=0 keeps the liquid from falling asleep
 	if ( getenv( "LAB_SLEEP" ) )
 	{

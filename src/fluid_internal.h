@@ -72,15 +72,9 @@ b2DeclareArrayNative( b2fFloat );
 #define B2F_CHUNK_COUNT 64
 #define B2F_CONTACTS_PER_PARTICLE 4
 
-// Squeeze, how far a particle's density is past rest, rises in a line with depth in still water. Measured in
-// pools: it starts below rest at the surface, and its slope goes as g h^2 / ( stiffness spacing^2 size ), with size
-// over the finest. Read backwards it gives depth from the weight of what is above, which walls do not hide.
-#define B2F_SQUEEZE_SURFACE -0.28f
-#define B2F_SQUEEZE_SLOPE 0.11f
-
 // Liquid at rest packs looser than the lattice that rest density is counted from: near pressure
 // pushes neighbours apart until the density term's pull balances it, about 1.13 spacings apart, where a particle's
-// density is 0.72 of rest (B2F_SQUEEZE_SURFACE). This is the area the liquid fills then, as a share of that lattice's.
+// density is 0.72 of rest (B2F_REST_RATIO). This is the area the liquid fills then, as a share of that lattice's.
 // Particle mass, the density a wall counts as and a particle's weight all go by it, so that a volume of liquid weighs
 // its mass density times that volume however tightly depth or particle size has packed it.
 #define B2F_REST_FILL 0.79f
@@ -89,6 +83,9 @@ b2DeclareArrayNative( b2fFloat );
 #define B2F_REST_PITCH 1.125f
 // How much the fill grows per unit of density over rest density, from lattices 1 to 1.13 spacings apart
 #define B2F_FILL_SLOPE 0.75f
+// A particle's density over rest density when it sits at B2F_REST_FILL, measured in pools. Denser than this, it packs
+// tighter than liquid at rest, and B2F_FILL_SLOPE says by how much.
+#define B2F_REST_RATIO 0.72f
 
 // Particle sizes are kept as the caller sees them, how far apart particles of that size rest, so particleSpacing at
 // the finest. The kernel works on the lattice above instead, where two particles interact within the sum of their
@@ -122,12 +119,6 @@ static inline float b2fLatticeSize( float size )
 // Peak move per substep of adhesion at 1, as a share of the interaction radius. About what cohesion at 1 gives a
 // particle from three neighbours at its peak distance, so the two settings compare. Not calibrated further.
 #define B2F_ADHESION_SCALE 0.19f
-
-// Pressure alone can hold up a column of about this depth, found by experiment at stiffness 0.04, spacing 0.1 and 4
-// substeps. It is the usual explicit limit, so it scales with stiffness, spacing squared and substeps squared. It is a
-// pure number: the depth is this times stiffness spacing^2 / ( g h^2 ), which is a length in any units, so it needs no
-// b2_lengthUnitsPerMeter.
-#define B2F_DEPTH_LIMIT_SCALE 4.34f
 
 // Fields every particle carries, kept in sort order. Sorting, compaction, splits and spawning all go through
 // this list, so a new field is one entry here. Densities are among them since the caller reads them between steps,
@@ -167,7 +158,7 @@ static inline float b2fLatticeSize( float size )
 // adaptive.
 #define B2F_ADAPT_FIELDS( X )                                                                                           \
 	X( int, window ) X( int, sortBlock ) X( float, adaptDepth ) X( float, adaptFlow ) X( float, adaptMass )            \
-		X( float, adaptPressure ) X( unsigned char, adaptUsed )
+		X( unsigned char, adaptUsed )
 
 #define B2F_DECLARE_FIELD( type, name ) type* name;
 
@@ -798,9 +789,9 @@ struct b2fFluid
 	b2Vec2 worldGravity;
 
 	// Density box tables, sized to the liquid's bounds
-	double *boxMass, *boxPx, *boxPy, *boxWeight, *boxMixed;
+	double *boxMass, *boxPx, *boxPy, *boxMixed;
 	unsigned char *boxLiquid, *boxNeeded;
-	float *boxDepth, *boxFlow, *boxPressure;
+	float *boxDepth, *boxFlow;
 	int boxCapacity;
 	// Liquid in parts far apart is measured a part at a time (fluid_adapt.c): the axes that find the parts, the particles
 	// of each part in turn, and where each part's run starts in that list

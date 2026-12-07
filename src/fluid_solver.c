@@ -449,7 +449,7 @@ static void ApplyTask( int start, int end, int worker, void* context )
 	(void)worker;
 	b2fFluid* f = context;
 	float dt = f->h, step = b2fStepScale( dt );
-	float restRatio = 1.0f + B2F_SQUEEZE_SURFACE, invRest = 1.0f / f->restDensity;
+	float invRest = 1.0f / f->restDensity;
 	for ( int i = start; i < end; ++i )
 	{
 		if ( f->asleep[i] != 0 )
@@ -473,7 +473,7 @@ static void ApplyTask( int start, int end, int worker, void* context )
 		// tighter than coarse ones or ones near the surface, so by count the liquid would be heavier there, and a
 		// body would float or sink by where it is. Prediction moved the particle by its full weight; this takes back
 		// the share its packing adds. Looser than rest, as in spray, it keeps its full weight.
-		float squeeze = f->rho[i] * invRest - restRatio;
+		float squeeze = f->rho[i] * invRest - B2F_REST_RATIO;
 		if ( squeeze > 0.0f )
 		{
 			float extra = B2F_FILL_SLOPE * squeeze;
