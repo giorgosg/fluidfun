@@ -378,7 +378,7 @@ LabScene LabDefaultScene( LabSceneType type )
 	return s;
 }
 
-// Liquids with cohesion of their own keep adhesion at 0.025, water's until 2026-11-30 (findings section 90)
+// Liquids with cohesion of their own keep adhesion at 0.05, water's until 2026-11-30 (findings section 90)
 void LabSceneSettings( LabSceneType type, LabDef* def )
 {
 	switch ( type )
@@ -386,7 +386,7 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 		case lab_tap:
 			// Thick enough that the stream breaks into drops. From about 0.15 the liquid holds in the nozzle like a gel.
 			def->liquid.cohesion = 0.1f;
-			def->liquid.adhesion = 0.025f;
+			def->liquid.adhesion = 0.05f;
 			break;
 
 		case lab_jelly:
@@ -423,14 +423,14 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 			// No weight, thick, and all one size, since giving the drops a start speed lays them out at the finest size
 			def->liquid.gravityScale = 0.0f;
 			def->liquid.cohesion = 0.2f;
-			def->liquid.adhesion = 0.025f;
+			def->liquid.adhesion = 0.05f;
 			def->liquid.tuning.adaptiveRatio = 1.0f;
 			break;
 
 		case lab_drop:
 			// Thicker than water, so the drop holds together and shows its tension
 			def->liquid.cohesion = 0.2f;
-			def->liquid.adhesion = 0.025f;
+			def->liquid.adhesion = 0.05f;
 			break;
 
 		default:
@@ -781,7 +781,7 @@ static b2FluidId CreateLayers( b2WorldId worldId, LabScene* scene, const LabDef*
 	syrup.density = 1.6f * def->liquid.density;
 	oil.cohesion = 0.1f;
 	syrup.cohesion = 0.1f;
-	oil.adhesion = syrup.adhesion = 0.025f;
+	oil.adhesion = syrup.adhesion = 0.05f;
 	oil.tuning.spawnSpacing = b2MakeOilDef().tuning.spawnSpacing;
 	syrup.viscosity = 4.0f;
 	b2LiquidId light = b2CreateLiquid( fluid, &oil );
@@ -909,7 +909,7 @@ static b2FluidId CreateHoney( b2WorldId worldId, LabScene* scene, const LabDef* 
 	// Viscosity here only damps neighbours closing in, not shear, so on its own it does not slow honey down. Grip on
 	// the ramp and high cohesion make it hold together as a dome, where water spreads and runs.
 	honey.cohesion = 0.2f;
-	honey.adhesion = 0.025f;
+	honey.adhesion = 0.05f;
 	honey.friction = 0.3f;
 	honey.viscosity = scene->control;
 	honey.tuning.spawnSpacing = b2MakeHoneyDef().tuning.spawnSpacing;
