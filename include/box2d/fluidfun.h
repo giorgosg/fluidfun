@@ -70,8 +70,9 @@ typedef struct b2LiquidTuning
 	/// How far apart a spawn lays its particles, in a triangular lattice, and an emitter its rows. In units of the
 	/// solver's lattice, particleSpacing / 1.125, so the default of 1.09 is 0.97 of particleSpacing. Liquid rests looser
 	/// than that when nothing weighs on it, at about 1.18, and tighter under its own weight, so the value that keeps a
-	/// pool's level depends on the liquid and its depth: water with adaptive sizes keeps it at 1.08 to 1.11, and with
-	/// uniform sizes wants about 1.07 at 1 m deep and 1.015 at 3 m. Tighter spawns rise as they settle and looser ones
+	/// pool's level depends on the liquid and its depth: water with adaptive sizes keeps it at 1.08 to 1.12, and with
+	/// uniform sizes wants about 1.07 at 1 m deep and 1.015 at 3 m. Cohesive liquids rest tighter, so the presets set
+	/// their own: oil and mercury 1.045, honey 0.99, slime 0.97. Tighter spawns rise as they settle and looser ones
 	/// sink. A spawn tighter than rest holds pressure that a free blob releases at once, and can tear open a void in its
 	/// middle, sooner the larger the blob. Read at each spawn, so a change applies to the next one. With adaptive sizes
 	/// merge partners are found out to just past this distance, so a spawn's even lattice can coarsen.

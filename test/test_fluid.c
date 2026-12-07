@@ -664,8 +664,10 @@ static int FluidSpawnAndRemove( void )
 	b2DestroyLiquid( waterId );
 	ENSURE( b2Fluid_GetParticleCount( fluidId ) == 0 );
 
-	// An emitter adds speed times mouth length times time, as area at rest, which is how far apart particles rest
-	float speed = 2.0f, mouth = 0.5f, restArea = 0.8660254f * def.particleSpacing * def.particleSpacing;
+	// An emitter adds speed times mouth length times time, laid as its liquid spawns, spawnSpacing of the solver's
+	// spacing apart
+	float oilSpacing = oil.tuning.spawnSpacing * def.particleSpacing / 1.125f;
+	float speed = 2.0f, mouth = 0.5f, restArea = 0.8660254f * oilSpacing * oilSpacing;
 	b2EmitterDef tapDef = b2DefaultEmitterDef();
 	tapDef.point1 = ( b2Pos ){ 10.0f, 0.0f };
 	tapDef.point2 = ( b2Pos ){ 10.0f + mouth, 0.0f };
