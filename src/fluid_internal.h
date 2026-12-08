@@ -1099,7 +1099,18 @@ bool b2fMakeRegionOutline( const b2FluidRegion* region, b2fOutline* outline );
 // A box between two corners, and a circle
 b2fOutline b2fMakeBoxOutline( b2Pos lower, b2Pos upper );
 b2fOutline b2fMakeCircleOutline( b2Pos center, float radius );
-bool b2fInsideOutline( const b2fOutline* outline, b2Pos p );
+// Whether a point inside the outline's bounds is inside its shape
+bool b2fInsideShape( const b2fOutline* outline, b2Pos p );
+// Whether a point is inside the outline, testing the shape only for points inside its bounds. A box is its bounds,
+// edges included. Inline, since the calls that pick particles test every particle, and most are outside the bounds.
+static inline bool b2fInsideOutline( const b2fOutline* s, b2Pos p )
+{
+	if ( p.x < s->minX || p.x > s->maxX || p.y < s->minY || p.y > s->maxY )
+	{
+		return false;
+	}
+	return s->type == b2_shapeTypeCount || b2fInsideShape( s, p );
+}
 // Whether a call that picks particles in a region takes particle i: one of that liquid, or of any for -1, whose centre
 // is inside the outline. The outline is a region, so filters play no part.
 static inline bool b2fPicks( const b2fFluid* f, int liquid, const b2fOutline* outline, int i )
