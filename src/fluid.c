@@ -560,6 +560,9 @@ void b2FreeFluid( b2fFluid* f )
 	b2Free( f->boxNeeded, boxes );
 	b2Free( f->boxDepth, boxes * sizeof( float ) );
 	b2Free( f->boxFlow, boxes * sizeof( float ) );
+	b2Array_Destroy( f->boxRank );
+	b2Array_Destroy( f->boxLines );
+	b2Array_Destroy( f->boxBounds );
 	b2Array_Destroy( f->partList );
 	b2Array_Destroy( f->partOf );
 	b2Array_Destroy( f->sizeNear );
