@@ -169,6 +169,28 @@ static inline uint32_t b2AtomicLoadU32Raw( uint32_t* a )
 #endif
 }
 
+static inline uint64_t b2AtomicLoadU64Raw( uint64_t* a )
+{
+#if defined( _MSC_VER ) && !defined( __clang__ )
+	return (uint64_t)__iso_volatile_load64( (volatile __int64*)a );
+#elif defined( __GNUC__ ) || defined( __clang__ )
+	return __atomic_load_n( a, __ATOMIC_RELAXED );
+#else
+#error "Unsupported platform"
+#endif
+}
+
+static inline void b2AtomicOrU64( uint64_t* a, uint64_t mask )
+{
+#if defined( _MSC_VER )
+	(void)_InterlockedOr64( (volatile __int64*)a, (__int64)mask );
+#elif defined( __GNUC__ ) || defined( __clang__ )
+	(void)__atomic_fetch_or( a, mask, __ATOMIC_RELAXED );
+#else
+#error "Unsupported platform"
+#endif
+}
+
 static inline uint32_t b2AtomicFetchOrU32( uint32_t* a, uint32_t mask )
 {
 #if defined( _MSC_VER )
