@@ -138,6 +138,24 @@ static inline bool Evaluated( const b2fFluid* f, int i, bool settle )
 	return settle || i < f->activeCount || f->inShell[i] != 0;
 }
 
+// For each kept column or row, the ranks a box of each level reaches from it, low then high: the depth levels, then the
+// flow box, then the box of the cells round it, so that the cells loop reads a box's bounds instead of working them out
+static void LineBounds( const int* rank, const int* lineOf, int lines, int extent, const int* sizes, int levels, int flowSize, int* bounds )
+{
+	int lineLevels = levels + 2;
+	for ( int k0 = 0; k0 < lines; ++k0 )
+	{
+		int x = lineOf[k0];
+		int* b = bounds + 2 * lineLevels * k0;
+		for ( int l = 0; l < lineLevels; ++l )
+		{
+			int k = l < levels ? sizes[l] : ( l == levels ? flowSize : 1 );
+			b[2 * l] = rank[x > k ? x - k : 0];
+			b[2 * l + 1] = rank[x + k + 1 < extent ? x + k + 1 : extent];
+		}
+	}
+}
+
 // Boxes count the particles of the liquids in counted, a bit per liquid, and give depths to those in measured, of the
 // particles in part. Returns false, measuring nothing, when part has no particles. Only the particles the pass sizes
 // (Evaluated) need depths: the boxes cover them and the reach of the largest box round them, and the depth of a cell
@@ -233,7 +251,70 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 	width = width > 2 ? width : 2;
 	height = height > 2 ? height : 2;
 	b2fCoord originX = minX, originY = minY;
-	int stride = width + 1, nodes = stride * ( height + 1 );
+
+	// The tables keep only the columns and rows of cells that hold liquid or that a sized particle reads. A box's sum
+	// changes only across those, so over the rest the tables would hold copies of their neighbours: in liquid spread
+	// thin, such as drops sprayed far apart, nearly all of them. A column's rank is how many kept columns come before
+	// it, so a box from column x0 up to x1 sums ranks x0 to x1 in the kept tables, and the same for rows.
+	b2fArray_ResizeGrow( f->boxRank, width + height + 2 );
+	int* rankX = f->boxRank.data;
+	int* rankY = rankX + width + 1;
+	memset( rankX, 0, (size_t)( width + height + 2 ) * sizeof( int ) );
+	FOR_RUN( list, first, last, i )
+	{
+		if ( Takes( f, i, part, near ) == false )
+		{
+			continue;
+		}
+		b2Pos p = f->pos[i];
+		bool counts = ( counted >> f->liquid[i] & 1u ) != 0 && ( all || ( minX <= p.x && p.x <= maxX && minY <= p.y && p.y <= maxY ) );
+		if ( counts )
+		{
+			rankX[(int)( (float)( p.x - originX ) / cell )] = 1;
+			rankY[(int)( (float)( p.y - originY ) / cell )] = 1;
+		}
+		if ( ( measured >> f->liquid[i] & 1u ) != 0 && Evaluated( f, i, settle ) )
+		{
+			int cx, cy;
+			ReadCell( p, originX, originY, cell, width, height, &cx, &cy, NULL, NULL );
+			rankX[cx] = rankX[cx + 1] = 1;
+			rankY[cy] = rankY[cy + 1] = 1;
+		}
+	}
+	int columns = 0, rows = 0;
+	for ( int x = 0; x < width; ++x )
+	{
+		int kept = rankX[x];
+		rankX[x] = columns;
+		columns += kept;
+	}
+	rankX[width] = columns;
+	for ( int y = 0; y < height; ++y )
+	{
+		int kept = rankY[y];
+		rankY[y] = rows;
+		rows += kept;
+	}
+	rankY[height] = rows;
+	b2fArray_ResizeGrow( f->boxLines, columns + rows );
+	int* columnOf = f->boxLines.data;
+	int* rowOf = columnOf + columns;
+	for ( int x = 0; x < width; ++x )
+	{
+		if ( rankX[x + 1] > rankX[x] )
+		{
+			columnOf[rankX[x]] = x;
+		}
+	}
+	for ( int y = 0; y < height; ++y )
+	{
+		if ( rankY[y + 1] > rankY[y] )
+		{
+			rowOf[rankY[y]] = y;
+		}
+	}
+
+	int stride = columns + 1, nodes = stride * ( rows + 1 );
 	if ( nodes > f->boxCapacity )
 	{
 		int old = f->boxCapacity, capacity = 2 * nodes;
@@ -277,7 +358,7 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 			continue;
 		}
 		int cx = (int)( (float)( p.x - originX ) / cell ), cy = (int)( (float)( p.y - originY ) / cell );
-		int c = ( cy + 1 ) * stride + cx + 1;
+		int c = ( rankY[cy] + 1 ) * stride + rankX[cx] + 1;
 		int l = f->liquid[i];
 		bool spawned = settle && ( f->coarsenLiquids >> l & 1u ) != 0 && f->id[i] >= f->coarsenFrom[l];
 		double m = f->fineArea * f->size[i] * f->size[i] * ( spawned ? spawnInverse[l] : inverse[l] );
@@ -305,7 +386,7 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 				continue;
 			}
 			int cx = (int)( (float)( p.x - originX ) / cell ), cy = (int)( (float)( p.y - originY ) / cell );
-			int c = ( cy + 1 ) * stride + cx + 1;
+			int c = ( rankY[cy] + 1 ) * stride + rankX[cx] + 1;
 			unsigned char seen = f->boxLiquid[c];
 			f->boxLiquid[c] = seen == 0xFF || seen == f->liquid[i] ? f->liquid[i] : 0xFE;
 		}
@@ -319,10 +400,10 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 	for ( int t = 0; t < ( multi ? 4 : 3 ); ++t )
 	{
 		double* table = tables[t];
-		for ( int y = 1; y <= height; ++y )
+		for ( int y = 1; y <= rows; ++y )
 		{
 			double row = 0.0;
-			for ( int x = 1; x <= width; ++x )
+			for ( int x = 1; x <= columns; ++x )
 			{
 				row += table[y * stride + x];
 				table[y * stride + x] = row + table[( y - 1 ) * stride + x];
@@ -338,9 +419,15 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 	}
 	int flowSize = (int)( B2F_FLOW_BOX * b2fLatticeSize( largest ) / cell + 0.5f );
 	flowSize = flowSize < 1 ? 1 : flowSize;
+	int lineLevels = levels + 2;
+	b2fArray_ResizeGrow( f->boxBounds, 2 * lineLevels * ( columns + rows ) );
+	int* boundsX = f->boxBounds.data;
+	int* boundsY = boundsX + 2 * lineLevels * columns;
+	LineBounds( rankX, columnOf, columns, width, sizes, levels, flowSize, boundsX );
+	LineBounds( rankY, rowOf, rows, height, sizes, levels, flowSize, boundsY );
 
-	// The cells the sized particles read, below
-	memset( f->boxNeeded, 0, (size_t)( width * height ) );
+	// The cells the sized particles read, below, by kept column and row
+	memset( f->boxNeeded, 0, (size_t)( columns * rows ) );
 	FOR_RUN( list, first, last, i )
 	{
 		if ( ( measured >> f->liquid[i] & 1u ) == 0 || Takes( f, i, part, near ) == false || Evaluated( f, i, settle ) == false )
@@ -349,18 +436,18 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 		}
 		int cx, cy;
 		ReadCell( f->pos[i], originX, originY, cell, width, height, &cx, &cy, NULL, NULL );
-		int c = cy * width + cx;
-		f->boxNeeded[c] = f->boxNeeded[c + 1] = f->boxNeeded[c + width] = f->boxNeeded[c + width + 1] = 1;
+		int c = rankY[cy] * columns + rankX[cx];
+		f->boxNeeded[c] = f->boxNeeded[c + 1] = f->boxNeeded[c + columns] = f->boxNeeded[c + columns + 1] = 1;
 	}
 
 	// A cell's mass when full: a lattice at particleSpacing, which mass over packing makes liquid at rest
 	double fullMass = f->fineArea / ( 0.8660254 * fineSize * fineSize ) * cell * cell;
 	double full = f->def.adaptiveFullBox;
-	for ( int y = 0; y < height; ++y )
+	for ( int r = 0; r < rows; ++r )
 	{
-		for ( int x = 0; x < width; ++x )
+		for ( int k0 = 0; k0 < columns; ++k0 )
 		{
-			int c = y * width + x;
+			int c = r * columns + k0;
 			f->boxDepth[c] = 0.0f;
 			f->boxFlow[c] = 0.0f;
 			if ( f->boxNeeded[c] == 0 )
@@ -369,8 +456,10 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 			}
 
 			// Particles read the four nearest cells, so nothing further from liquid than that is ever asked
-			int ax = x > 0 ? x - 1 : 0, ay = y > 0 ? y - 1 : 0, bx = x + 2 < width ? x + 2 : width, by = y + 2 < height ? y + 2 : height;
-			if ( BoxSum( f->boxMass, stride, ax, ay, bx, by ) <= 0.0 )
+			const int* bx = boundsX + 2 * lineLevels * k0;
+			const int* by = boundsY + 2 * lineLevels * r;
+			int round = 2 * ( levels + 1 );
+			if ( BoxSum( f->boxMass, stride, bx[round], by[round], bx[round + 1], by[round + 1] ) <= 0.0 )
 			{
 				continue;
 			}
@@ -385,8 +474,7 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 			{
 				int k = sizes[l];
 				float half = ( (float)k + 0.5f ) * cell;
-				int x0 = x > k ? x - k : 0, y0 = y > k ? y - k : 0;
-				int x1 = x + k + 1 < width ? x + k + 1 : width, y1 = y + k + 1 < height ? y + k + 1 : height;
+				int x0 = bx[2 * l], y0 = by[2 * l], x1 = bx[2 * l + 1], y1 = by[2 * l + 1];
 				double area = (double)( ( 2 * k + 1 ) * ( 2 * k + 1 ) );
 				double fill = BoxSum( f->boxMass, stride, x0, y0, x1, y1 ) / ( area * fullMass );
 
@@ -416,9 +504,7 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 
 			if ( wantFlow )
 			{
-				int k = flowSize;
-				int x0 = x > k ? x - k : 0, y0 = y > k ? y - k : 0;
-				int x1 = x + k + 1 < width ? x + k + 1 : width, y1 = y + k + 1 < height ? y + k + 1 : height;
+				int x0 = bx[2 * levels], y0 = by[2 * levels], x1 = bx[2 * levels + 1], y1 = by[2 * levels + 1];
 				double mass = BoxSum( f->boxMass, stride, x0, y0, x1, y1 );
 				if ( mass > 0.0 )
 				{
@@ -429,7 +515,8 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 		}
 	}
 
-	// Blended between cells, so a target does not step as a particle crosses one
+	// Blended between cells, so a target does not step as a particle crosses one. The four cells a particle reads
+	// are kept, and next to each other in the kept tables.
 	FOR_RUN( list, first, last, i )
 	{
 		if ( ( measured >> f->liquid[i] & 1u ) == 0 || Takes( f, i, part, near ) == false || Evaluated( f, i, settle ) == false )
@@ -439,10 +526,10 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 		int cx, cy;
 		float fx, fy;
 		ReadCell( f->pos[i], originX, originY, cell, width, height, &cx, &cy, &fx, &fy );
-		int c = cy * width + cx;
+		int c = rankY[cy] * columns + rankX[cx];
 		float a = ( 1.0f - fx ) * ( 1.0f - fy ), b = fx * ( 1.0f - fy ), e = ( 1.0f - fx ) * fy, d = fx * fy;
-		depth[i] = a * f->boxDepth[c] + b * f->boxDepth[c + 1] + e * f->boxDepth[c + width] + d * f->boxDepth[c + width + 1];
-		flow[i] = a * f->boxFlow[c] + b * f->boxFlow[c + 1] + e * f->boxFlow[c + width] + d * f->boxFlow[c + width + 1];
+		depth[i] = a * f->boxDepth[c] + b * f->boxDepth[c + 1] + e * f->boxDepth[c + columns] + d * f->boxDepth[c + columns + 1];
+		flow[i] = a * f->boxFlow[c] + b * f->boxFlow[c + 1] + e * f->boxFlow[c + columns] + d * f->boxFlow[c + columns + 1];
 	}
 	return true;
 }

@@ -802,6 +802,12 @@ struct b2fFluid
 	unsigned char *boxLiquid, *boxNeeded;
 	float *boxDepth, *boxFlow;
 	int boxCapacity;
+	// The tables keep only the columns and rows of cells with liquid or read: each column's and row's rank among those
+	// kept, and the column and row each kept one is
+	b2Array( int ) boxRank;
+	b2Array( int ) boxLines;
+	// The ranks each box reaches from each kept column and row, by level
+	b2Array( int ) boxBounds;
 	// Liquid in parts far apart is measured a part at a time (fluid_adapt.c): the axes that find the parts, the particles
 	// of each part in turn, and where each part's run starts in that list
 	b2fAxis partAxes[2];
