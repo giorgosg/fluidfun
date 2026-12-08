@@ -1107,6 +1107,7 @@ void b2PrepareFluid( b2fFluid* f, float timeStep, int subStepCount )
 {
 	uint64_t ticks = b2GetTicks();
 	memset( &f->profile, 0, sizeof( f->profile ) );
+	f->stepSubStepCount = subStepCount;
 
 	// The last substep's push on the bodies, which the last step left for Box2D to take before it integrates again
 	b2fApplyPending( f );
@@ -1153,7 +1154,7 @@ void b2FinishFluid( b2fFluid* f )
 	uint64_t ticks = b2GetTicks();
 	if ( b2fAdaptSizes( f ) )
 	{
-		f->profile.sizes = b2GetMilliseconds( ticks );
+		f->profile.sizes = b2GetMilliseconds( ticks ) + f->targetsTime;
 		f->profile.sizeChanges = f->sizeChanges;
 		f->profile.measure = f->measureTime;
 	}
@@ -1259,6 +1260,12 @@ void b2FluidSubStep( b2SubStepContext* context, int subStepIndex, float h, b2fFl
 	b2fCollide( f, context );
 	b2fUpdateVelocities( f, context );
 	f->profile.collide += b2GetMillisecondsAndReset( &ticks ) - ( f->profile.sleep - sleepBefore );
+
+	// The size pass's first half, on the workers, once the last substep has moved the particles
+	if ( f->stepSubSteps == f->stepSubStepCount )
+	{
+		b2fSizeTargets( f, context );
+	}
 	float time = b2GetMilliseconds( start );
 	f->profile.total += time;
 	f->subStepTime += time;
