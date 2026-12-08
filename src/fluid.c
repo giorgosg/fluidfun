@@ -562,6 +562,11 @@ void b2FreeFluid( b2fFluid* f )
 	b2Free( f->boxFlow, boxes * sizeof( float ) );
 	b2Array_Destroy( f->partList );
 	b2Array_Destroy( f->partOf );
+	b2Array_Destroy( f->sizeNear );
+	b2Array_Destroy( f->graders );
+	b2Array_Destroy( f->gradeNear );
+	b2Array_Destroy( f->gradeStart );
+	b2Array_Destroy( f->gradeList );
 	b2Array_Destroy( f->partStart );
 	b2Array_Destroy( f->gridChunks );
 	b2Array_Destroy( f->gridRows );
