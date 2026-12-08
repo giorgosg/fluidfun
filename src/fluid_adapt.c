@@ -544,6 +544,147 @@ typedef struct b2fLiquidSizes
 	float baseMass, ratio, reach, fastSpeed, tolerance, limit, rate, partnerReach;
 } b2fLiquidSizes;
 
+// The shapes of the bodies that grade, binned into squares over the particles the size pass sizes, so that a particle
+// tests only the shapes that can come within its distance of it (ChangeSizes). A shape is listed in every square where
+// its bounds, grown by the largest distance of the square's particles, reach the square. About four squares a shape
+// that grades, and no more than one for every 16 particles, so the listing never costs more than the particles' tests
+// it saves. The lists are the fluid's, kept from step to step.
+typedef struct b2fGradeBins
+{
+	b2fCoord x, y;	 // lower corner
+	float inverse;	 // one over a square's side
+	int width, height;
+	int count;		 // squares, 0 when no shape grades
+	int* graders;	 // the shapes that grade
+	b2fFloat* squareNear;
+	int* start;		 // where each square's list starts in shapes, count + 1 of them
+	int* shapes;
+} b2fGradeBins;
+
+static inline int GradeColumn( const b2fGradeBins* bins, b2fCoord x )
+{
+	float u = (float)( x - bins->x ) * bins->inverse;
+	return u < 0.0f ? 0 : ( u >= (float)( bins->width - 1 ) ? bins->width - 1 : (int)u );
+}
+
+static inline int GradeRow( const b2fGradeBins* bins, b2fCoord y )
+{
+	float v = (float)( y - bins->y ) * bins->inverse;
+	return v < 0.0f ? 0 : ( v >= (float)( bins->height - 1 ) ? bins->height - 1 : (int)v );
+}
+
+static inline int SquareOfGrader( const b2fGradeBins* bins, b2Pos p )
+{
+	return GradeRow( bins, p.y ) * bins->width + GradeColumn( bins, p.x );
+}
+
+// Lists, or with list false counts into start, the squares each shape that grades reaches. Columns and rows come from
+// the same rounding as the particles' squares, so every particle within a shape's grown bounds is in a square that lists
+// it.
+static int ListGraders( const b2fFluid* f, b2fGradeBins* bins, int graderCount, float largest, bool list )
+{
+	int total = 0;
+	for ( int g = 0; g < graderCount; ++g )
+	{
+		const b2fShape* shape = f->shapes.data + bins->graders[g];
+		int x0 = GradeColumn( bins, shape->minX - largest ), x1 = GradeColumn( bins, shape->maxX + largest );
+		int y0 = GradeRow( bins, shape->minY - largest ), y1 = GradeRow( bins, shape->maxY + largest );
+		for ( int y = y0; y <= y1; ++y )
+		{
+			for ( int x = x0; x <= x1; ++x )
+			{
+				int q = y * bins->width + x;
+				float d = bins->squareNear[q];
+				if ( d < 0.0f || x < GradeColumn( bins, shape->minX - d ) || x > GradeColumn( bins, shape->maxX + d ) ||
+					 y < GradeRow( bins, shape->minY - d ) || y > GradeRow( bins, shape->maxY + d ) )
+				{
+					continue;
+				}
+				if ( list )
+				{
+					bins->shapes[bins->start[q]++] = bins->graders[g];
+				}
+				else
+				{
+					bins->start[q + 1] += 1;
+				}
+				total += 1;
+			}
+		}
+	}
+	return total;
+}
+
+// Bins the shapes of the bodies that grade over the particles with a distance in nearOf, within bounds
+static void BinGraders( b2fFluid* f, const float* nearOf, const b2fBox* bounds, bool anySized, b2fGradeBins* bins )
+{
+	*bins = ( b2fGradeBins ){ 0 };
+	b2fArray_ResizeGrow( f->graders, f->shapes.count );
+	bins->graders = f->graders.data;
+	int graderCount = 0;
+	for ( int si = 0; si < f->shapes.count && anySized; ++si )
+	{
+		if ( f->bodies.data[f->shapes.data[si].bodyIndex].grades )
+		{
+			bins->graders[graderCount++] = si;
+		}
+	}
+	if ( graderCount == 0 )
+	{
+		return;
+	}
+
+	int n = f->count, wanted = 4 * graderCount < n / 16 ? 4 * graderCount : n / 16;
+	wanted = wanted > 1 ? wanted : 1;
+	float w = (float)( bounds->maxX - bounds->minX ), h = (float)( bounds->maxY - bounds->minY );
+	float side = sqrtf( w * h / (float)wanted ), least = ( w > h ? w : h ) / (float)wanted;
+	side = side > least ? side : least;
+	side = side > f->spacing ? side : f->spacing;
+	bins->x = bounds->minX;
+	bins->y = bounds->minY;
+	bins->inverse = 1.0f / side;
+	bins->width = (int)( w * bins->inverse ) + 1;
+	bins->height = (int)( h * bins->inverse ) + 1;
+	int squares = bins->width * bins->height;
+	bins->count = squares;
+
+	b2fArray_ResizeGrow( f->gradeNear, squares );
+	bins->squareNear = f->gradeNear.data;
+	for ( int q = 0; q < squares; ++q )
+	{
+		bins->squareNear[q] = -1.0f;
+	}
+	float largest = 0.0f;
+	for ( int i = 0; i < n; ++i )
+	{
+		float near = nearOf[i];
+		if ( near < 0.0f )
+		{
+			continue;
+		}
+		int q = SquareOfGrader( bins, f->pos[i] );
+		bins->squareNear[q] = bins->squareNear[q] > near ? bins->squareNear[q] : near;
+		largest = largest > near ? largest : near;
+	}
+
+	b2fArray_ResizeGrow( f->gradeStart, squares + 1 );
+	bins->start = f->gradeStart.data;
+	memset( bins->start, 0, (size_t)( squares + 1 ) * sizeof( int ) );
+	int total = ListGraders( f, bins, graderCount, largest, false );
+	for ( int q = 0; q < squares; ++q )
+	{
+		bins->start[q + 1] += bins->start[q];
+	}
+	b2fArray_ResizeGrow( f->gradeList, total );
+	bins->shapes = f->gradeList.data;
+	ListGraders( f, bins, graderCount, largest, true );
+	for ( int q = squares; q > 0; --q )
+	{
+		bins->start[q] = bins->start[q - 1];
+	}
+	bins->start[0] = 0;
+}
+
 // Runs at the end of a step, or before one when settling, on one thread, in particle order, so that the result does not
 // depend on worker count. It reads the grid of the sort just before it. Sizes change by as much as elapsed seconds
 // allow. Settling, they change as far as one pass can, and only for the particles waiting since their spawn; the rest
@@ -648,6 +789,12 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 
 	float memoryDecay = powf( 0.5f, elapsed / B2F_SPEED_MEMORY );
 
+	// First the size each particle's depth asks for, and how near a body must come to make it finer: about the depth
+	// itself, so up to the liquid's reach. Particles that keep their sizes get a negative distance.
+	b2fArray_ResizeGrow( f->sizeNear, n );
+	float* nearOf = f->sizeNear.data;
+	b2fBox bounds = { 0.0f, 0.0f, 0.0f, 0.0f };
+	bool anySized = false;
 	for ( int i = 0; i < n; ++i )
 	{
 		const b2fLiquidSizes* liquid = sizes + f->liquid[i];
@@ -658,6 +805,7 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			f->adaptMass[i] = f->adaptTarget[i] = fineArea * s * s;
 			f->adaptUsed[i] = 0;
 			f->adaptClass[i] = b2f_good;
+			nearOf[i] = -1.0f;
 			// Asleep out of reach of awake liquid, the flow round it is none, so its memory of speed fades
 			if ( settle == false && liquid->fastSpeed > 0.0f )
 			{
@@ -666,24 +814,51 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			continue;
 		}
 
-		float baseMass = liquid->baseMass, fastSpeed = liquid->fastSpeed, limit = liquid->limit, tolerance = liquid->tolerance;
 		float t = f->adaptDepth[i] / liquid->reach;
 		t = t < 1.0f ? t : 1.0f;
-		float target = fineArea + ( baseMass - fineArea ) * t;
+		float target = fineArea + ( liquid->baseMass - fineArea ) * t;
 
 		// Around a moving body in the liquid, size grows in a line with distance from it instead, at the rate that
 		// reaches the coarsest size at the reach. A body within this distance of the particle makes it finer than its
 		// depth asks.
 		float slope = ( liquid->ratio - 1.0f ) / liquid->reach;
-		float near = slope > 0.0f ? ( sqrtf( target / fineArea ) - 1.0f ) / slope : 0.0f;
+		f->adaptTarget[i] = target;
+		nearOf[i] = slope > 0.0f ? ( sqrtf( target / fineArea ) - 1.0f ) / slope : 0.0f;
+		b2Pos p = f->pos[i];
+		if ( anySized == false )
+		{
+			bounds = ( b2fBox ){ p.x, p.y, p.x, p.y };
+			anySized = true;
+		}
+		bounds.minX = bounds.minX < p.x ? bounds.minX : p.x;
+		bounds.maxX = bounds.maxX > p.x ? bounds.maxX : p.x;
+		bounds.minY = bounds.minY < p.y ? bounds.minY : p.y;
+		bounds.maxY = bounds.maxY > p.y ? bounds.maxY : p.y;
+	}
+
+	b2fGradeBins bins;
+	BinGraders( f, nearOf, &bounds, anySized, &bins );
+
+	for ( int i = 0; i < n; ++i )
+	{
+		float near = nearOf[i];
+		if ( near < 0.0f )
+		{
+			continue;
+		}
+		const b2fLiquidSizes* liquid = sizes + f->liquid[i];
+		float fastSpeed = liquid->fastSpeed, limit = liquid->limit, tolerance = liquid->tolerance;
+		float target = f->adaptTarget[i];
+		float slope = ( liquid->ratio - 1.0f ) / liquid->reach;
 		b2Pos p = f->pos[i];
 		bool filtered = f->shapesFiltered;
-		for ( int si = 0; si < f->shapes.count; ++si )
+		int square = bins.count > 0 ? SquareOfGrader( &bins, p ) : 0;
+		for ( int k = bins.count > 0 ? bins.start[square] : 0, last = bins.count > 0 ? bins.start[square + 1] : 0; k < last; ++k )
 		{
-			const b2fShape* shape = f->shapes.data + si;
+			const b2fShape* shape = f->shapes.data + bins.shapes[k];
 			const b2fBody* body = f->bodies.data + shape->bodyIndex;
 			// A body the liquid passes through is not there for it
-			if ( ( filtered && ( shape->liquids >> f->liquid[i] & 1u ) == 0 ) || body->grades == false || p.x < shape->minX - near || p.x > shape->maxX + near || p.y < shape->minY - near || p.y > shape->maxY + near )
+			if ( ( filtered && ( shape->liquids >> f->liquid[i] & 1u ) == 0 ) || p.x < shape->minX - near || p.x > shape->maxX + near || p.y < shape->minY - near || p.y > shape->maxY + near )
 			{
 				continue;
 			}

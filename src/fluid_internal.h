@@ -808,6 +808,14 @@ struct b2fFluid
 	b2Array( int ) partList;
 	b2Array( int ) partStart;
 	b2Array( int ) partOf;
+	// Scratch for the size pass (fluid_adapt.c): how near a body must come to each particle to make it finer, and the
+	// shapes that grade binned into squares, b2fGradeBins: the shapes, each square's largest distance, where each
+	// square's list starts and the lists
+	b2Array( b2fFloat ) sizeNear;
+	b2Array( int ) graders;
+	b2Array( b2fFloat ) gradeNear;
+	b2Array( int ) gradeStart;
+	b2Array( int ) gradeList;
 	// Scratch for building a grid on every worker (fluid_grid.c): each chunk's bounds and largest size, how many of
 	// each chunk's particles are in each row of blocks, and with several chunks each particle's row and the particles
 	// in row order, and the largest size in each row
