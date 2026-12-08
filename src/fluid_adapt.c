@@ -156,13 +156,141 @@ static void LineBounds( const int* rank, const int* lineOf, int lines, int exten
 	}
 }
 
+// What the workers read to work out the depths of the cells the sized particles read, and to blend them for the
+// particles (BoxMeasure)
+typedef struct b2fBoxPass
+{
+	b2fFluid* f;
+	float *depth, *flow;
+	const int *rankX, *rankY, *list, *boundsX, *boundsY;
+	const b2fBox* near;
+	b2fCoord originX, originY;
+	float cell;
+	double fullMass, full;
+	uint32_t measured;
+	int width, height, columns, stride, levels, flowSize, first, part;
+	int sizes[B2F_BOX_LEVELS];
+	bool multi, wantFlow, settle;
+} b2fBoxPass;
+
+// Depth, and flow, for the cells of kept rows start to end that a sized particle reads
+static void BoxRowTask( int start, int end, int worker, void* context )
+{
+	B2_UNUSED( worker );
+	const b2fBoxPass* pass = context;
+	b2fFluid* f = pass->f;
+	const int *boundsX = pass->boundsX, *boundsY = pass->boundsY;
+	int columns = pass->columns, stride = pass->stride, levels = pass->levels, lineLevels = levels + 2;
+	const int* sizes = pass->sizes;
+	float cell = pass->cell;
+	double fullMass = pass->fullMass, full = pass->full;
+	bool multi = pass->multi;
+	for ( int r = start; r < end; ++r )
+	{
+		for ( int k0 = 0; k0 < columns; ++k0 )
+		{
+			int c = r * columns + k0;
+			f->boxDepth[c] = 0.0f;
+			f->boxFlow[c] = 0.0f;
+			if ( f->boxNeeded[c] == 0 )
+			{
+				continue;
+			}
+
+			// Particles read the four nearest cells, so nothing further from liquid than that is ever asked
+			const int* bx = boundsX + 2 * lineLevels * k0;
+			const int* by = boundsY + 2 * lineLevels * r;
+			int round = 2 * ( levels + 1 );
+			if ( BoxSum( f->boxMass, stride, bx[round], by[round], bx[round + 1], by[round + 1] ) <= 0.0 )
+			{
+				continue;
+			}
+
+			// Depth is where the fill crosses full, found between the first full box and the one before it, so it
+			// moves smoothly instead of stepping from one box size to the next. Below the smallest box it runs to
+			// zero at half full, which is a box sitting on the surface.
+			float best = 0.0f, lastHalf = 0.0f;
+			double lastFill = 0.0;
+			bool found = false;
+			for ( int l = 0; l < levels; ++l )
+			{
+				int k = sizes[l];
+				float half = ( (float)k + 0.5f ) * cell;
+				int x0 = bx[2 * l], y0 = by[2 * l], x1 = bx[2 * l + 1], y1 = by[2 * l + 1];
+				double area = (double)( ( 2 * k + 1 ) * ( 2 * k + 1 ) );
+				double fill = BoxSum( f->boxMass, stride, x0, y0, x1, y1 ) / ( area * fullMass );
+
+				// Boxes do not reach across an interface, since coarse particles along one hold its shape: cohesion
+				// moves particles in proportion to their size, gravity does not
+				if ( multi )
+				{
+					fill -= BoxSum( f->boxMixed, stride, x0, y0, x1, y1 ) * B2F_INTERFACE_FILL / (double)( 2 * k + 1 );
+				}
+				if ( fill >= full )
+				{
+					best = l == 0 ? half : half + ( lastHalf - half ) * (float)( ( fill - full ) / ( fill - lastFill ) );
+					found = true;
+					break;
+				}
+				lastHalf = half;
+				lastFill = fill;
+			}
+			if ( found == false && levels > 0 )
+			{
+				double room = full - B2F_SURFACE_FILL;
+				double t = ( lastFill - B2F_SURFACE_FILL ) / ( room > 0.01 ? room : 0.01 );
+				t = t < 0.0 ? 0.0 : ( t > 1.0 ? 1.0 : t );
+				best = lastHalf * (float)t;
+			}
+			f->boxDepth[c] = best;
+
+			if ( pass->wantFlow )
+			{
+				int x0 = bx[2 * levels], y0 = by[2 * levels], x1 = bx[2 * levels + 1], y1 = by[2 * levels + 1];
+				double mass = BoxSum( f->boxMass, stride, x0, y0, x1, y1 );
+				if ( mass > 0.0 )
+				{
+					double px = BoxSum( f->boxPx, stride, x0, y0, x1, y1 ), py = BoxSum( f->boxPy, stride, x0, y0, x1, y1 );
+					f->boxFlow[c] = (float)( sqrt( px * px + py * py ) / mass );
+				}
+			}
+		}
+	}
+}
+
+// Depths blended between cells for particles first + start to first + end of the run, so a target does not step as a
+// particle crosses one. The four cells a particle reads are kept, and next to each other in the kept tables.
+static void BlendTask( int start, int end, int worker, void* context )
+{
+	B2_UNUSED( worker );
+	const b2fBoxPass* pass = context;
+	b2fFluid* f = pass->f;
+	int columns = pass->columns;
+	for ( int k = pass->first + start; k < pass->first + end; ++k )
+	{
+		int i = pass->list != NULL ? pass->list[k] : k;
+		if ( ( pass->measured >> f->liquid[i] & 1u ) == 0 || Takes( f, i, pass->part, pass->near ) == false ||
+			 Evaluated( f, i, pass->settle ) == false )
+		{
+			continue;
+		}
+		int cx, cy;
+		float fx, fy;
+		ReadCell( f->pos[i], pass->originX, pass->originY, pass->cell, pass->width, pass->height, &cx, &cy, &fx, &fy );
+		int c = pass->rankY[cy] * columns + pass->rankX[cx];
+		float a = ( 1.0f - fx ) * ( 1.0f - fy ), b = fx * ( 1.0f - fy ), e = ( 1.0f - fx ) * fy, d = fx * fy;
+		pass->depth[i] = a * f->boxDepth[c] + b * f->boxDepth[c + 1] + e * f->boxDepth[c + columns] + d * f->boxDepth[c + columns + 1];
+		pass->flow[i] = a * f->boxFlow[c] + b * f->boxFlow[c + 1] + e * f->boxFlow[c + columns] + d * f->boxFlow[c + columns + 1];
+	}
+}
+
 // Boxes count the particles of the liquids in counted, a bit per liquid, and give depths to those in measured, of the
 // particles in part. Returns false, measuring nothing, when part has no particles. Only the particles the pass sizes
 // (Evaluated) need depths: the boxes cover them and the reach of the largest box round them, and the depth of a cell
 // is worked out only where one of them reads it. While a spawn's sizes settle, before
 // it moves, its particles stand on the spawn lattice and count as liquid at rest, so it takes the sizes it keeps once
 // it has loosened or tightened to rest: counted by area, water would read over-full there and honey short.
-static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, bool wantFlow,
+static bool BoxMeasure( b2fFluid* f, b2SubStepContext* context, float* depth, float* flow, float reach, bool wantFlow,
 						uint32_t counted, uint32_t measured, int part, const b2fBox* near, const int* list, int first,
 						int last, bool settle )
 {
@@ -441,96 +569,37 @@ static bool BoxMeasure( b2fFluid* f, float* depth, float* flow, float reach, boo
 	}
 
 	// A cell's mass when full: a lattice at particleSpacing, which mass over packing makes liquid at rest
-	double fullMass = f->fineArea / ( 0.8660254 * fineSize * fineSize ) * cell * cell;
-	double full = f->def.adaptiveFullBox;
-	for ( int r = 0; r < rows; ++r )
-	{
-		for ( int k0 = 0; k0 < columns; ++k0 )
-		{
-			int c = r * columns + k0;
-			f->boxDepth[c] = 0.0f;
-			f->boxFlow[c] = 0.0f;
-			if ( f->boxNeeded[c] == 0 )
-			{
-				continue;
-			}
-
-			// Particles read the four nearest cells, so nothing further from liquid than that is ever asked
-			const int* bx = boundsX + 2 * lineLevels * k0;
-			const int* by = boundsY + 2 * lineLevels * r;
-			int round = 2 * ( levels + 1 );
-			if ( BoxSum( f->boxMass, stride, bx[round], by[round], bx[round + 1], by[round + 1] ) <= 0.0 )
-			{
-				continue;
-			}
-
-			// Depth is where the fill crosses full, found between the first full box and the one before it, so it
-			// moves smoothly instead of stepping from one box size to the next. Below the smallest box it runs to
-			// zero at half full, which is a box sitting on the surface.
-			float best = 0.0f, lastHalf = 0.0f;
-			double lastFill = 0.0;
-			bool found = false;
-			for ( int l = 0; l < levels; ++l )
-			{
-				int k = sizes[l];
-				float half = ( (float)k + 0.5f ) * cell;
-				int x0 = bx[2 * l], y0 = by[2 * l], x1 = bx[2 * l + 1], y1 = by[2 * l + 1];
-				double area = (double)( ( 2 * k + 1 ) * ( 2 * k + 1 ) );
-				double fill = BoxSum( f->boxMass, stride, x0, y0, x1, y1 ) / ( area * fullMass );
-
-				// Boxes do not reach across an interface, since coarse particles along one hold its shape: cohesion
-				// moves particles in proportion to their size, gravity does not
-				if ( multi )
-				{
-					fill -= BoxSum( f->boxMixed, stride, x0, y0, x1, y1 ) * B2F_INTERFACE_FILL / (double)( 2 * k + 1 );
-				}
-				if ( fill >= full )
-				{
-					best = l == 0 ? half : half + ( lastHalf - half ) * (float)( ( fill - full ) / ( fill - lastFill ) );
-					found = true;
-					break;
-				}
-				lastHalf = half;
-				lastFill = fill;
-			}
-			if ( found == false && levels > 0 )
-			{
-				double room = full - B2F_SURFACE_FILL;
-				double t = ( lastFill - B2F_SURFACE_FILL ) / ( room > 0.01 ? room : 0.01 );
-				t = t < 0.0 ? 0.0 : ( t > 1.0 ? 1.0 : t );
-				best = lastHalf * (float)t;
-			}
-			f->boxDepth[c] = best;
-
-			if ( wantFlow )
-			{
-				int x0 = bx[2 * levels], y0 = by[2 * levels], x1 = bx[2 * levels + 1], y1 = by[2 * levels + 1];
-				double mass = BoxSum( f->boxMass, stride, x0, y0, x1, y1 );
-				if ( mass > 0.0 )
-				{
-					double px = BoxSum( f->boxPx, stride, x0, y0, x1, y1 ), py = BoxSum( f->boxPy, stride, x0, y0, x1, y1 );
-					f->boxFlow[c] = (float)( sqrt( px * px + py * py ) / mass );
-				}
-			}
-		}
-	}
-
-	// Blended between cells, so a target does not step as a particle crosses one. The four cells a particle reads
-	// are kept, and next to each other in the kept tables.
-	FOR_RUN( list, first, last, i )
-	{
-		if ( ( measured >> f->liquid[i] & 1u ) == 0 || Takes( f, i, part, near ) == false || Evaluated( f, i, settle ) == false )
-		{
-			continue;
-		}
-		int cx, cy;
-		float fx, fy;
-		ReadCell( f->pos[i], originX, originY, cell, width, height, &cx, &cy, &fx, &fy );
-		int c = rankY[cy] * columns + rankX[cx];
-		float a = ( 1.0f - fx ) * ( 1.0f - fy ), b = fx * ( 1.0f - fy ), e = ( 1.0f - fx ) * fy, d = fx * fy;
-		depth[i] = a * f->boxDepth[c] + b * f->boxDepth[c + 1] + e * f->boxDepth[c + columns] + d * f->boxDepth[c + columns + 1];
-		flow[i] = a * f->boxFlow[c] + b * f->boxFlow[c + 1] + e * f->boxFlow[c + columns] + d * f->boxFlow[c + columns + 1];
-	}
+	b2fBoxPass pass = {
+		.f = f,
+		.depth = depth,
+		.flow = flow,
+		.rankX = rankX,
+		.rankY = rankY,
+		.boundsX = boundsX,
+		.boundsY = boundsY,
+		.list = list,
+		.near = near,
+		.originX = originX,
+		.originY = originY,
+		.cell = cell,
+		.fullMass = f->fineArea / ( 0.8660254 * fineSize * fineSize ) * cell * cell,
+		.full = f->def.adaptiveFullBox,
+		.measured = measured,
+		.width = width,
+		.height = height,
+		.columns = columns,
+		.stride = stride,
+		.levels = levels,
+		.flowSize = flowSize,
+		.first = first,
+		.part = part,
+		.multi = multi,
+		.wantFlow = wantFlow,
+		.settle = settle,
+	};
+	memcpy( pass.sizes, sizes, sizeof( sizes ) );
+	b2SubStep_ParallelFor( context, BoxRowTask, rows, 4, &pass );
+	b2SubStep_ParallelFor( context, BlendTask, last - first, 512, &pass );
 	return true;
 }
 
@@ -595,14 +664,14 @@ static int FindParts( b2fFluid* f, float reach )
 // bulk count only each other, so a stray drop reads as a drop, and a pool far away as a pool, with cells as coarse as
 // the spread of everything outside the bulk takes. Otherwise liquid in parts far apart is measured a part at a time
 // (FindParts).
-static void MeasureDepth( b2fFluid* f, float reach, bool wantFlow, uint32_t counted, uint32_t measured, bool settle )
+static void MeasureDepth( b2fFluid* f, b2SubStepContext* context, float reach, bool wantFlow, uint32_t counted, uint32_t measured, bool settle )
 {
 	if ( f->activeCount == 0 || f->grid.bulkOnly == false )
 	{
 		int parts = FindParts( f, reach );
 		if ( parts == 1 )
 		{
-			BoxMeasure( f, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_allParticles, NULL,
+			BoxMeasure( f, context, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_allParticles, NULL,
 						NULL, 0, f->count, settle );
 			return;
 		}
@@ -610,7 +679,7 @@ static void MeasureDepth( b2fFluid* f, float reach, bool wantFlow, uint32_t coun
 		{
 			if ( f->partStart.data[p] < f->partStart.data[p + 1] )
 			{
-				BoxMeasure( f, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_allParticles,
+				BoxMeasure( f, context, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_allParticles,
 							NULL, f->partList.data, f->partStart.data[p], f->partStart.data[p + 1], settle );
 			}
 		}
@@ -619,9 +688,9 @@ static void MeasureDepth( b2fFluid* f, float reach, bool wantFlow, uint32_t coun
 
 	float margin = (float)f->grid.border * f->grid.cell;
 	b2fBox near = { f->grid.bulk.minX - margin, f->grid.bulk.minY - margin, f->grid.bulk.maxX + margin, f->grid.bulk.maxY + margin };
-	BoxMeasure( f, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_nearBulk, &near, NULL, 0,
+	BoxMeasure( f, context, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_nearBulk, &near, NULL, 0,
 				f->count, settle );
-	BoxMeasure( f, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_awayFromBulk, &near,
+	BoxMeasure( f, context, f->adaptDepth, f->adaptFlow, reach, wantFlow, counted, measured, b2f_awayFromBulk, &near,
 				NULL, 0, f->count, settle );
 }
 
@@ -772,22 +841,90 @@ static void BinGraders( b2fFluid* f, const float* nearOf, const b2fBox* bounds, 
 	bins->start[0] = 0;
 }
 
-// Runs at the end of a step, or before one when settling, on one thread, in particle order, so that the result does not
-// depend on worker count. It reads the grid of the sort just before it. Sizes change by as much as elapsed seconds
-// allow. Settling, they change as far as one pass can, and only for the particles waiting since their spawn; the rest
-// stand still and take no part.
-static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
+// What the workers read to work out the particles' targets and classes (SizeTargets)
+typedef struct b2fTargetPass
 {
-	f->sizeChanges = 0;
-	int n = f->count;
+	b2fFluid* f;
+	const b2fLiquidSizes* sizes;
+	const float* nearOf;
+	const b2fGradeBins* bins;
+	float memoryDecay;
+	bool settle;
+} b2fTargetPass;
 
-	// Mass linear in depth, as in Winchenbach et al. 2017, reaching the coarsest size at adaptiveDepth. That grows
-	// sizes fastest right at a surface, twice the finest within 0.4 m at the default settings, which keeps small, soft
-	// particles to a thin layer along a deep floor. Next to a moving body it cost lift, a quarter of it for a crate near
-	// the floor, so there size grows in a line with distance instead. Masses are the areas particles fill at rest,
-	// whatever the liquid.
+// Targets and classes for particles start to end, of those with a distance: the size the depth asks for, finer near a
+// body that grades, and finer still while fast
+static void TargetTask( int start, int end, int worker, void* context )
+{
+	B2_UNUSED( worker );
+	const b2fTargetPass* pass = context;
+	b2fFluid* f = pass->f;
+	const b2fGradeBins* bins = pass->bins;
 	float fineSize = f->def.particleSpacing, fineArea = f->fineArea;
-	b2fLiquidSizes sizes[B2F_MAX_LIQUIDS];
+	for ( int i = start; i < end; ++i )
+	{
+		float near = pass->nearOf[i];
+		if ( near < 0.0f )
+		{
+			continue;
+		}
+		const b2fLiquidSizes* liquid = pass->sizes + f->liquid[i];
+		float fastSpeed = liquid->fastSpeed, limit = liquid->limit, tolerance = liquid->tolerance;
+		float target = f->adaptTarget[i];
+		float slope = ( liquid->ratio - 1.0f ) / liquid->reach;
+		b2Pos p = f->pos[i];
+		bool filtered = f->shapesFiltered;
+		int square = bins->count > 0 ? SquareOfGrader( bins, p ) : 0;
+		for ( int k = bins->count > 0 ? bins->start[square] : 0, last = bins->count > 0 ? bins->start[square + 1] : 0; k < last; ++k )
+		{
+			const b2fShape* shape = f->shapes.data + bins->shapes[k];
+			const b2fBody* body = f->bodies.data + shape->bodyIndex;
+			// A body the liquid passes through is not there for it
+			if ( ( filtered && ( shape->liquids >> f->liquid[i] & 1u ) == 0 ) || p.x < shape->minX - near || p.x > shape->maxX + near || p.y < shape->minY - near || p.y > shape->maxY + near )
+			{
+				continue;
+			}
+
+			float distance;
+			b2Vec2 normal;
+			if ( b2fShapeDistance( shape, b2InvRotateVector( body->motion.rotation, b2SubPos( p, body->origin ) ), &distance, &normal ) && distance < near )
+			{
+				near = distance > 0.0f ? distance : 0.0f;
+				float size = 1.0f + slope * near;
+				target = fineArea * size * size;
+			}
+		}
+
+		// Remembering recent speed means a particle near the threshold does not split and merge over and over
+		if ( fastSpeed > 0.0f )
+		{
+			float speed = f->adaptFlow[i];
+			float memory = f->speedMemory[i] * pass->memoryDecay;
+			memory = speed > memory ? speed : memory;
+			f->speedMemory[i] = memory;
+			float k = 2.0f * memory / fastSpeed - 1.0f;
+			k = k < 0.0f ? 0.0f : ( k > 1.0f ? 1.0f : k );
+			target += ( fineArea - target ) * k;
+		}
+
+		float s = f->size[i] / fineSize;
+		float mass = fineArea * s * s;
+		float relative = mass / target;
+		f->adaptMass[i] = mass;
+		f->adaptTarget[i] = target;
+		f->adaptUsed[i] = 0;
+		// Settling, nothing moves, so a small particle would never be given mass and the liquid would stay finer than
+		// its depth asks, with half as many particles again as when it is graded as it spawns. So it merges away too,
+		// into neighbours that are small as well.
+		bool small = relative <= 1.0f - tolerance;
+		f->adaptClass[i] = relative < 1.0f / limit || ( pass->settle && small ) ? b2f_tooSmall : small ? b2f_small : relative < 1.0f + tolerance ? b2f_good : relative <= limit ? b2f_large : b2f_tooLarge;
+	}
+}
+
+// What the size pass reads per liquid, the reach of the deepest box, and whether the flow is read
+static void LiquidSizes( const b2fFluid* f, b2fLiquidSizes* sizes, float* deepestOut, bool* wantFlowOut )
+{
+	float fineArea = f->fineArea;
 	float deepest = 0.0f;
 	bool wantFlow = false;
 	for ( int l = 0; l < f->liquidCount; ++l )
@@ -816,6 +953,33 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 		}
 	}
 
+	if ( deepestOut != NULL )
+	{
+		*deepestOut = deepest;
+		*wantFlowOut = wantFlow;
+	}
+}
+
+// The first half of the size pass: depths, the bodies that grade, and each particle's target and class. Reads the
+// particles, the grid and the bodies as the step's last substep leaves them, and changes nothing the step's reports
+// read, so the last substep runs it on the workers (b2fSizeTargets). With no context, on this thread, as when
+// settling. Each particle's target is worked out on its own, so it does not depend on the worker count.
+static void SizeTargets( b2fFluid* f, b2SubStepContext* context, float elapsed, bool settle )
+{
+	uint64_t start = b2GetTicks();
+	int n = f->count;
+
+	// Mass linear in depth, as in Winchenbach et al. 2017, reaching the coarsest size at adaptiveDepth. That grows
+	// sizes fastest right at a surface, twice the finest within 0.4 m at the default settings, which keeps small, soft
+	// particles to a thin layer along a deep floor. Next to a moving body it cost lift, a quarter of it for a crate near
+	// the floor, so there size grows in a line with distance instead. Masses are the areas particles fill at rest,
+	// whatever the liquid.
+	float fineSize = f->def.particleSpacing, fineArea = f->fineArea;
+	b2fLiquidSizes sizes[B2F_MAX_LIQUIDS];
+	float deepest;
+	bool wantFlow;
+	LiquidSizes( f, sizes, &deepest, &wantFlow );
+
 	// Depth goes by the liquid a particle's liquid pushes on: liquid it passes through neither holds it up nor makes an
 	// interface with it, so with liquids that pass through each other the boxes are measured once for each set of
 	// liquids that push on the same liquids, counting those alone. With no liquid adaptive any more, only leftover
@@ -823,7 +987,7 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 	uint64_t ticks = b2GetTicks();
 	if ( f->adaptiveLiquids && f->liquidsFiltered == false )
 	{
-		MeasureDepth( f, deepest, wantFlow, UINT32_MAX, UINT32_MAX, settle );
+		MeasureDepth( f, context, deepest, wantFlow, UINT32_MAX, UINT32_MAX, settle );
 	}
 	else if ( f->adaptiveLiquids )
 	{
@@ -839,7 +1003,7 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 			{
 				measured |= f->liquids[k].alive && f->liquidSees[k] == f->liquidSees[l] ? 1u << k : 0u;
 			}
-			MeasureDepth( f, deepest, wantFlow, f->liquidSees[l], measured, settle );
+			MeasureDepth( f, context, deepest, wantFlow, f->liquidSees[l], measured, settle );
 			done |= measured;
 		}
 	}
@@ -926,64 +1090,22 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 	b2fGradeBins bins;
 	BinGraders( f, nearOf, &bounds, anySized, &bins );
 
-	for ( int i = 0; i < n; ++i )
-	{
-		float near = nearOf[i];
-		if ( near < 0.0f )
-		{
-			continue;
-		}
-		const b2fLiquidSizes* liquid = sizes + f->liquid[i];
-		float fastSpeed = liquid->fastSpeed, limit = liquid->limit, tolerance = liquid->tolerance;
-		float target = f->adaptTarget[i];
-		float slope = ( liquid->ratio - 1.0f ) / liquid->reach;
-		b2Pos p = f->pos[i];
-		bool filtered = f->shapesFiltered;
-		int square = bins.count > 0 ? SquareOfGrader( &bins, p ) : 0;
-		for ( int k = bins.count > 0 ? bins.start[square] : 0, last = bins.count > 0 ? bins.start[square + 1] : 0; k < last; ++k )
-		{
-			const b2fShape* shape = f->shapes.data + bins.shapes[k];
-			const b2fBody* body = f->bodies.data + shape->bodyIndex;
-			// A body the liquid passes through is not there for it
-			if ( ( filtered && ( shape->liquids >> f->liquid[i] & 1u ) == 0 ) || p.x < shape->minX - near || p.x > shape->maxX + near || p.y < shape->minY - near || p.y > shape->maxY + near )
-			{
-				continue;
-			}
+	b2fTargetPass pass = { f, sizes, nearOf, &bins, memoryDecay, settle };
+	b2SubStep_ParallelFor( context, TargetTask, n, 256, &pass );
+	f->targetsTime = b2GetMilliseconds( start );
+}
 
-			float distance;
-			b2Vec2 normal;
-			if ( b2fShapeDistance( shape, b2InvRotateVector( body->motion.rotation, b2SubPos( p, body->origin ) ), &distance, &normal ) && distance < near )
-			{
-				near = distance > 0.0f ? distance : 0.0f;
-				float size = 1.0f + slope * near;
-				target = fineArea * size * size;
-			}
-		}
-
-		// Remembering recent speed means a particle near the threshold does not split and merge over and over
-		if ( fastSpeed > 0.0f )
-		{
-			float speed = f->adaptFlow[i];
-			float memory = f->speedMemory[i] * memoryDecay;
-			memory = speed > memory ? speed : memory;
-			f->speedMemory[i] = memory;
-			float k = 2.0f * memory / fastSpeed - 1.0f;
-			k = k < 0.0f ? 0.0f : ( k > 1.0f ? 1.0f : k );
-			target += ( fineArea - target ) * k;
-		}
-
-		float s = f->size[i] / fineSize;
-		float mass = fineArea * s * s;
-		float relative = mass / target;
-		f->adaptMass[i] = mass;
-		f->adaptTarget[i] = target;
-		f->adaptUsed[i] = 0;
-		// Settling, nothing moves, so a small particle would never be given mass and the liquid would stay finer than
-		// its depth asks, with half as many particles again as when it is graded as it spawns. So it merges away too,
-		// into neighbours that are small as well.
-		bool small = relative <= 1.0f - tolerance;
-		f->adaptClass[i] = relative < 1.0f / limit || ( settle && small ) ? b2f_tooSmall : small ? b2f_small : relative < 1.0f + tolerance ? b2f_good : relative <= limit ? b2f_large : b2f_tooLarge;
-	}
+// The second half: particles trade mass with their neighbours toward their targets, those left with none are removed
+// and those too large split. Runs at the end of a step, or before one when settling, on one thread, in particle order.
+// It reads the grid of the sort just before it. Sizes change by as much as elapsed seconds allow. Settling, they change
+// as far as one pass can, and only for the particles waiting since their spawn; the rest stand still and take no part.
+static void ExchangeMass( b2fFluid* f, float elapsed, bool settle )
+{
+	f->sizeChanges = 0;
+	int n = f->count;
+	float fineSize = f->def.particleSpacing, fineArea = f->fineArea;
+	b2fLiquidSizes sizes[B2F_MAX_LIQUIDS];
+	LiquidSizes( f, sizes, NULL, NULL );
 
 	// Removing one particle at a time gives n+1 to n merges, which can always find partners
 	for ( int i = 0; i < n; ++i )
@@ -1188,16 +1310,40 @@ static void ChangeSizes( b2fFluid* f, float elapsed, bool settle )
 	}
 }
 
+// Whether sizes change at the end of this step. A step of no time ran no substeps, so there is no grid of this step's
+// particles, and with every particle asleep no size can change.
+static bool SizesChange( const b2fFluid* f )
+{
+	return f->adaptive && f->stepSubSteps > 0 && f->stepTime > 0.0f && f->h > 0.0f && f->count > 0 && f->asleepCount != f->count;
+}
+
+void b2fSizeTargets( b2fFluid* f, b2SubStepContext* context )
+{
+	f->targetsSubStep = 0;
+	if ( SizesChange( f ) )
+	{
+		SizeTargets( f, context, f->stepTime, false );
+		f->targetsSubStep = f->stepSubSteps;
+	}
+}
+
 bool b2fAdaptSizes( b2fFluid* f )
 {
-	// A step of no time ran no substeps, so there is no grid of this step's particles
-	// With every particle asleep no size can change
-	if ( f->adaptive == false || f->stepSubSteps == 0 || f->stepTime <= 0.0f || f->h <= 0.0f || f->count == 0 || f->asleepCount == f->count )
+	int targetsSubStep = f->targetsSubStep;
+	f->targetsSubStep = 0;
+	if ( SizesChange( f ) == false )
 	{
 		return false;
 	}
 
-	ChangeSizes( f, f->stepTime, false );
+	// The last substep worked out the targets, unless no substep reached them, as when every particle slept through
+	// the last one; then here, and timed with the rest
+	if ( targetsSubStep != f->stepSubSteps )
+	{
+		SizeTargets( f, NULL, f->stepTime, false );
+		f->targetsTime = 0.0f;
+	}
+	ExchangeMass( f, f->stepTime, false );
 	return true;
 }
 
@@ -1327,7 +1473,8 @@ void b2fCoarsenSpawned( b2fFluid* f, float h )
 	for ( int pass = 0; pass < B2F_COARSEN_PASSES; ++pass )
 	{
 		b2fSortParticles( f, NULL );
-		ChangeSizes( f, 0.0f, true );
+		SizeTargets( f, NULL, 0.0f, true );
+		ExchangeMass( f, 0.0f, true );
 		if ( f->sizeChanges == 0 )
 		{
 			break;

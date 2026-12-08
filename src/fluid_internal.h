@@ -837,6 +837,11 @@ struct b2fFluid
 	// This step's substeps, which ran inside the solver's, for the world's profile
 	float subStepTime;
 	float measureTime;
+	// The size pass's first half, in the step's last substep (b2fSizeTargets): its time, the substep it ran in, counted
+	// from 1, or 0 when it did not run, and the substeps this step runs
+	float targetsTime;
+	int targetsSubStep;
+	int stepSubStepCount;
 
 	// What the liquid tells the caller after each step (fluid_state.c). Time and substeps the liquid ran this step.
 	float stepTime;
@@ -1108,6 +1113,9 @@ void b2fFreeState( b2fFluid* f );
 
 // adapt.c
 // The size pass, at the end of a step that ran substeps. Returns whether it ran.
+// Works out the particles' target sizes on the workers, in the step's last substep, for b2fAdaptSizes to change sizes
+// toward at the end of the step
+void b2fSizeTargets( b2fFluid* f, b2SubStepContext* context );
 bool b2fAdaptSizes( b2fFluid* f );
 // Gives particles waiting since their spawn the sizes their depth asks for, with no movement, for a step of h a substep
 void b2fCoarsenSpawned( b2fFluid* f, float h );
