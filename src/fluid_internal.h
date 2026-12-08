@@ -314,6 +314,15 @@ typedef struct b2fAxisLayout
 	b2BitSet* bits;
 } b2fAxisLayout;
 
+// A chunk of the particles a grid is built over: their bounds and the largest size among them (fluid_grid.c)
+typedef struct b2fGridChunk
+{
+	b2fBox box;
+	float largest;
+} b2fGridChunk;
+
+b2DeclareArray( b2fGridChunk );
+
 // Cells over a run of particles sorted by cell along rows, so the particles of each cell are one run and each row of a
 // square of cells is one run too (fluid_grid.c). The fluid keeps two: one over the awake particles, sorted again every
 // substep, and one over the asleep particles, made when they are filed and kept while none of them wakes.
@@ -334,7 +343,8 @@ typedef struct b2fGrid
 	// the bulk of the liquid, and the rest are in the cells along its edge
 	b2fBox all, bulk;
 	bool bulkOnly;
-	// Largest particle in each block of cells, and the largest whose reach touches each block
+	// The largest particle whose reach along its row of blocks touches each block, scratch for building the grid, and
+	// the largest whose reach touches each block (while the grid is built, the largest particle in each block)
 	b2Array( b2fFloat ) blockSize;
 	b2Array( b2fFloat ) blockReach;
 	// The largest particle in the grid, and the largest the border makes room for, on the solver's lattice
@@ -798,6 +808,14 @@ struct b2fFluid
 	b2Array( int ) partList;
 	b2Array( int ) partStart;
 	b2Array( int ) partOf;
+	// Scratch for building a grid on every worker (fluid_grid.c): each chunk's bounds and largest size, how many of
+	// each chunk's particles are in each row of blocks, and with several chunks each particle's row and the particles
+	// in row order, and the largest size in each row
+	b2Array( b2fGridChunk ) gridChunks;
+	b2Array( int ) gridRows;
+	b2Array( int ) gridRowOf;
+	b2Array( int ) gridRowOrder;
+	b2Array( b2fFloat ) gridRowLargest;
 	// Scratch for laying out axes: which bins along x and along y hold particles
 	b2BitSet axisBits[2];
 

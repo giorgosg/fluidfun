@@ -4,41 +4,8 @@
 #include "fluid_internal.h"
 
 #include "bitset.h"
+#include "physics_world.h"
 #include "platform.h"
-
-// Particles i and j interact closer than s_i + s_j, with sizes on the solver's lattice, as everywhere in this file. If
-// j is the larger, they are closer than 2 s_j, so each block takes the size of the largest particle within twice its
-// size of the block. A particle's reach is then its own size plus the larger of its own and its block's, which finds
-// every neighbour, so pairs are always found from both sides.
-// Points k blocks apart are at least k - 1 blocks apart, so a size reaches ceil( 2 size / block ) blocks.
-static void SpreadBlockSizes( b2fGrid* grid, int bw, int bh )
-{
-	memset( grid->blockReach.data, 0, (size_t)( bw * bh ) * sizeof( float ) );
-	float blockLength = B2F_BLOCK_CELLS * grid->cell;
-	for ( int by = 0; by < bh; ++by )
-	{
-		for ( int bx = 0; bx < bw; ++bx )
-		{
-			float size = grid->blockSize.data[by * bw + bx];
-			if ( size <= 0.0f )
-			{
-				continue;
-			}
-
-			int k = (int)ceilf( 2.0f * size / blockLength );
-			int x0 = bx > k ? bx - k : 0, x1 = bx + k < bw - 1 ? bx + k : bw - 1;
-			int y0 = by > k ? by - k : 0, y1 = by + k < bh - 1 ? by + k : bh - 1;
-			for ( int y = y0; y <= y1; ++y )
-			{
-				for ( int x = x0; x <= x1; ++x )
-				{
-					float* reach = grid->blockReach.data + y * bw + x;
-					*reach = *reach > size ? *reach : size;
-				}
-			}
-		}
-	}
-}
 
 // The grid has at most this many cells a side, and this many in all for n particles
 #define B2F_GRID_SIDE 8192
@@ -416,40 +383,327 @@ static float LargestPossible( const b2fFluid* f )
 	return largest;
 }
 
-// Lays out the grid's axes over the particles first to last at this cell, with the empty space between parts of the
-// liquid cut to a gap one cell wider than the border, so no search window reaches across it. Returns whether the grid
-// fits its limits, and its size.
-static bool CutGrid( b2fFluid* f, b2fGrid* grid, const int* list, int first, int last, float cell, int border, int64_t limit, int* width,
-					 int* height )
+// Building a grid over a run of particles, first to last of list (or of the particles themselves, with no list), on
+// every worker. The run is cut into chunks, each a stretch of the run in its order, and the passes over particles
+// take a chunk at a time; the passes over cells take a row of blocks at a time. Nothing here depends on how the
+// chunks fall, so the grid is the same at any worker count.
+typedef struct b2fGridBuild
 {
+	b2fFluid* f;
+	b2fGrid* grid;
+	const int* list;
+	int first, count, chunkSize, chunkCount;
+	// Whether the run is put in row order before it is sorted into cells, which takes more than one chunk
+	bool byRows;
+	// With the axes cut, where the particles are along each (CutGrid)
 	b2fAxisLayout lx, ly;
-	b2fBeginAxis( f, 0, &lx, grid->all.minX, grid->all.maxX, cell );
-	b2fBeginAxis( f, 1, &ly, grid->all.minY, grid->all.maxY, cell );
-	FOR_RUN( list, first, last, i )
+	// The grid's blocks across and down
+	int bw, bh;
+} b2fGridBuild;
+
+#define FOR_CHUNK( build, chunk, k, i )                                                                                \
+	for ( int k = ( chunk ) * ( build )->chunkSize, end_ = b2MinInt( k + ( build )->chunkSize, ( build )->count ), i = 0; \
+		  k < end_ && ( i = ( build )->list != NULL ? ( build )->list[( build )->first + k] : ( build )->first + k, true ); ++k )
+
+// Each chunk's bounds and, with sizes that vary, its largest size on the solver's lattice
+static void ChunkBoundsTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fGridBuild* build = context;
+	const b2fFluid* f = build->f;
+	bool adaptive = f->adaptive;
+	for ( int chunk = start; chunk < end; ++chunk )
 	{
-		b2fMarkAxis( &lx, f->pos[i].x );
-		b2fMarkAxis( &ly, f->pos[i].y );
+		int i0 = build->list != NULL ? build->list[build->first + chunk * build->chunkSize] : build->first + chunk * build->chunkSize;
+		b2fBox box = { f->pos[i0].x, f->pos[i0].y, f->pos[i0].x, f->pos[i0].y };
+		float largest = 0.0f;
+		FOR_CHUNK( build, chunk, k, i )
+		{
+			box.minX = box.minX < f->pos[i].x ? box.minX : f->pos[i].x;
+			box.maxX = box.maxX > f->pos[i].x ? box.maxX : f->pos[i].x;
+			box.minY = box.minY < f->pos[i].y ? box.minY : f->pos[i].y;
+			box.maxY = box.maxY > f->pos[i].y ? box.maxY : f->pos[i].y;
+			if ( adaptive )
+			{
+				float size = b2fLatticeSize( f->size[i] );
+				largest = largest > size ? largest : size;
+			}
+		}
+		build->f->gridChunks.data[chunk] = ( b2fGridChunk ){ box, largest };
 	}
+}
+
+// Marks the bins along each axis that hold a particle, as b2fMarkAxis does, on several workers at once. A word is read
+// before it is written, so once a bin is marked the workers only read it.
+static inline void MarkAxisShared( b2fAxisLayout* layout, b2fCoord v )
+{
+	uint32_t bin = b2fAxisBin( layout, v );
+	uint64_t* word = layout->bits->bits + bin / 64;
+	uint64_t bit = (uint64_t)1 << ( bin % 64 );
+	if ( ( b2AtomicLoadU64Raw( word ) & bit ) == 0 )
+	{
+		b2AtomicOrU64( word, bit );
+	}
+}
+
+static void ChunkMarkTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fGridBuild* build = context;
+	const b2fFluid* f = build->f;
+	for ( int chunk = start; chunk < end; ++chunk )
+	{
+		FOR_CHUNK( build, chunk, k, i )
+		{
+			MarkAxisShared( &build->lx, f->pos[i].x );
+			MarkAxisShared( &build->ly, f->pos[i].y );
+		}
+	}
+}
+
+// Lays out the grid's axes over the run at this cell, with the empty space between parts of the liquid cut to a gap
+// one cell wider than the border, so no search window reaches across it. Returns whether the grid fits its limits,
+// and its size.
+static bool CutGrid( b2fGridBuild* build, b2SubStepContext* context, float cell, int border, int64_t limit, int* width, int* height )
+{
+	b2fFluid* f = build->f;
+	b2fGrid* grid = build->grid;
+	b2fBeginAxis( f, 0, &build->lx, grid->all.minX, grid->all.maxX, cell );
+	b2fBeginAxis( f, 1, &build->ly, grid->all.minY, grid->all.maxY, cell );
+	b2SubStep_ParallelFor( context, ChunkMarkTask, build->chunkCount, 1, build );
 	int gap = border + 1;
-	*width = b2fFinishAxis( &grid->ax, &lx, border, gap, B2F_GRID_SIDE );
-	*height = b2fFinishAxis( &grid->ay, &ly, border, gap, B2F_GRID_SIDE );
+	*width = b2fFinishAxis( &grid->ax, &build->lx, border, gap, B2F_GRID_SIDE );
+	*height = b2fFinishAxis( &grid->ay, &build->ly, border, gap, B2F_GRID_SIDE );
 	return *width <= B2F_GRID_SIDE && *height <= B2F_GRID_SIDE && (int64_t)*width * *height <= limit;
 }
 
-// Lays a grid over the particles first to last and counts them into its cells: their cells in sortCell, and in
-// permutation, from first on, the particle each sorted place takes. The border makes room for particles as large as
-// room, as well as the largest in the run.
-static void BuildGrid( b2fFluid* f, b2fGrid* grid, const int* list, int first, int last, float room )
+// Each particle's cell and block, and how many of each chunk's particles are in each row of blocks. A grid that is not
+// cut keeps its corner and cell in locals, as stores to the cells could otherwise change them for the compiler: reading
+// them through the axes for every particle made the Tank's sort 7% slower. Clamped in float before the conversion, so
+// a particle however far out is in range.
+static void ChunkCellTask( int start, int end, int worker, void* context )
 {
+	(void)worker;
+	b2fGridBuild* build = context;
+	b2fFluid* f = build->f;
+	const b2fGrid* grid = build->grid;
+	bool cut = grid->cut, adaptive = f->adaptive, byRows = build->byRows;
+	b2fCoord gx = grid->x, gy = grid->y;
+	float inv = 1.0f / grid->cell;
+	int width = grid->width, height = grid->height, bw = build->bw, bh = build->bh, border = grid->border;
+	float firstCell = (float)border, lastX = (float)( width - 1 - border ), lastY = (float)( height - 1 - border );
+	int* rowOf = f->gridRowOf.data;
+	for ( int chunk = start; chunk < end; ++chunk )
+	{
+		int* rows = f->gridRows.data + chunk * bh;
+		memset( rows, 0, (size_t)bh * sizeof( int ) );
+		FOR_CHUNK( build, chunk, k, i )
+		{
+			float tx, ty;
+			if ( cut )
+			{
+				tx = b2fAxisCoord( &grid->ax, f->pos[i].x );
+				ty = b2fAxisCoord( &grid->ay, f->pos[i].y );
+			}
+			else
+			{
+				tx = (float)( f->pos[i].x - gx ) * inv;
+				ty = (float)( f->pos[i].y - gy ) * inv;
+			}
+			int cx = (int)( tx > firstCell ? ( tx < lastX ? tx : lastX ) : firstCell );
+			int cy = (int)( ty > firstCell ? ( ty < lastY ? ty : lastY ) : firstCell );
+			int by = cy >> B2F_BLOCK_SHIFT;
+			f->sortCell[i] = cy * width + cx;
+			rows[by] += 1;
+			if ( byRows )
+			{
+				rowOf[k] = by;
+			}
+			if ( adaptive )
+			{
+				f->sortBlock[i] = by * bw + ( cx >> B2F_BLOCK_SHIFT );
+			}
+		}
+	}
+}
+
+// Lists each chunk's particles by row of blocks, after those of the same row in the chunks before it, so the run is in
+// row order and, within a row, in its own order
+static void ChunkRowTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fGridBuild* build = context;
+	b2fFluid* f = build->f;
+	const int* rowOf = f->gridRowOf.data;
+	int* order = f->gridRowOrder.data;
+	for ( int chunk = start; chunk < end; ++chunk )
+	{
+		int* next = f->gridRows.data + chunk * build->bh;
+		FOR_CHUNK( build, chunk, k, i )
+		{
+			order[next[rowOf[k]]++] = i;
+		}
+	}
+}
+
+// For each range of rows of blocks, a counting sort of its particles into their cells, keeping their order within a
+// cell, which gives the cells' starts and the permutation there. Placed from the last particle back, each cell's count
+// runs down from its end to its start. With sizes that vary, also the largest particle in each block, kept in
+// blockReach until SpreadTask, and how far along its row each block's reaches. With one chunk the whole grid is one
+// range and its particles are the run in its own order.
+static void BlockRowSortTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fGridBuild* build = context;
+	b2fFluid* f = build->f;
+	b2fGrid* grid = build->grid;
 	bool adaptive = f->adaptive;
-	float largest = 0.5f * f->radius;
+	int width = grid->width, height = grid->height, bw = build->bw;
+	const int* rowStart = f->gridRows.data + build->chunkCount * build->bh;
+	const int* order = build->byRows ? f->gridRowOrder.data : build->list != NULL ? build->list + build->first : NULL;
+	int* cellStart = grid->start.data;
+	float blockLength = B2F_BLOCK_CELLS * grid->cell;
+	int c0 = ( start << B2F_BLOCK_SHIFT ) * width, c1 = b2MinInt( end << B2F_BLOCK_SHIFT, height ) * width;
+	int k0 = rowStart[start], k1 = rowStart[end];
+	memset( cellStart + c0, 0, (size_t)( c1 - c0 ) * sizeof( int ) );
+	float* sizes = grid->blockReach.data;
 	if ( adaptive )
 	{
-		FOR_RUN( list, first, last, i )
+		memset( sizes + start * bw, 0, (size_t)( ( end - start ) * bw ) * sizeof( float ) );
+	}
+	for ( int k = k0; k < k1; ++k )
+	{
+		int i = order != NULL ? order[k] : build->first + k;
+		cellStart[f->sortCell[i]] += 1;
+		if ( adaptive )
 		{
-			float size = b2fLatticeSize( f->size[i] );
-			largest = largest > size ? largest : size;
+			float size = b2fLatticeSize( f->size[i] ), *s = sizes + f->sortBlock[i];
+			*s = *s > size ? *s : size;
 		}
+	}
+	int run = build->first + k0;
+	for ( int c = c0; c < c1; ++c )
+	{
+		run += cellStart[c];
+		cellStart[c] = run;
+	}
+	for ( int k = k1 - 1; k >= k0; --k )
+	{
+		int i = order != NULL ? order[k] : build->first + k;
+		f->permutation[--cellStart[f->sortCell[i]]] = i;
+	}
+
+	if ( adaptive == false )
+	{
+		return;
+	}
+	for ( int by = start; by < end; ++by )
+	{
+		const float* own = sizes + by * bw;
+		float* along = grid->blockSize.data + by * bw;
+		memset( along, 0, (size_t)bw * sizeof( float ) );
+		float largest = 0.0f;
+		for ( int bx = 0; bx < bw; ++bx )
+		{
+			float size = own[bx];
+			if ( size > 0.0f )
+			{
+				int k = (int)ceilf( 2.0f * size / blockLength );
+				int x0 = bx > k ? bx - k : 0, x1 = bx + k < bw - 1 ? bx + k : bw - 1;
+				for ( int x = x0; x <= x1; ++x )
+				{
+					along[x] = along[x] > size ? along[x] : size;
+				}
+				largest = largest > size ? largest : size;
+			}
+		}
+		f->gridRowLargest.data[by] = largest;
+	}
+}
+
+// Particles i and j interact closer than s_i + s_j, with sizes on the solver's lattice, as everywhere in this file. If
+// j is the larger, they are closer than 2 s_j, so each block takes the size of the largest particle within twice its
+// size of the block. A particle's reach is then its own size plus the larger of its own and its block's, which finds
+// every neighbour, so pairs are always found from both sides.
+// Points k blocks apart are at least k - 1 blocks apart, so a size reaches ceil( 2 size / block ) blocks, as far down
+// and up as across. BlockRowSortTask spreads each size along its row of blocks; here each block takes the largest of
+// those in its column that reach it. That is the largest that reaches it at all: a larger size reaches at least as far,
+// so the size each row passes on is the one that reaches furthest from there. Rows whose largest reaches no further
+// than the row before them are skipped.
+static void SpreadTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fGridBuild* build = context;
+	b2fFluid* f = build->f;
+	b2fGrid* grid = build->grid;
+	int bw = build->bw, bh = build->bh;
+	float blockLength = B2F_BLOCK_CELLS * grid->cell;
+	int far = (int)ceilf( 2.0f * grid->sizeLargest / blockLength );
+	const float* along = grid->blockSize.data;
+	const float* rowLargest = f->gridRowLargest.data;
+	for ( int by = start; by < end; ++by )
+	{
+		int y0 = by > far ? by - far : 0, y1 = by + far < bh - 1 ? by + far : bh - 1;
+		float* reach = grid->blockReach.data + by * bw;
+		memset( reach, 0, (size_t)bw * sizeof( float ) );
+		for ( int y = y0; y <= y1; ++y )
+		{
+			int dy = y > by ? y - by : by - y;
+			if ( rowLargest[y] == 0.0f || (int)ceilf( 2.0f * rowLargest[y] / blockLength ) < dy )
+			{
+				continue;
+			}
+			const float* row = along + y * bw;
+			for ( int bx = 0; bx < bw; ++bx )
+			{
+				float size = row[bx];
+				if ( size > reach[bx] && (int)ceilf( 2.0f * size / blockLength ) >= dy )
+				{
+					reach[bx] = size;
+				}
+			}
+		}
+	}
+}
+
+// Particles a chunk takes at least, and chunks a worker at most. A run of one chunk, as on one worker, is sorted into
+// its cells in one pass on this thread, as the cost of handing out the passes outweighs what they share there.
+#define B2F_GRID_CHUNK 2048
+#define B2F_GRID_CHUNKS_PER_WORKER 4
+
+// Lays a grid over the particles first to last and counts them into its cells: their cells in sortCell, and in
+// permutation, from first on, the particle each sorted place takes. The border makes room for particles as large as
+// room, as well as the largest in the run. Runs on the workers of the substep, or on this thread with no context.
+static void BuildGrid( b2fFluid* f, b2SubStepContext* context, b2fGrid* grid, const int* list, int first, int last, float room )
+{
+	int count = last - first;
+	int workers = context != NULL ? f->world->workerCount : 1;
+	int chunkCount = b2MaxInt( 1, b2MinInt( B2F_GRID_CHUNKS_PER_WORKER * workers, ( count + B2F_GRID_CHUNK - 1 ) / B2F_GRID_CHUNK ) );
+	chunkCount = workers > 1 ? chunkCount : 1;
+	b2fGridBuild build = {
+		.f = f,
+		.grid = grid,
+		.list = list,
+		.first = first,
+		.count = count,
+		.chunkSize = ( count + chunkCount - 1 ) / chunkCount,
+	};
+	build.chunkCount = ( count + build.chunkSize - 1 ) / build.chunkSize;
+	build.byRows = build.chunkCount > 1;
+	b2fArray_ResizeGrow( f->gridChunks, build.chunkCount );
+	b2SubStep_ParallelFor( context, ChunkBoundsTask, build.chunkCount, 1, &build );
+
+	bool adaptive = f->adaptive;
+	b2fBox box = f->gridChunks.data[0].box;
+	float largest = 0.5f * f->radius;
+	for ( int chunk = 0; chunk < build.chunkCount; ++chunk )
+	{
+		b2fGridChunk c = f->gridChunks.data[chunk];
+		box.minX = box.minX < c.box.minX ? box.minX : c.box.minX;
+		box.maxX = box.maxX > c.box.maxX ? box.maxX : c.box.maxX;
+		box.minY = box.minY < c.box.minY ? box.minY : c.box.minY;
+		box.maxY = box.maxY > c.box.maxY ? box.maxY : c.box.maxY;
+		largest = largest > c.largest ? largest : c.largest;
 	}
 	grid->sizeLargest = largest;
 	largest = largest > room ? largest : room;
@@ -469,13 +723,12 @@ static void BuildGrid( b2fFluid* f, b2fGrid* grid, const int* list, int first, i
 	// over a wide area, does the grid fall back to the bulk and to larger cells.
 	float cs = f->cellSize;
 	int border = adaptive ? (int)ceilf( 2.0f * largest / cs ) + 1 : 1;
-	int64_t cellLimit = CellLimit( last - first );
-	b2fBox box = Bounds( f, list, first, last );
+	int64_t cellLimit = CellLimit( count );
 	grid->all = box;
 	grid->bulkOnly = false;
 	grid->cut = false;
 	int width = 0, height = 0;
-	if ( GridFits( &box, cs, border, cellLimit ) == false && CutGrid( f, grid, list, first, last, cs, border, cellLimit, &width, &height ) )
+	if ( GridFits( &box, cs, border, cellLimit ) == false && CutGrid( &build, context, cs, border, cellLimit, &width, &height ) )
 	{
 		grid->cut = true;
 		grid->x = grid->ax.stretches.data[0].origin;
@@ -512,71 +765,49 @@ static void BuildGrid( b2fFluid* f, b2fGrid* grid, const int* list, int first, i
 
 	int cellCount = width * height;
 	b2fArray_ResizeGrow( grid->start, cellCount + 2 );
-	int* start = grid->start.data;
-	memset( start, 0, ( (size_t)cellCount + 2 ) * sizeof( int ) );
-
-	int bw = ( width + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT, bh = ( height + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT;
+	build.bw = ( width + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT;
+	build.bh = ( height + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT;
 	if ( adaptive )
 	{
-		b2fArray_ResizeGrow( grid->blockSize, bw * bh );
-		b2fArray_ResizeGrow( grid->blockReach, bw * bh );
-		memset( grid->blockSize.data, 0, (size_t)( bw * bh ) * sizeof( float ) );
+		b2fArray_ResizeGrow( grid->blockSize, build.bw * build.bh );
+		b2fArray_ResizeGrow( grid->blockReach, build.bw * build.bh );
+		b2fArray_ResizeGrow( f->gridRowLargest, build.bh );
 	}
 
-	// A grid that is not cut keeps its corner and cell in locals, as stores to the cells and blocks could otherwise
-	// change them for the compiler: reading them through the axes for every particle made the Tank's sort 7% slower.
-	// Clamped in float before the conversion, so a particle however far out is in range.
-	bool cut = grid->cut;
-	b2fCoord gx = grid->x, gy = grid->y;
-	float inv = 1.0f / cs;
-	float firstCell = (float)border, lastX = (float)( width - 1 - border ), lastY = (float)( height - 1 - border );
-	FOR_RUN( list, first, last, i )
+	// Each chunk counts its particles into rows. Then, row by row and chunk by chunk, where each chunk's particles of
+	// each row go in row order, and where each row starts, after the chunks' counts.
+	b2fArray_ResizeGrow( f->gridRows, ( build.chunkCount + 1 ) * build.bh + 1 );
+	b2fArray_ResizeGrow( f->gridRowOf, count );
+	b2fArray_ResizeGrow( f->gridRowOrder, count );
+	b2SubStep_ParallelFor( context, ChunkCellTask, build.chunkCount, 1, &build );
+	int* rows = f->gridRows.data;
+	int* rowStart = rows + build.chunkCount * build.bh;
+	int run = 0;
+	for ( int by = 0; by < build.bh; ++by )
 	{
-		float tx, ty;
-		if ( cut )
+		rowStart[by] = run;
+		for ( int chunk = 0; chunk < build.chunkCount; ++chunk )
 		{
-			tx = b2fAxisCoord( &grid->ax, f->pos[i].x );
-			ty = b2fAxisCoord( &grid->ay, f->pos[i].y );
-		}
-		else
-		{
-			tx = (float)( f->pos[i].x - gx ) * inv;
-			ty = (float)( f->pos[i].y - gy ) * inv;
-		}
-		int cx = (int)( tx > firstCell ? ( tx < lastX ? tx : lastX ) : firstCell );
-		int cy = (int)( ty > firstCell ? ( ty < lastY ? ty : lastY ) : firstCell );
-		int c = cy * width + cx;
-		f->sortCell[i] = c;
-		start[c + 1] += 1;
-		if ( adaptive )
-		{
-			int b = ( cy >> B2F_BLOCK_SHIFT ) * bw + ( cx >> B2F_BLOCK_SHIFT );
-			f->sortBlock[i] = b;
-			float size = b2fLatticeSize( f->size[i] );
-			grid->blockSize.data[b] = grid->blockSize.data[b] > size ? grid->blockSize.data[b] : size;
+			int n = rows[chunk * build.bh + by];
+			rows[chunk * build.bh + by] = run;
+			run += n;
 		}
 	}
+	rowStart[build.bh] = run;
 
-	start[0] = first;
-	for ( int c = 0; c < cellCount; ++c )
+	// The run in row order, then each row of blocks sorted into its cells
+	int rowRange = build.byRows ? 1 : build.bh;
+	if ( build.byRows )
 	{
-		start[c + 1] += start[c];
+		b2SubStep_ParallelFor( context, ChunkRowTask, build.chunkCount, 1, &build );
 	}
-
-	// Counting sort, keeping the previous order within a cell
-	FOR_RUN( list, first, last, i )
-	{
-		f->permutation[start[f->sortCell[i]]++] = i;
-	}
-	for ( int c = cellCount; c > 0; --c )
-	{
-		start[c] = start[c - 1];
-	}
-	start[0] = first;
+	b2SubStep_ParallelFor( context, BlockRowSortTask, build.bh, rowRange, &build );
+	grid->start.data[cellCount] = last;
+	grid->start.data[cellCount + 1] = 0;
 
 	if ( adaptive )
 	{
-		SpreadBlockSizes( grid, bw, bh );
+		b2SubStep_ParallelFor( context, SpreadTask, build.bh, rowRange, &build );
 	}
 }
 
@@ -740,7 +971,6 @@ bool b2fNeedsFiling( const b2fFluid* f )
 // particle order[k] is to go to k.
 void b2fFileAsleep( b2fFluid* f, b2SubStepContext* context )
 {
-	(void)context;
 	int n = f->count;
 	f->gridStale = false;
 	f->asleepActive = 0;
@@ -778,7 +1008,7 @@ void b2fFileAsleep( b2fFluid* f, b2SubStepContext* context )
 			f->order[k++] = i;
 		}
 	}
-	BuildGrid( f, &f->sleepGrid, f->order, awake, n, room );
+	BuildGrid( f, context, &f->sleepGrid, f->order, awake, n, room );
 	f->filePending = true;
 }
 
@@ -798,7 +1028,7 @@ void b2fSortAwake( b2fFluid* f, b2SubStepContext* context )
 
 	// The border makes room for the asleep particles that search this grid too, the shell
 	bool asleep = f->settledCount > 0;
-	BuildGrid( f, &f->grid, pending ? f->order : NULL, 0, a, asleep ? f->sleepGrid.sizeLargest : 0.0f );
+	BuildGrid( f, context, &f->grid, pending ? f->order : NULL, 0, a, asleep ? f->sleepGrid.sizeLargest : 0.0f );
 	if ( f->adaptive )
 	{
 		f->maxRadius = 2.0f * f->grid.largest;

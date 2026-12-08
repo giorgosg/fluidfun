@@ -563,6 +563,11 @@ void b2FreeFluid( b2fFluid* f )
 	b2Array_Destroy( f->partList );
 	b2Array_Destroy( f->partOf );
 	b2Array_Destroy( f->partStart );
+	b2Array_Destroy( f->gridChunks );
+	b2Array_Destroy( f->gridRows );
+	b2Array_Destroy( f->gridRowOf );
+	b2Array_Destroy( f->gridRowOrder );
+	b2Array_Destroy( f->gridRowLargest );
 	for ( int i = 0; i < 2; ++i )
 	{
 		b2fFreeAxis( f->partAxes + i );
