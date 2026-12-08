@@ -858,14 +858,22 @@ int b2fPickLiquid( b2fFluid* f, b2LiquidId liquidId )
 	return liquid;
 }
 
-// Marks the particles a call picks, at most maxCount, the first in the fluid's order, and clears the mark on the rest
-static void MarkInside( b2fFluid* f, int liquid, const b2fOutline* outline, int maxCount )
+// Marks the particles a call picks, at most maxCount, the first in the fluid's order, and clears the mark on the rest;
+// and in the same pass wakes every particle within grow of the outline's bounds
+static void MarkInside( b2fFluid* f, int liquid, const b2fOutline* outline, int maxCount, float grow )
 {
 	b2fClearMarks( f );
+	b2fCoord minX = outline->minX - grow, minY = outline->minY - grow, maxX = outline->maxX + grow, maxY = outline->maxY + grow;
 	int count = 0;
-	for ( int i = 0; i < f->count && count < maxCount; ++i )
+	for ( int i = 0; i < f->count; ++i )
 	{
-		if ( b2fPicks( f, liquid, outline, i ) )
+		b2Pos p = f->pos[i];
+		if ( p.x < minX || p.x > maxX || p.y < minY || p.y > maxY )
+		{
+			continue;
+		}
+		b2fWakeParticle( f, i );
+		if ( count < maxCount && b2fPicks( f, liquid, outline, i ) )
 		{
 			b2SetBit( &f->marked, (uint32_t)i );
 			count += 1;
@@ -888,11 +896,8 @@ int b2Fluid_Remove( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRegion region
 		return 0;
 	}
 
-	MarkInside( f, liquid, &outline, maxCount );
-
 	// What is left around the gap wakes to fill it: every particle within the coarsest reach of the region
-	float grow = 2.0f * f->maxRadius;
-	b2fWakeBox( f, outline.minX - grow, outline.minY - grow, outline.maxX + grow, outline.maxY + grow );
+	MarkInside( f, liquid, &outline, maxCount, 2.0f * f->maxRadius );
 	int removed = b2fRemoveMarked( f );
 	B2_REC_CREATE( f->world, FluidRemove, removed, fluidId, liquidId, region, maxCount );
 	return removed;

@@ -409,19 +409,8 @@ bool b2fMakeRegionOutline( const b2FluidRegion* region, b2fOutline* outline )
 	return false;
 }
 
-// Whether a point is inside the outline, testing the shape only for points inside its bounds. A box is its bounds,
-// edges included.
-bool b2fInsideOutline( const b2fOutline* s, b2Pos p )
+bool b2fInsideShape( const b2fOutline* s, b2Pos p )
 {
-	if ( p.x < s->minX || p.x > s->maxX || p.y < s->minY || p.y > s->maxY )
-	{
-		return false;
-	}
-	if ( s->type == b2_shapeTypeCount )
-	{
-		return true;
-	}
-
 	b2Vec2 local = b2InvTransformWorldPoint( s->transform, p );
 	return s->type == b2_circleShape	? b2PointInCircle( &s->circle, local )
 		   : s->type == b2_capsuleShape ? b2PointInCapsule( &s->capsule, local )
