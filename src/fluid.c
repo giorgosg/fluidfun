@@ -540,6 +540,8 @@ void b2FreeFluid( b2fFluid* f )
 	b2Array_Destroy( f->bodyOfIndex );
 	b2Array_Destroy( f->gradedBodies );
 	b2Array_Destroy( f->reactions );
+	b2Array_Destroy( f->reactionStamps );
+	b2Array_Destroy( f->reactionBodies );
 	b2Array_Destroy( f->patches );
 	b2Array_Destroy( f->cellHold );
 	b2fShapeBins* bins[3] = { &f->shapeBins, &f->fixedBins, &f->sleepBins };
