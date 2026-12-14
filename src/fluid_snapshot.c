@@ -451,10 +451,12 @@ uint64_t b2fHashFluid( const b2World* world, uint64_t hash, bool deep )
 		hash = MixBits( hash, &f->springs.count, sizeof( int ) );
 		hash = MixBits( hash, f->springs.data, (size_t)f->springs.count * sizeof( b2fSpring ) );
 	}
+	// A liquid's generation is left out: it only tells its ids from those of the slot's earlier liquids, and it comes
+	// from the world slot's liquidSerial, which outlives the world, so the same world built again in the slot would hash
+	// differently. The snapshot keeps it, for the ids.
 	for ( int l = 0; l < f->liquidCount; ++l )
 	{
 		hash = ( hash ^ (uint64_t)f->liquids[l].alive ) * B2_SNAP_FNV_PRIME;
-		hash = ( hash ^ (uint64_t)f->liquids[l].generation ) * B2_SNAP_FNV_PRIME;
 	}
 	for ( int e = 0; e < f->emitterCount; ++e )
 	{

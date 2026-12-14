@@ -1738,6 +1738,45 @@ static int FluidThinWall( void )
 	return 0;
 }
 
+// The state hash covers what moves the liquid, not its ids. A liquid's id generation comes from the world slot, which
+// keeps counting across worlds so a stale id never fits, so the same world built twice in one slot once hashed apart.
+static uint64_t BuildPoolHash( b2WorldId* worldId, b2LiquidId* liquidId )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	*worldId = b2CreateWorld( &worldDef );
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	b2BodyId groundId = b2CreateBody( *worldId, &bodyDef );
+	b2ShapeDef shapeDef = b2DefaultShapeDef();
+	b2Polygon floor = b2MakeOffsetBox( 5.0f, 0.5f, ( b2Vec2 ){ 0.0f, -0.5f }, b2Rot_identity );
+	b2CreatePolygonShape( groundId, &shapeDef, &floor );
+
+	b2FluidDef def = b2DefaultFluidDef();
+	b2FluidId fluidId = b2CreateFluid( *worldId, &def );
+	b2LiquidDef water = b2DefaultLiquidDef();
+	*liquidId = b2CreateLiquid( fluidId, &water );
+	b2Liquid_SpawnCircle( *liquidId, ( b2Pos ){ 0.0f, 1.0f }, 0.5f, b2Vec2_zero );
+	for ( int i = 0; i < 20; ++i )
+	{
+		b2World_Step( *worldId, 1.0f / 60.0f, 4 );
+	}
+	return b2World_GetStateHash( *worldId );
+}
+
+static int FluidHashAcrossWorlds( void )
+{
+	b2WorldId firstWorld, secondWorld;
+	b2LiquidId firstLiquid, secondLiquid;
+	uint64_t first = BuildPoolHash( &firstWorld, &firstLiquid );
+	b2DestroyWorld( firstWorld );
+	uint64_t second = BuildPoolHash( &secondWorld, &secondLiquid );
+	b2DestroyWorld( secondWorld );
+
+	ENSURE( secondWorld.index1 == firstWorld.index1 );
+	ENSURE( secondLiquid.generation != firstLiquid.generation );
+	ENSURE( second == first );
+	return 0;
+}
+
 // A drop far from the rest of the liquid neither makes the grid's cells larger nor misses the floor under it. The 3 km
 // between them is cut out of the grid's y axis, which then has a stretch for each. Shapes are gathered around the pool
 // and around the drop, so a wall reaching both is taken once and the boxes in between not at all.
@@ -2302,6 +2341,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidLateAdaptive );
 	RUN_SUBTEST( FluidThinWall );
 	RUN_SUBTEST( FluidFarStray );
+	RUN_SUBTEST( FluidHashAcrossWorlds );
 	RUN_SUBTEST( FluidInvalidDefs );
 	RUN_SUBTEST( FluidRegions );
 	RUN_SUBTEST( FluidEmitterOnBody );
