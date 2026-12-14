@@ -2478,12 +2478,12 @@ void b2fFindContacts( b2fFluid* f, b2SubStepContext* context, bool all )
 
 // The push out of shapes and the friction along them, with nothing for the bodies, for passes that run outside a step
 // with the bodies held
-void b2fCollideHeld( b2fFluid* f )
+void b2fCollideHeld( b2fFluid* f, b2SubStepContext* context )
 {
 	if ( f->shapes.count > 0 )
 	{
 		StartReactions( f );
-		CollideTask( 0, B2F_CHUNK_COUNT, 0, f );
+		b2SubStep_ParallelFor( context, CollideTask, B2F_CHUNK_COUNT, 1, f );
 	}
 }
 

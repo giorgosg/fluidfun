@@ -849,6 +849,10 @@ struct b2fFluid
 	float targetsTime;
 	int targetsSubStep;
 	int stepSubStepCount;
+	// The prepare before a step, which settling spawns divides (b2PrepareFluid): when it began, and the substep the
+	// spawns settle at
+	uint64_t prepareTicks;
+	float prepareH;
 
 	// What the liquid tells the caller after each step (fluid_state.c). Time and substeps the liquid ran this step.
 	float stepTime;
@@ -1058,7 +1062,7 @@ void b2fApplyPending( b2fFluid* f );
 void b2fFindContacts( b2fFluid* f, b2SubStepContext* context, bool all );
 void b2fCollide( b2fFluid* f, b2SubStepContext* context );
 void b2fHoldBodies( b2fFluid* f );
-void b2fCollideHeld( b2fFluid* f );
+void b2fCollideHeld( b2fFluid* f, b2SubStepContext* context );
 bool b2fShapeDistance( const b2fShape* s, b2Vec2 p, float* distance, b2Vec2* normal );
 // A Box2D shape's outline in its body's frame, into shape's type, p1, p2, radius and polygon; false for a type the
 // liquid does not handle
@@ -1135,5 +1139,8 @@ void b2fFreeState( b2fFluid* f );
 // toward at the end of the step
 void b2fSizeTargets( b2fFluid* f, b2SubStepContext* context );
 bool b2fAdaptSizes( b2fFluid* f );
-// Gives particles waiting since their spawn the sizes their depth asks for, with no movement, for a step of h a substep
-void b2fCoarsenSpawned( b2fFluid* f, float h );
+// Whether particles wait since their spawn for their sizes before a step of h a substep; forgets them if none can change
+bool b2fSpawnsWaiting( b2fFluid* f, float h );
+// Gives them the sizes their depth asks for, with no movement, and settles them, on the workers of the context
+// (b2SettleFluidSpawns) or on this thread with none
+void b2fCoarsenSpawned( b2fFluid* f, b2SubStepContext* context, float h );

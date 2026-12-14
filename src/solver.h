@@ -69,6 +69,8 @@ typedef enum b2StepPhase
 {
 	b2_stepIdle,
 	b2_stepBegin,
+	// fluidfun: the fluid settles its spawns on the solver's tasks, then finishes its prepare
+	b2_stepFluidSpawns,
 	b2_stepCrossPairs,
 	b2_stepSelfPairs,
 	b2_stepCollide,
@@ -198,8 +200,10 @@ typedef struct b2StepContext
 	bool joinTree;
 	bool signalSemaphores;
 
-	// fluidfun: every body is asleep and the solver's tasks run only the fluid, see b2BeginSolve
+	// fluidfun: the solver's tasks run only the fluid (b2BeginFluidStage): its sub-steps, as every body is asleep, see
+	// b2BeginSolve, or with fluidSpawns the spawns it settles before the step, see b2AdvanceStep
 	bool fluidOnly;
+	bool fluidSpawns;
 
 	int batchTaskBase;
 	int batchTaskCount;
@@ -365,7 +369,9 @@ static inline b2Softness b2MakeSoft( float hertz, float zeta, float h )
 }
 
 bool b2BeginSolve( b2World* world, b2StepContext* stepContext );
-void b2EndFluidSolve( b2World* world, b2StepContext* stepContext );
+// fluidfun: the solver's tasks for the fluid alone, its sub-steps or with spawns its spawns' settling, and their end
+void b2BeginFluidStage( b2World* world, b2StepContext* stepContext, bool spawns );
+void b2EndFluidStage( b2World* world, b2StepContext* stepContext );
 void b2BeginFinalize( b2World* world, b2StepContext* stepContext );
 void b2BeginBullets( b2World* world, b2StepContext* stepContext );
 void b2EndBullets( b2World* world, b2StepContext* stepContext );

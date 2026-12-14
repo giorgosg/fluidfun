@@ -1094,10 +1094,10 @@ void b2SubStep_ParallelFor( b2SubStepContext* context, b2ParallelForCallback* ta
 	b2ExecuteMainStage( stage, stepContext, syncBits );
 }
 
-// fluidfun: with every body asleep the solver's tasks run only the fluid's sub-steps, on a stage list that holds only
-// the fluid's stage. The orchestrator runs the sub-steps and the other tasks spin as they do in the solver, taking
-// blocks of the fluid's loops.
-static void b2FluidOnlySubSteps( b2StepContext* context )
+// fluidfun: the solver's tasks running only the fluid, on a stage list that holds only the fluid's stage: the fluid's
+// sub-steps in a step with every body asleep, or the spawns it settles before the step (b2SettleFluidSpawns). The
+// orchestrator runs the fluid and the other tasks spin as they do in the solver, taking blocks of the fluid's loops.
+static void b2FluidOnlyStage( b2StepContext* context )
 {
 	b2World* world = context->world;
 	b2SubStepContext subStepContext = { 0 };
@@ -1107,9 +1107,16 @@ static void b2FluidOnlySubSteps( b2StepContext* context )
 	subStepContext.stageIndex = 0;
 	context->subStep = &subStepContext;
 
-	for ( int i = 0; i < context->subStepCount; ++i )
+	if ( context->fluidSpawns )
 	{
-		b2FluidSubStep( &subStepContext, i, context->h, world->fluid );
+		b2SettleFluidSpawns( &subStepContext, world->fluid );
+	}
+	else
+	{
+		for ( int i = 0; i < context->subStepCount; ++i )
+		{
+			b2FluidSubStep( &subStepContext, i, context->h, world->fluid );
+		}
 	}
 
 	context->subStep = NULL;
@@ -1131,7 +1138,7 @@ static void b2SolverTask( void* taskContext )
 
 		if ( context->fluidOnly )
 		{
-			b2FluidOnlySubSteps( context );
+			b2FluidOnlyStage( context );
 
 			// Signal workers to finish
 			b2AtomicStoreU32( &context->atomicSyncBits, UINT_MAX );
@@ -1411,9 +1418,8 @@ static void b2BulletBodyTask( int startIndex, int endIndex, int workerIndex, voi
 	b2TracyCZoneEnd( bullet_body_task );
 }
 
-// Solve with graph coloring
-// fluidfun: the solver's tasks for a step with every body asleep, see b2FluidOnlySubSteps
-static void b2BeginFluidSolve( b2World* world, b2StepContext* stepContext )
+// fluidfun: the solver's tasks running only the fluid's stage, see b2FluidOnlyStage
+void b2BeginFluidStage( b2World* world, b2StepContext* stepContext, bool spawns )
 {
 	int workerCount = world->workerCount;
 	int maxBlockCount = 4 * workerCount;
@@ -1427,6 +1433,7 @@ static void b2BeginFluidSolve( b2World* world, b2StepContext* stepContext )
 	}
 
 	stepContext->fluidOnly = true;
+	stepContext->fluidSpawns = spawns;
 	stepContext->workerCount = workerCount;
 	stepContext->stageCount = 1;
 	stepContext->stages = stages;
@@ -1444,13 +1451,19 @@ static void b2BeginFluidSolve( b2World* world, b2StepContext* stepContext )
 	}
 }
 
-void b2EndFluidSolve( b2World* world, b2StepContext* stepContext )
+void b2EndFluidStage( b2World* world, b2StepContext* stepContext )
 {
 	B2_ASSERT( stepContext->fluidOnly );
 	b2StackFree( &world->stack, stepContext->fluidBlocks );
 	b2StackFree( &world->stack, stepContext->stages );
+	stepContext->fluidOnly = false;
+	stepContext->fluidSpawns = false;
+	stepContext->fluidBlocks = NULL;
+	stepContext->stages = NULL;
+	stepContext->stageCount = 0;
 }
 
+// Solve with graph coloring
 bool b2BeginSolve( b2World* world, b2StepContext* stepContext )
 {
 	int simdShift = world->simdWidth == 8 ? 3 : 2;
@@ -1466,7 +1479,7 @@ bool b2BeginSolve( b2World* world, b2StepContext* stepContext )
 		// The fluid keeps moving while every body sleeps
 		if ( world->fluid != NULL )
 		{
-			b2BeginFluidSolve( world, stepContext );
+			b2BeginFluidStage( world, stepContext, false );
 			return true;
 		}
 
