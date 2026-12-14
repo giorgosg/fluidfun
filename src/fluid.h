@@ -21,9 +21,18 @@ typedef struct b2SubStepContext b2SubStepContext;
 void b2SubStep_ParallelFor( b2SubStepContext* context, b2ParallelForCallback* task, int itemCount, int minRange,
 							void* taskContext );
 
-// Before a step, while the world is unlocked: gives spawned particles waiting for them their sizes, runs the emitters
-// for a step of this time and gathers the shapes near the liquid
-void b2PrepareFluid( struct b2fFluid* fluid, float timeStep, int subStepCount );
+// The fluid's prepare, before Box2D's step, in three parts. First, while the world is unlocked: takes the last step's push
+// on the bodies and the changes to sleep. Returns whether spawned particles wait for their sizes.
+bool b2PrepareFluid( struct b2fFluid* fluid, float timeStep, int subStepCount );
+
+// Then, if they wait, in the step's first phase: gives them their sizes and settles them into place, on the solver's
+// tasks running only the fluid's stage (b2BeginFluidStage), whose loops this context hands out. The same at any worker
+// count, and with a null context on the calling thread.
+void b2SettleFluidSpawns( b2SubStepContext* context, struct b2fFluid* fluid );
+
+// Last, on the calling thread with the world locked, which nothing it calls checks: runs the emitters for a step of
+// this time and gathers the shapes near the liquid
+void b2FinishFluidPrepare( struct b2fFluid* fluid, float timeStep );
 
 // Once per sub-step after the first, before Box2D integrates velocities: hands the bodies the liquid's push from the
 // last sub-step, an impulse that waited on the fluid's bodies (b2fApplyPending)

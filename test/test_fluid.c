@@ -1472,7 +1472,7 @@ static int FluidCoarsenSpawns( void )
 		b2Vec2 velocity = { 1.0f, 0.0f };
 		int added = b2Liquid_SpawnBox( waterId, ( b2Pos ){ -4.0f, 0.1f }, ( b2Pos ){ 0.0f, 4.1f }, velocity );
 		f->worldGravity = b2World_GetGravity( worldId );
-		b2fCoarsenSpawned( f, 1.0f / 240.0f );
+		b2fCoarsenSpawned( f, NULL, 1.0f / 240.0f );
 		ENSURE( f->count < before + added / 2 );
 
 		int kept = 0;

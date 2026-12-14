@@ -1360,13 +1360,59 @@ static bool IsMerged( const b2fFluid* f, int i )
 #define B2F_SETTLE_MOVE 0.02f
 #define B2F_SETTLE_ITERATIONS 64
 
+// What settling's own loops share: where each particle started, and each worker's largest move of a merged particle.
+// The largest of those is the same however the particles are split, so the test does not depend on the worker count.
+typedef struct b2fSettlePass
+{
+	b2fFluid* f;
+	const int* from;
+	int* to;
+	float largest[B2_MAX_WORKERS];
+} b2fSettlePass;
+
+// Where each particle started, carried through the sort that just ran: the awake ones moved by its permutation
+static void SettleFromTask( int start, int end, int worker, void* context )
+{
+	B2_UNUSED( worker );
+	b2fSettlePass* pass = context;
+	const b2fFluid* f = pass->f;
+	int a = f->activeCount;
+	for ( int i = start; i < end; ++i )
+	{
+		pass->to[i] = i < a ? pass->from[f->permutation[i]] : pass->from[i];
+	}
+}
+
+// Velocities back to zero, the particles that did not merge back where they were, and the largest move of those that did
+static void SettleResetTask( int start, int end, int worker, void* context )
+{
+	b2fSettlePass* pass = context;
+	b2fFluid* f = pass->f;
+	float largest = pass->largest[worker];
+	for ( int i = start; i < end; ++i )
+	{
+		f->vx[i] = 0.0f;
+		f->vy[i] = 0.0f;
+		if ( IsMerged( f, i ) == false )
+		{
+			f->pos[i] = f->prev[i];
+			continue;
+		}
+		float dx = (float)( f->pos[i].x - f->prev[i].x ), dy = (float)( f->pos[i].y - f->prev[i].y );
+		float move = sqrtf( dx * dx + dy * dy ) / b2fLatticeSize( f->size[i] );
+		largest = move > largest ? move : largest;
+	}
+	pass->largest[worker] = largest;
+}
+
 // A merged particle sits at the mean of where its mass came from, so merged liquid is unevenly spaced, and in its first
 // step the pressure that evens it out threw the pool about, at 2 to 4 m/s rms. So before it moves, the solver's own
 // passes run on the merged particles alone, with gravity, each from rest: every iteration predicts, sorts, finds
 // contacts, relaxes density and pushes out of shapes, and then velocities go back to zero. The spawn's particles that
 // did not merge, which line its outline, and all other liquid, are put back after each iteration, and bodies stand
-// where they are and feel nothing. Velocities are then what they were before, so only positions change.
-static void SettleMerged( b2fFluid* f )
+// where they are and feel nothing. Velocities are then what they were before, so only positions change. The passes run
+// on the step's workers, as in a substep, and compute the same at any worker count.
+static void SettleMerged( b2fFluid* f, b2SubStepContext* context )
 {
 	int n = f->count;
 	bool any = false;
@@ -1380,7 +1426,7 @@ static void SettleMerged( b2fFluid* f )
 	}
 
 	// Filed first, so the sorts below move only the awake particles
-	b2fSortParticles( f, NULL );
+	b2fSortParticles( f, context );
 
 	// Sorts move particles, so each keeps where it started, to take back its velocity from there. Scratch on the world's
 	// arena, freed in reverse order below; from and scratch swap during the iterations, so the frees use the originals.
@@ -1406,35 +1452,28 @@ static void SettleMerged( b2fFluid* f )
 	f->springy = false;
 	b2fGatherShapes( f );
 
+	b2fSettlePass pass = { .f = f };
 	for ( int iteration = 0; iteration < B2F_SETTLE_ITERATIONS; ++iteration )
 	{
-		b2fPredict( f, NULL );
-		b2fSortAwake( f, NULL );
-		for ( int i = 0; i < n; ++i )
-		{
-			scratch[i] = i < f->activeCount ? from[f->permutation[i]] : from[i];
-		}
+		b2fPredict( f, context );
+		b2fSortAwake( f, context );
+		pass.from = from;
+		pass.to = scratch;
+		b2SubStep_ParallelFor( context, SettleFromTask, n, 2048, &pass );
 		int* swap = from;
 		from = scratch;
 		scratch = swap;
 		b2fHoldBodies( f );
-		b2fFindContacts( f, NULL, false );
-		b2fRelaxDensity( f, NULL );
-		b2fCollideHeld( f );
+		b2fFindContacts( f, context, false );
+		b2fRelaxDensity( f, context );
+		b2fCollideHeld( f, context );
 
+		memset( pass.largest, 0, sizeof( pass.largest ) );
+		b2SubStep_ParallelFor( context, SettleResetTask, n, 2048, &pass );
 		float largest = 0.0f;
-		for ( int i = 0; i < n; ++i )
+		for ( int w = 0; w < B2_MAX_WORKERS; ++w )
 		{
-			f->vx[i] = 0.0f;
-			f->vy[i] = 0.0f;
-			if ( IsMerged( f, i ) == false )
-			{
-				f->pos[i] = f->prev[i];
-				continue;
-			}
-			float dx = (float)( f->pos[i].x - f->prev[i].x ), dy = (float)( f->pos[i].y - f->prev[i].y );
-			float move = sqrtf( dx * dx + dy * dy ) / b2fLatticeSize( f->size[i] );
-			largest = move > largest ? move : largest;
+			largest = pass.largest[w] > largest ? pass.largest[w] : largest;
 		}
 		if ( largest < B2F_SETTLE_MOVE )
 		{
@@ -1461,19 +1500,30 @@ static void SettleMerged( b2fFluid* f )
 // Particles do not move between passes, so this is the sizes the liquid would settle to if it held still, by the rules
 // of the passes during steps: those within the split and merge limits of their targets stay as they are. Each pass sorts
 // again, since merges and splits change the particles and their sizes.
-void b2fCoarsenSpawned( b2fFluid* f, float h )
+bool b2fSpawnsWaiting( b2fFluid* f, float h )
 {
 	if ( f->coarsenLiquids == 0 || f->adaptive == false || f->count == 0 || h <= 0.0f )
 	{
 		f->coarsenLiquids = 0;
+		return false;
+	}
+	return true;
+}
+
+void b2fCoarsenSpawned( b2fFluid* f, b2SubStepContext* context, float h )
+{
+	if ( b2fSpawnsWaiting( f, h ) == false )
+	{
 		return;
 	}
 
+	// The sorts and the size passes' measuring and targets run on the workers; the exchanges run on this thread, in
+	// particle order, as at the end of a step
 	f->h = h;
 	for ( int pass = 0; pass < B2F_COARSEN_PASSES; ++pass )
 	{
-		b2fSortParticles( f, NULL );
-		SizeTargets( f, NULL, 0.0f, true );
+		b2fSortParticles( f, context );
+		SizeTargets( f, context, 0.0f, true );
 		ExchangeMass( f, 0.0f, true );
 		if ( f->sizeChanges == 0 )
 		{
@@ -1481,6 +1531,6 @@ void b2fCoarsenSpawned( b2fFluid* f, float h )
 		}
 	}
 
-	SettleMerged( f );
+	SettleMerged( f, context );
 	f->coarsenLiquids = 0;
 }

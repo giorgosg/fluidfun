@@ -1096,6 +1096,27 @@ static b2TaskBatch b2AdvanceStep( b2World* world )
 		switch ( context->phase )
 		{
 			case b2_stepBegin:
+				// fluidfun: spawned liquid waiting for its sizes gets them and settles first, on the solver's tasks
+				// running only the fluid's stage, which hand its loops to the workers
+				context->phase = b2_stepFluidSpawns;
+				if ( context->fluidSpawns )
+				{
+					b2BeginFluidStage( world, context, true );
+				}
+				break;
+
+			case b2_stepFluidSpawns:
+				if ( context->fluidOnly )
+				{
+					b2EndFluidStage( world, context );
+				}
+				if ( world->fluid != NULL )
+				{
+					b2FinishFluidPrepare( world->fluid, context->dt );
+				}
+
+				// The step's timer starts after the fluid's prepare, which b2FinishFluid adds to it
+				context->stepTicks = b2GetTicks();
 				context->phase = b2_stepCrossPairs;
 				context->pairTicks = b2GetTicks();
 				context->pairsUpdated = b2BeginPairs( world );
@@ -1171,7 +1192,7 @@ static b2TaskBatch b2AdvanceStep( b2World* world )
 				if ( context->fluidOnly )
 				{
 					// Every body is asleep, so nothing moved but the liquid
-					b2EndFluidSolve( world, context );
+					b2EndFluidStage( world, context );
 					world->profile.solve = b2GetMilliseconds( context->solveTicks );
 					b2EnterSensors( world, context );
 					break;
@@ -1226,11 +1247,9 @@ static b2TaskBatch b2StartStep( b2World* world, b2WorldId worldId, float timeSte
 
 	world->profile = (b2Profile){ 0 };
 
-	// The fluid gathers the shapes near it while the world can still be asked things
-	if ( world->fluid != NULL )
-	{
-		b2PrepareFluid( world->fluid, timeStep, subStepCount );
-	}
+	// The fluid takes its push on the bodies and its changes to sleep while the world is unlocked. Spawns waiting for
+	// their sizes settle in the step's first phase, and the rest of the prepare follows them (b2AdvanceStep).
+	bool fluidSpawns = world->fluid != NULL && b2PrepareFluid( world->fluid, timeStep, subStepCount );
 
 	world->locked = true;
 
@@ -1246,6 +1265,7 @@ static b2TaskBatch b2StartStep( b2World* world, b2WorldId worldId, float timeSte
 	context->world = world;
 	context->dt = timeStep;
 	context->subStepCount = subStepCount;
+	context->fluidSpawns = fluidSpawns;
 	context->phase = b2_stepBegin;
 	context->stepTicks = b2GetTicks();
 
@@ -1397,6 +1417,14 @@ void b2World_Step( b2WorldId worldId, float timeStep, int subStepCount )
 	{
 		switch ( world->stepContext->phase )
 		{
+			case b2_stepFluidSpawns:
+			{
+				b2TracyCZoneNC( fluid_spawns, "Fluid Spawns", b2_colorIndigo, true );
+				b2RunTaskBatch( &driver, batch );
+				b2TracyCZoneEnd( fluid_spawns );
+			}
+			break;
+
 			case b2_stepCrossPairs:
 			case b2_stepSelfPairs:
 			{

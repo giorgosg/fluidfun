@@ -1110,30 +1110,37 @@ b2FluidProfile b2Fluid_GetProfile( b2FluidId fluidId )
 	return f->profile;
 }
 
-void b2PrepareFluid( b2fFluid* f, float timeStep, int subStepCount )
+bool b2PrepareFluid( b2fFluid* f, float timeStep, int subStepCount )
 {
-	uint64_t ticks = b2GetTicks();
+	f->prepareTicks = b2GetTicks();
 	memset( &f->profile, 0, sizeof( f->profile ) );
 	f->stepSubStepCount = subStepCount;
 
 	// The last substep's push on the bodies, which the last step left for Box2D to take before it integrates again
 	b2fApplyPending( f );
 
-	// Spawned particles waiting for their sizes get them first, at this step's substep, and settle into place, which
+	// Spawned particles waiting for their sizes get them next, at this step's substep, and settle into place, which
 	// gathers the shapes itself, where they are now. Sleep comes first: a change of gravity wakes everything.
 	uint64_t sleepTicks = b2GetTicks();
 	b2fPrepareSleep( f, f->world->gravity );
 	f->profile.sleep += b2GetMilliseconds( sleepTicks );
 	f->worldGravity = f->world->gravity;
-	if ( f->coarsenLiquids != 0 && timeStep > 0.0f )
-	{
-		b2fCoarsenSpawned( f, timeStep / (float)( subStepCount > 1 ? subStepCount : 1 ) );
-	}
+	f->prepareH = timeStep > 0.0f ? timeStep / (float)( subStepCount > 1 ? subStepCount : 1 ) : 0.0f;
+	return b2fSpawnsWaiting( f, f->prepareH );
+}
+
+void b2SettleFluidSpawns( b2SubStepContext* context, b2fFluid* f )
+{
+	b2fCoarsenSpawned( f, context, f->prepareH );
+}
+
+void b2FinishFluidPrepare( b2fFluid* f, float timeStep )
+{
 	b2fStepEmitters( f, timeStep );
 	// What woke between steps wakes the rest of its spring group before the first substep predicts anything
 	if ( f->springy && ( f->sleepOn || f->springAsleep != 0 ) )
 	{
-		sleepTicks = b2GetTicks();
+		uint64_t sleepTicks = b2GetTicks();
 		b2fBuildIdMap( f );
 		b2fSpringGroups( f, false );
 		b2fCountAsleep( f );
@@ -1144,7 +1151,7 @@ void b2PrepareFluid( b2fFluid* f, float timeStep, int subStepCount )
 	f->stepTime = 0.0f;
 	f->stepSubSteps = 0;
 	f->subStepTime = 0.0f;
-	f->profile.total = b2GetMilliseconds( ticks );
+	f->profile.total = b2GetMilliseconds( f->prepareTicks );
 	f->profile.prepare = f->profile.total - f->profile.sleep;
 }
 
