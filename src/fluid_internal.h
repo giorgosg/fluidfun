@@ -642,7 +642,7 @@ struct b2fFluid
 	// radius and the solver's lengths go by it; particle sizes are in particleSpacing (b2fLatticeSize).
 	float spacing;
 	float radius;	 // interaction radius h, twice the spacing
-	float cellSize;	 // smallest grid cell, h plus a skin, since moves after the sort outdate the grid
+	float cellSize;	 // smallest grid cell, h plus a skin, since moves after the sort outdate the grid; half that with uniform sizes
 	float fineArea;	 // the area a finest particle fills at rest, which adaptive sizes count mass in, whatever the liquid
 	float restDensity;
 	// Room for this many particles in every per-particle array, which b2fGrow doubles up to def.maxCapacity

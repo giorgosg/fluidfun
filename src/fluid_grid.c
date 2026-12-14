@@ -710,7 +710,12 @@ static void BuildGrid( b2fFluid* f, b2SubStepContext* context, b2fGrid* grid, co
 	grid->largest = largest;
 
 	// The border holds the widest search: a reach of at most twice the largest size, and one more cell for the merge
-	// search, which runs after particles have moved. Uniform sizes keep one border cell.
+	// search, which runs after particles have moved. Uniform sizes have cells half as wide, with the same skin, and search
+	// two cells each side, which reach as far as one cell of the full size, so they keep two border cells. The finer cells
+	// fit the circle of the interaction radius better: the density pass searches the cells of a square round the particle
+	// (WindowSpan), which cut the 3 m pool's density pass by 19% and the Jelly And Dough's, which searches whole windows
+	// of them, by 9% (findings 124). With sizes that vary the windows are 5-9 cells of the full size already, and halving
+	// them made the Tank's density pass 33% slower in a prototype, as the rows doubled.
 	// The grid covers every particle when that fits at the smallest cell. Otherwise it covers the bulk of the
 	// liquid when that fits (b2fFindBulk), and the particles outside go in the cells along its edge, the nearest to
 	// them. Cells only gather candidates, which every pass accepts by their distance, so a particle in the wrong cell
@@ -721,8 +726,8 @@ static void BuildGrid( b2fFluid* f, b2SubStepContext* context, b2fGrid* grid, co
 	// When the liquid is in parts far apart, the empty space between them along each axis is cut out first, which keeps
 	// the smallest cell however far apart the parts are (b2fAxis). Only where that does not fit either, as with spray
 	// over a wide area, does the grid fall back to the bulk and to larger cells.
-	float cs = f->cellSize;
-	int border = adaptive ? (int)ceilf( 2.0f * largest / cs ) + 1 : 1;
+	float cs = adaptive ? f->cellSize : 0.5f * f->cellSize;
+	int border = adaptive ? (int)ceilf( 2.0f * largest / cs ) + 1 : 2;
 	int64_t cellLimit = CellLimit( count );
 	grid->all = box;
 	grid->bulkOnly = false;
@@ -742,7 +747,7 @@ static void BuildGrid( b2fFluid* f, b2SubStepContext* context, b2fGrid* grid, co
 		}
 		while ( true )
 		{
-			border = adaptive ? (int)ceilf( 2.0f * largest / cs ) + 1 : 1;
+			border = adaptive ? (int)ceilf( 2.0f * largest / cs ) + 1 : 2;
 			width = CellsAcross( box.minX, box.maxX, cs, border );
 			height = CellsAcross( box.minY, box.maxY, cs, border );
 			if ( width <= B2F_GRID_SIDE && height <= B2F_GRID_SIDE && (int64_t)width * height <= cellLimit )
