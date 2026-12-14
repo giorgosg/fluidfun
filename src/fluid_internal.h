@@ -781,8 +781,15 @@ struct b2fFluid
 	// liquid by the body, and the body's generation plus one then, zero for none (fluid_adapt.c)
 	b2Array( int ) gradedBodies;
 	int gradeSerial;
-	// What each chunk of particles gives each body in a substep, B2F_CHUNK_COUNT times the bodies, summed afterwards
+	// What each chunk of particles gives each body in a substep, B2F_CHUNK_COUNT times the bodies, then the totals,
+	// summed afterwards. A chunk reaches few of the bodies, so only the slots it writes are cleared and summed: each
+	// slot holds the substep's serial in reactionStamps once written in it, and each chunk lists the bodies it wrote,
+	// in reactionBodies, from chunk times the bodies on, reactionCounts of them.
 	b2Array( b2fReaction ) reactions;
+	b2Array( int ) reactionStamps;
+	b2Array( int ) reactionBodies;
+	int reactionCounts[B2F_CHUNK_COUNT];
+	int reactionSerial;
 	b2Array( b2fPatch ) patches;
 	// The shapes in the blocks of each substep's grid, and the shapes forces do not move in a grid over them, once a
 	// step, for finding patches; and the shapes in the blocks of the sleep grid, for asleep particles

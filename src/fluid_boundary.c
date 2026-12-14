@@ -1099,8 +1099,15 @@ void b2fGatherShapes( b2fFluid* f )
 		}
 	}
 
-	int needed = f->bodies.count * B2F_CHUNK_COUNT;
-	b2fArray_ResizeGrow( f->reactions, needed );
+	// A slot not yet written holds a serial older than any substep's to come, so only new entries need setting
+	int needed = f->bodies.count * B2F_CHUNK_COUNT, stamped = f->reactionStamps.count;
+	b2fArray_ResizeGrow( f->reactions, needed + f->bodies.count );
+	b2fArray_ResizeGrow( f->reactionStamps, needed );
+	b2fArray_ResizeGrow( f->reactionBodies, needed );
+	if ( needed > stamped )
+	{
+		memset( f->reactionStamps.data + stamped, 0, (size_t)( needed - stamped ) * sizeof( int ) );
+	}
 
 	FindPatches( f );
 	FindSurfaces( f );
@@ -1367,6 +1374,34 @@ static void ContactTask( int start, int end, int worker, void* context )
 
 // Reactions go to a chunk chosen by particle index, and chunks sum in order, so the total does not
 // depend on which worker ran which chunk.
+// Starts a substep's reactions: every slot's stamp is now out of date, and no chunk has listed a body
+static void StartReactions( b2fFluid* f )
+{
+	f->reactionSerial += 1;
+	if ( f->reactionSerial == INT_MAX )
+	{
+		memset( f->reactionStamps.data, 0, (size_t)f->reactionStamps.count * sizeof( int ) );
+		f->reactionSerial = 1;
+	}
+	memset( f->reactionCounts, 0, sizeof( f->reactionCounts ) );
+}
+
+// A chunk's reaction on a body, cleared and listed the first time the chunk writes it in the substep. Chunks never
+// share a slot, so workers running different chunks never touch the same one.
+static inline b2fReaction* ChunkReaction( b2fFluid* f, int chunk, int bodyIndex )
+{
+	int slot = chunk * f->bodies.count + bodyIndex;
+	b2fReaction* reaction = f->reactions.data + slot;
+	if ( f->reactionStamps.data[slot] != f->reactionSerial )
+	{
+		f->reactionStamps.data[slot] = f->reactionSerial;
+		memset( reaction, 0, sizeof( b2fReaction ) );
+		f->reactionBodies.data[chunk * f->bodies.count + f->reactionCounts[chunk]] = bodyIndex;
+		f->reactionCounts[chunk] += 1;
+	}
+	return reaction;
+}
+
 // A particle near two shapes of one body counts once for it, at its nearest shape: the index of the body's contact
 // with the largest share, for the body's first contact, and -1 for any other contact with the same body
 static inline int NearestContact( const b2fContact* contacts, int count, int c )
@@ -1475,9 +1510,6 @@ static void CollideTask( int start, int end, int worker, void* context )
 
 	for ( int chunk = start; chunk < end; ++chunk )
 	{
-		b2fReaction* reactions = f->reactions.data + chunk * f->bodies.count;
-		memset( reactions, 0, (size_t)f->bodies.count * sizeof( b2fReaction ) );
-
 		int first = (int)( (int64_t)f->activeCount * chunk / B2F_CHUNK_COUNT );
 		int last = (int)( (int64_t)f->activeCount * ( chunk + 1 ) / B2F_CHUNK_COUNT );
 		for ( int i = first; i < last; ++i )
@@ -1508,7 +1540,7 @@ static void CollideTask( int start, int end, int worker, void* context )
 					float impulseX = -impulse * contacts[c].normalX;
 					float impulseY = -impulse * contacts[c].normalY;
 					float rx = (float)( f->pos[i].x - body->center.x ), ry = (float)( f->pos[i].y - body->center.y );
-					b2fReaction* reaction = reactions + contacts[c].bodyIndex;
+					b2fReaction* reaction = ChunkReaction( f, chunk, contacts[c].bodyIndex );
 					reaction->x += impulseX;
 					reaction->y += impulseY;
 					reaction->angular += rx * impulseY - ry * impulseX;
@@ -1560,7 +1592,7 @@ static void CollideTask( int start, int end, int worker, void* context )
 				{
 					// A sleeping body feels nothing, but liquid within its reach that has not been still for
 					// B2_TIME_TO_SLEEP wakes it after the step. Still liquid, awake or asleep, lets it sleep on.
-					reactions[contacts[c].bodyIndex].wetMass += m;
+					ChunkReaction( f, chunk, contacts[c].bodyIndex )->wetMass += m;
 				}
 			}
 
@@ -1709,7 +1741,7 @@ static void CollideTask( int start, int end, int worker, void* context )
 					float kept = push < inward ? push : inward;
 					float reactX = moveX + ( kept - push ) * n.x, reactY = moveY + ( kept - push ) * n.y;
 					float impulseX = -m * reactX * inv, impulseY = -m * reactY * inv;
-					b2fReaction* reaction = reactions + s->bodyIndex;
+					b2fReaction* reaction = ChunkReaction( f, chunk, s->bodyIndex );
 					reaction->x += impulseX;
 					reaction->y += impulseY;
 					reaction->angular += r.x * impulseY - r.y * impulseX;
@@ -2450,6 +2482,7 @@ void b2fCollideHeld( b2fFluid* f )
 {
 	if ( f->shapes.count > 0 )
 	{
+		StartReactions( f );
 		CollideTask( 0, B2F_CHUNK_COUNT, 0, f );
 	}
 }
@@ -2461,14 +2494,19 @@ void b2fCollide( b2fFluid* f, b2SubStepContext* context )
 		return;
 	}
 
+	StartReactions( f );
 	b2SubStep_ParallelFor( context, CollideTask, B2F_CHUNK_COUNT, 1, f );
 
-	// Chunk 0 holds the totals, summed in chunk order so the result does not depend on the workers
-	b2fReaction* totals = f->reactions.data;
-	for ( int chunk = 1; chunk < B2F_CHUNK_COUNT; ++chunk )
+	// The totals, after the chunks, summed in chunk order so the result does not depend on the workers. A chunk's sums
+	// start at +0 and so are never -0: leaving out the slots a chunk did not write, which held +0, changes no total.
+	b2fReaction* totals = f->reactions.data + B2F_CHUNK_COUNT * f->bodies.count;
+	memset( totals, 0, (size_t)f->bodies.count * sizeof( b2fReaction ) );
+	for ( int chunk = 0; chunk < B2F_CHUNK_COUNT; ++chunk )
 	{
-		for ( int i = 0; i < f->bodies.count; ++i )
+		const int* listed = f->reactionBodies.data + chunk * f->bodies.count;
+		for ( int k = 0; k < f->reactionCounts[chunk]; ++k )
 		{
+			int i = listed[k];
 			const b2fReaction* r = f->reactions.data + chunk * f->bodies.count + i;
 			b2fReaction* t = totals + i;
 			t->x += r->x;
