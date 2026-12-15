@@ -1248,6 +1248,22 @@ typedef struct b2fContactPass
 	int mode;
 } b2fContactPass;
 
+// How far inside a shape's bounds, grown by the farthest reach (SetBounds, SetShapeBounds), a particle that reaches
+// only reach must be to come within it of the shape: the bounds less the rest of the farthest reach, so the searches
+// below skip a shape from its bounds rather than its distance. That slack is a hundredth of the reach, far above the
+// rounding of the bounds. With sizes that vary the bounds are grown by the coarsest particle's reach, twice a fine
+// one's or more, and two thirds of the Tank's distances in finding contacts fell out of reach (findings 120).
+static inline float BoundsInset( const b2fFluid* f, float reach )
+{
+	float inset = f->shapeReach - 1.01f * reach;
+	return inset > 0.0f ? inset : 0.0f;
+}
+
+static inline bool OutsideBounds( const b2fShape* s, b2fCoord x, b2fCoord y, float inset )
+{
+	return x < s->minX + inset || x > s->maxX - inset || y < s->minY + inset || y > s->maxY - inset;
+}
+
 static void ContactTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
@@ -1259,7 +1275,7 @@ static void ContactTask( int start, int end, int worker, void* context )
 	{
 		int i = pass->mode == b2f_contactsShell ? f->shell[item] : ( awake ? item : f->activeCount + item );
 		float lattice = b2fLatticeSize( f->size[i] ), h = 2.0f * lattice, tableScale = (float)B2F_WALL_TABLE_SIZE / h;
-		float tolerance = B2F_SEAM_TOLERANCE * lattice;
+		float tolerance = B2F_SEAM_TOLERANCE * lattice, inset = BoundsInset( f, h );
 		b2fCoord x = f->pos[i].x, y = f->pos[i].y;
 		// Every shape in reach, each with its nearest point
 		struct
@@ -1277,7 +1293,7 @@ static void ContactTask( int start, int end, int worker, void* context )
 		for ( int k = bins->start.data[bin], binEnd = bins->start.data[bin + 1]; k < binEnd && foundCount < 2 * B2F_CONTACTS_PER_PARTICLE; ++k )
 		{
 			const b2fShape* s = f->shapes.data + bins->shapes.data[k];
-			if ( x < s->minX || x > s->maxX || y < s->minY || y > s->maxY )
+			if ( OutsideBounds( s, x, y, inset ) )
 			{
 				continue;
 			}
@@ -1527,6 +1543,7 @@ static void CollideTask( int start, int end, int worker, void* context )
 			const b2fLiquid* liquid = f->liquids + f->liquid[i];
 			const b2LiquidDef* def = &liquid->def;
 			float ratio = f->size[i] / fineSize, m = liquid->mass * ratio * ratio, margin = 0.5f * b2fLatticeSize( f->size[i] );
+			float inset = BoundsInset( f, margin );
 			float friction = def->friction, added = def->tuning.addedMass;
 			float buoyantDensity = def->tuning.buoyancyAssist * def->density * def->gravityScale;
 
@@ -1612,7 +1629,11 @@ static void CollideTask( int start, int end, int worker, void* context )
 				int si = bins->shapes.data[k];
 				const b2fShape* s = f->shapes.data + si;
 				b2fCoord x = f->pos[i].x, y = f->pos[i].y;
-				if ( x < s->minX || x > s->maxX || y < s->minY || y > s->maxY )
+				// A circle or a polygon pushes only within margin. A segment, a capsule or a thin polygon also turns
+				// back a path that crossed it this substep, which can end further behind it, so those keep the bounds
+				// of the farthest reach.
+				bool plain = s->type == b2_circleShape || ( s->type == b2_polygonShape && s->thin == false );
+				if ( OutsideBounds( s, x, y, plain ? inset : 0.0f ) )
 				{
 					continue;
 				}
@@ -2352,11 +2373,12 @@ static void SetShapeBounds( b2fFluid* f )
 	float g = b2Length( f->worldGravity );
 	b2Vec2 up = g > 0.0f ? b2MulSV( -1.0f / g, f->worldGravity ) : b2Vec2_zero;
 
+	f->shapeReach = f->maxRadius;
 	for ( int i = 0; i < f->shapes.count; ++i )
 	{
 		b2fShape* s = f->shapes.data + i;
 		b2fBody* body = f->bodies.data + s->bodyIndex;
-		SetBounds( s, body->origin, body->motion.rotation, s->radius + f->maxRadius, body, up );
+		SetBounds( s, body->origin, body->motion.rotation, s->radius + f->shapeReach, body, up );
 	}
 }
 
