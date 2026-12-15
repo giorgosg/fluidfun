@@ -794,6 +794,9 @@ struct b2fFluid
 	// The shapes in the blocks of each substep's grid, and the shapes forces do not move in a grid over them, once a
 	// step, for finding patches; and the shapes in the blocks of the sleep grid, for asleep particles
 	b2fShapeBins shapeBins, fixedBins, sleepBins;
+	// The reach the shapes' bounds were last grown by, besides each shape's radius (SetShapeBounds): maxRadius then,
+	// which the sort may change before the substep searches them
+	float shapeReach;
 	// Scratch for finding patches, one of each per shape: the shapes of each body in order, a mark per shape, and
 	// the candidates of one query
 	b2Array( int ) bodyShapes;
