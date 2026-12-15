@@ -568,6 +568,8 @@ void b2FreeFluid( b2fFluid* f )
 	b2Array_Destroy( f->partList );
 	b2Array_Destroy( f->partOf );
 	b2Array_Destroy( f->sizeNear );
+	b2Array_Destroy( f->mergeCandidates );
+	b2Array_Destroy( f->mergeCandidateCount );
 	b2Array_Destroy( f->graders );
 	b2Array_Destroy( f->gradeNear );
 	b2Array_Destroy( f->gradeStart );
