@@ -832,6 +832,12 @@ struct b2fFluid
 	b2Array( b2fFloat ) gradeNear;
 	b2Array( int ) gradeStart;
 	b2Array( int ) gradeList;
+	// Scratch for the exchange at the end of a step (fluid_adapt.c): each giver's partner candidates, found on the workers
+	// in the last substep, up to B2F_MERGE_CANDIDATES a particle, and how many, or -1 for a giver with more, which the
+	// exchange searches itself; and whether this step's are there
+	b2Array( int ) mergeCandidates;
+	b2Array( int ) mergeCandidateCount;
+	bool candidatesFound;
 	// Scratch for building a grid on every worker (fluid_grid.c): each chunk's bounds and largest size, how many of
 	// each chunk's particles are in each row of blocks, and with several chunks each particle's row and the particles
 	// in row order, and the largest size in each row

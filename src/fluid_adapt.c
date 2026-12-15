@@ -17,6 +17,10 @@ enum
 
 #define B2F_MAX_PARTNERS 6
 
+// Partner candidates a giver keeps for the exchange, found on the workers (FindAllCandidates); one with more searches
+// again in the exchange
+#define B2F_MERGE_CANDIDATES 8
+
 // How far a partner taking mass may be from the giver, in the partner's lattice sizes, over the liquid's spawnSpacing:
 // just past the spawn lattice's pitch, so its nearest neighbours there are in reach and no further (findings 93), 1.1
 // at the default 1.09. The reach follows the spacing because a spawn's even lattice past it finds no partner and
@@ -1095,25 +1099,151 @@ static void SizeTargets( b2fFluid* f, b2SubStepContext* context, float elapsed, 
 	f->targetsTime = b2GetMilliseconds( start );
 }
 
+// How much mass giver i gives this step, and whether it is removed: at most its rate per second over the step's time,
+// so its size and its neighbours' change a little at a time. One that is merging away is only removed once what is
+// left is that small, or a quarter of the finest, so it never shrinks to a speck with too short a reach to find
+// neighbours. Reads only the giver, which nothing changes before its own merge.
+static float Give( const b2fFluid* f, int i, const b2fLiquidSizes* liquid, float elapsed, bool settle, bool* removing )
+{
+	int cls = f->adaptClass[i];
+	float cap = ( settle ? 1.0f : liquid->rate * elapsed ) * f->adaptTarget[i];
+	float last = cap > B2F_REMOVE_FLOOR * f->fineArea ? cap : B2F_REMOVE_FLOOR * f->fineArea;
+	*removing = cls == b2f_tooSmall && f->adaptMass[i] <= last;
+	float excess = cls == b2f_tooSmall ? f->adaptMass[i] : f->adaptMass[i] - f->adaptTarget[i];
+	float give = *removing ? excess : ( excess < cap ? excess : cap );
+	if ( cls == b2f_tooSmall && *removing == false && f->adaptMass[i] - give < last )
+	{
+		give = f->adaptMass[i] - last;
+	}
+	return give;
+}
+
+// Whether j can take mass from giver i by every test of the exchange that the merges before i's cannot change: a
+// merge changes only the giver and its partners, which are then used and take no part again, so for a j still unused
+// its class, liquid, mass, size and position are as the size targets left them. Of the mass test, which depends on how
+// many partners i has found, this is the loosest form: a share of give over B2F_MAX_PARTNERS, or over 1 if give is not
+// above zero, is the smallest share any count can give, and rounded division and addition keep the order of their
+// arguments, so a j that fails it fails every count.
+static inline bool MayPartner( const b2fFluid* f, int i, int j, const b2fLiquidSizes* liquid, float give, float reach2 )
+{
+	int cls = f->adaptClass[i];
+	if ( j == i || f->adaptClass[j] > b2f_small || f->liquid[j] != f->liquid[i] )
+	{
+		return false;
+	}
+
+	// A particle merging away goes into neighbours at least as heavy, not into a lighter one merging away too: two such
+	// with no other neighbour to take mass, among liquid at its size, otherwise passed the same mass back and forth
+	// every step, each moved toward the other and back, for as long as it lasted
+	if ( cls == b2f_tooSmall && f->adaptClass[j] == b2f_tooSmall &&
+		 ( f->adaptMass[j] < f->adaptMass[i] || ( f->adaptMass[j] == f->adaptMass[i] && f->id[j] < f->id[i] ) ) )
+	{
+		return false;
+	}
+
+	// Only partners near enough, as Winchenbach et al. 2017 take them (Sec. 6.2: within h_j / 2, since merging over long
+	// distances tends to be unstable). A partner moves toward the giver by its share of the distance, so this bounds
+	// the move by its share of the partner's own size. Out to the giver's reach, a small partner of a large giver moved
+	// by up to eleven times its size, and the step after it pushed it back (findings 93). Half our reach is one lattice
+	// size, just under the spawn lattice's pitch, the liquid's spawnSpacing, so there an even lattice found no partner at
+	// all and fine liquid never coarsened; the limit is the nearest neighbours of such a lattice instead
+	// (B2F_PARTNER_MARGIN). At 1.25 the liquid was as lively as with no limit. Partners are of the giver's liquid, so
+	// its spacing is theirs.
+	float dx = (float)( f->pos[j].x - f->pos[i].x ), dy = (float)( f->pos[j].y - f->pos[i].y ), d2 = dx * dx + dy * dy;
+	float partnerReach = liquid->partnerReach * b2fLatticeSize( f->size[j] );
+	float least = give / (float)( give > 0.0f ? B2F_MAX_PARTNERS : 1 );
+	return d2 < reach2 && d2 < partnerReach * partnerReach && f->adaptMass[j] + least < liquid->baseMass;
+}
+
+static inline bool IsGiver( const b2fFluid* f, int i )
+{
+	return f->adaptClass[i] == b2f_tooSmall || f->adaptClass[i] == b2f_large;
+}
+
+// The neighbours that may take i's mass, in the order the exchange meets them. Particles have moved since the grid was
+// sorted, by under one cell in the last substep, so the search goes one cell further. Returns how many, or -1 when
+// there are more than room for.
+static int FindCandidates( const b2fFluid* f, int i, const b2fLiquidSizes* liquid, float give, int* out, int room )
+{
+	float reachI = 2.0f * b2fLatticeSize( f->size[i] ), reach2 = reachI * reachI;
+	int count = 0;
+	FOR_NEIGHBOURS_WITHIN( f, i, j, f->window[i] + 1, f->sleepWindow[i] < 0 ? -1 : f->sleepWindow[i] + 1 )
+	{
+		if ( MayPartner( f, i, j, liquid, give, reach2 ) )
+		{
+			if ( count == room )
+			{
+				return -1;
+			}
+			out[count++] = j;
+		}
+	}
+	return count;
+}
+
+typedef struct b2fCandidatePass
+{
+	b2fFluid* f;
+	b2fLiquidSizes sizes[B2F_MAX_LIQUIDS];
+	float elapsed;
+} b2fCandidatePass;
+
+static void CandidateTask( int start, int end, int worker, void* context )
+{
+	B2_UNUSED( worker );
+	b2fCandidatePass* pass = context;
+	b2fFluid* f = pass->f;
+	int* counts = f->mergeCandidateCount.data;
+	for ( int i = start; i < end; ++i )
+	{
+		counts[i] = 0;
+		if ( IsGiver( f, i ) )
+		{
+			bool removing;
+			const b2fLiquidSizes* liquid = pass->sizes + f->liquid[i];
+			float give = Give( f, i, liquid, pass->elapsed, false, &removing );
+			counts[i] = FindCandidates( f, i, liquid, give, f->mergeCandidates.data + i * B2F_MERGE_CANDIDATES, B2F_MERGE_CANDIDATES );
+		}
+	}
+}
+
+// The exchange's neighbour searches, which are most of its time, on the workers: each giver's candidates, the
+// neighbours that pass every test the merges before it cannot change (MayPartner). Each giver's list depends only on
+// the targets and the sort, so it does not depend on the worker count, and the exchange then picks from it in particle
+// order exactly as the full search would.
+static void FindAllCandidates( b2fFluid* f, b2SubStepContext* context, float elapsed )
+{
+	int n = f->count;
+	b2fArray_ResizeGrow( f->mergeCandidateCount, n );
+	b2fArray_ResizeGrow( f->mergeCandidates, n * B2F_MERGE_CANDIDATES );
+	b2fCandidatePass pass = { .f = f, .elapsed = elapsed };
+	LiquidSizes( f, pass.sizes, NULL, NULL );
+	b2SubStep_ParallelFor( context, CandidateTask, n, 256, &pass );
+	f->candidatesFound = true;
+}
+
 // The second half: particles trade mass with their neighbours toward their targets, those left with none are removed
 // and those too large split. Runs at the end of a step, or before one when settling, on one thread, in particle order.
-// It reads the grid of the sort just before it. Sizes change by as much as elapsed seconds allow. Settling, they change
-// as far as one pass can, and only for the particles waiting since their spawn; the rest stand still and take no part.
-static void ExchangeMass( b2fFluid* f, float elapsed, bool settle )
+// At the end of a step it picks from the candidates FindAllCandidates found in the last substep; otherwise each giver
+// searches its neighbours here. Settling a spawn searches here too: there most particles give, and most of them take
+// mass before their own turn, so a search for every giver ahead of time costs more than it saves (the Tank's spawn took
+// 60 ms at one worker against 49). It reads the grid of the sort just before it. Sizes change by as much
+// as elapsed seconds allow. Settling, they change as far as one pass can, and only for the particles waiting since
+// their spawn; the rest stand still and take no part.
+static void ExchangeMass( b2fFluid* f, float elapsed, bool settle, bool listed )
 {
 	f->sizeChanges = 0;
 	int n = f->count;
 	float fineSize = f->def.particleSpacing, fineArea = f->fineArea;
 	b2fLiquidSizes sizes[B2F_MAX_LIQUIDS];
 	LiquidSizes( f, sizes, NULL, NULL );
+	B2_ASSERT( listed == false || f->mergeCandidateCount.count == n );
+	const int* counts = f->mergeCandidateCount.data;
 
 	// Removing one particle at a time gives n+1 to n merges, which can always find partners
 	for ( int i = 0; i < n; ++i )
 	{
 		int cls = f->adaptClass[i];
-
-		b2fCoord x = f->pos[i].x, y = f->pos[i].y;
-		float reachI = 2.0f * b2fLatticeSize( f->size[i] ), reach2 = reachI * reachI;
 
 		// Splits happen after this pass, but count as changes here
 		if ( cls == b2f_tooLarge && f->adaptUsed[i] == 0 )
@@ -1122,59 +1252,43 @@ static void ExchangeMass( b2fFluid* f, float elapsed, bool settle )
 			continue;
 		}
 
-		if ( ( cls != b2f_tooSmall && cls != b2f_large ) || f->adaptUsed[i] )
+		// Most givers have no candidate at all (FindAllCandidates), and take no partner
+		if ( ( listed && counts[i] == 0 ) || IsGiver( f, i ) == false || f->adaptUsed[i] )
 		{
 			continue;
 		}
 
-		// A particle moves at most this much mass a step, its rate per second over the step's time, so its size and
-		// its neighbours' change a little at a time. One that is merging away is only removed once what is left is
-		// that small, or a quarter of the finest, so it never shrinks to a speck with too short a reach to find
-		// neighbours.
 		const b2fLiquidSizes* liquid = sizes + f->liquid[i];
-		float cap = ( settle ? 1.0f : liquid->rate * elapsed ) * f->adaptTarget[i], baseMass = liquid->baseMass;
-		float last = cap > B2F_REMOVE_FLOOR * fineArea ? cap : B2F_REMOVE_FLOOR * fineArea;
-		bool removing = cls == b2f_tooSmall && f->adaptMass[i] <= last;
-		float excess = cls == b2f_tooSmall ? f->adaptMass[i] : f->adaptMass[i] - f->adaptTarget[i];
-		float give = removing ? excess : ( excess < cap ? excess : cap );
-		if ( cls == b2f_tooSmall && removing == false && f->adaptMass[i] - give < last )
-		{
-			give = f->adaptMass[i] - last;
-		}
-		// Particles have moved since the grid was sorted, by under one cell in the last substep, so search one more
+		bool removing;
+		float give = Give( f, i, liquid, elapsed, settle, &removing );
+
+		// Of the candidates, the first up to B2F_MAX_PARTNERS that no earlier merge has used and that the share of give
+		// so far leaves lighter than the coarsest. A giver with more candidates than its list holds searches again.
 		int partners[B2F_MAX_PARTNERS], count = 0;
-		FOR_NEIGHBOURS_WITHIN( f, i, j, f->window[i] + 1, f->sleepWindow[i] < 0 ? -1 : f->sleepWindow[i] + 1 )
+		if ( listed && counts[i] >= 0 )
 		{
-			if ( j == i || f->adaptUsed[j] || count == B2F_MAX_PARTNERS || f->adaptClass[j] > b2f_small || f->liquid[j] != f->liquid[i] )
+			const int* list = f->mergeCandidates.data + i * B2F_MERGE_CANDIDATES;
+			for ( int k = 0; k < counts[i] && count < B2F_MAX_PARTNERS; ++k )
 			{
-				continue;
-			}
-
-			// A particle merging away goes into neighbours at least as heavy, not into a lighter one merging away
-			// too: two such with no other neighbour to take mass, among liquid at its size, otherwise passed the same
-			// mass back and forth every step, each moved toward the other and back, for as long as it lasted
-			if ( cls == b2f_tooSmall && f->adaptClass[j] == b2f_tooSmall &&
-				 ( f->adaptMass[j] < f->adaptMass[i] || ( f->adaptMass[j] == f->adaptMass[i] && f->id[j] < f->id[i] ) ) )
-			{
-				continue;
-			}
-
-			// Only partners near enough, as Winchenbach et al. 2017 take them (Sec. 6.2: within h_j / 2, since merging
-			// over long distances tends to be unstable). A partner moves toward the giver by its share of the distance,
-			// so this bounds the move by its share of the partner's own size. Out to the giver's reach, a small partner
-			// of a large giver moved by up to eleven times its size, and the step after it pushed it back (findings
-			// 93). Half our reach is one lattice size, just under the spawn lattice's pitch, the liquid's spawnSpacing,
-			// so there an even lattice found no partner at all and fine liquid never coarsened; the limit is the nearest
-			// neighbours of such a lattice instead (B2F_PARTNER_MARGIN). At 1.25 the liquid was as lively as with no
-			// limit. Partners are of the giver's liquid, so its spacing is theirs.
-			float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
-			float partnerReach = liquid->partnerReach * b2fLatticeSize( f->size[j] );
-			if ( d2 < reach2 && d2 < partnerReach * partnerReach && f->adaptMass[j] + give / (float)( count + 1 ) < baseMass )
-			{
-				partners[count++] = j;
+				int j = list[k];
+				if ( f->adaptUsed[j] == 0 && f->adaptMass[j] + give / (float)( count + 1 ) < liquid->baseMass )
+				{
+					partners[count++] = j;
+				}
 			}
 		}
-
+		else
+		{
+			float reachI = 2.0f * b2fLatticeSize( f->size[i] ), reach2 = reachI * reachI;
+			FOR_NEIGHBOURS_WITHIN( f, i, j, f->window[i] + 1, f->sleepWindow[i] < 0 ? -1 : f->sleepWindow[i] + 1 )
+			{
+				if ( count < B2F_MAX_PARTNERS && f->adaptUsed[j] == 0 && MayPartner( f, i, j, liquid, give, reach2 ) &&
+					 f->adaptMass[j] + give / (float)( count + 1 ) < liquid->baseMass )
+				{
+					partners[count++] = j;
+				}
+			}
+		}
 		if ( count == 0 )
 		{
 			continue;
@@ -1182,6 +1296,7 @@ static void ExchangeMass( b2fFluid* f, float elapsed, bool settle )
 
 		// Partners move to the mass weighted mean of their own and the giver's position and velocity (Winchenbach et
 		// al. 2017, Eq. 6 and 8), which keeps the centre of mass and linear momentum
+		b2fCoord x = f->pos[i].x, y = f->pos[i].y;
 		float share = give / (float)count;
 		for ( int k = 0; k < count; ++k )
 		{
@@ -1320,9 +1435,11 @@ static bool SizesChange( const b2fFluid* f )
 void b2fSizeTargets( b2fFluid* f, b2SubStepContext* context )
 {
 	f->targetsSubStep = 0;
+	f->candidatesFound = false;
 	if ( SizesChange( f ) )
 	{
 		SizeTargets( f, context, f->stepTime, false );
+		FindAllCandidates( f, context, f->stepTime );
 		f->targetsSubStep = f->stepSubSteps;
 	}
 }
@@ -1331,6 +1448,8 @@ bool b2fAdaptSizes( b2fFluid* f )
 {
 	int targetsSubStep = f->targetsSubStep;
 	f->targetsSubStep = 0;
+	bool listed = f->candidatesFound && targetsSubStep == f->stepSubSteps;
+	f->candidatesFound = false;
 	if ( SizesChange( f ) == false )
 	{
 		return false;
@@ -1343,7 +1462,7 @@ bool b2fAdaptSizes( b2fFluid* f )
 		SizeTargets( f, NULL, f->stepTime, false );
 		f->targetsTime = 0.0f;
 	}
-	ExchangeMass( f, f->stepTime, false );
+	ExchangeMass( f, f->stepTime, false, listed );
 	return true;
 }
 
@@ -1524,7 +1643,7 @@ void b2fCoarsenSpawned( b2fFluid* f, b2SubStepContext* context, float h )
 	{
 		b2fSortParticles( f, context );
 		SizeTargets( f, context, 0.0f, true );
-		ExchangeMass( f, 0.0f, true );
+		ExchangeMass( f, 0.0f, true, false );
 		if ( f->sizeChanges == 0 )
 		{
 			break;
