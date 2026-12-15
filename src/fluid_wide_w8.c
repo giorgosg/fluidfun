@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The density pass's neighbour loop at width 8, AVX2, built as contact_solver_w8.c is and picked at run time
+// The density and move passes' loops at width 8, AVX2, built as contact_solver_w8.c is and picked at run time
 #define B2_SIMD_WIDTH 8
 
 #include "core.h"
@@ -14,7 +14,9 @@
 
 B2_AVX2_BEGIN
 
+#include "fluid_wide.inl"
 #include "fluid_density_wide.inl"
+#include "fluid_move_wide.inl"
 
 B2_AVX2_END
 
