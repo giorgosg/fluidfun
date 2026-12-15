@@ -11,6 +11,15 @@ project(box2d
 # message(STATUS "cmake tool chain: ${CMAKE_TOOLCHAIN_FILE}")
 # message(STATUS "cmake source dir: ${CMAKE_SOURCE_DIR}")
 # message(STATUS "library postfix: ${CMAKE_DEBUG_POSTFIX}")
+# fluidfun: a single-config generator given no build type compiles with no optimisation at all, which ran the liquid
+# 3x slower than Release, and the SIMD passes slower still (Three Liquids 41 ms a frame before them, 72 after, against
+# 13 and 9 in Release). Release by default, at the top level only, so a project that includes this one keeps its own.
+get_property(BOX2D_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if (PROJECT_IS_TOP_LEVEL AND NOT BOX2D_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
+	message(STATUS "No build type given, using Release")
+	set(CMAKE_BUILD_TYPE Release CACHE STRING "Debug, Release, RelWithDebInfo or MinSizeRel" FORCE)
+endif()
+
 message(STATUS "CMake C compiler: ${CMAKE_C_COMPILER_ID}")
 message(STATUS "CMake C++ compiler: ${CMAKE_CXX_COMPILER_ID}")
 message(STATUS "CMake system name: ${CMAKE_SYSTEM_NAME}")
