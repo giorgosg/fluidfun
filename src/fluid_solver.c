@@ -12,6 +12,70 @@ static inline float TensileClamp( float excess, float tensile )
 	return excess > 0.0f ? excess : tensile * excess;
 }
 
+// The cells of a particle's window in a grid with uniform sizes, as offsets from its cell, that the square of the
+// interaction radius around it overlaps: columns x0 to x1 of rows y0 to y1. Cells there are half a radius and a skin
+// wide (BuildGrid), so a window is 5 by 5 cells, 2.75 radii a side, and the square cuts it to 4 or 5 rows and columns
+// by where the particle is in its cell: the 3 m pool's density pass scanned 41.9 candidates a particle in main's 3 by 3
+// cells of 1.1 radii, and 25.5 in this square (findings 124). Every particle within the radius is inside the square,
+// so the pass keeps the same pairs as the whole window would, in the same order. That holds while particles are where
+// the grid was built from, which is why a liquid with springs, whose pass moves particles after the sort, searches
+// whole windows; so do a cut grid, whose cells are not a fixed size apart, and one over the bulk alone, whose edge cells
+// hold particles beyond them. A particle outside the grid, clamped into an edge cell, as an asleep one may be, has its
+// square clamped to one cell past the window, which keeps every cell of the window its square overlaps.
+// B2F_SPAN_MARGIN, in cells, covers rounding: positions in cells are floats up to B2F_GRID_SIDE.
+#define B2F_SPAN_MARGIN 0.01f
+
+typedef struct b2fSpan
+{
+	int x0, x1, y0, y1;
+} b2fSpan;
+
+static inline bool Trims( const b2fFluid* f, const b2fGrid* grid )
+{
+	return grid->uniformWindow > 0 && grid->cut == false && grid->bulkOnly == false && f->springy == false;
+}
+
+static inline b2fSpan WindowSpan( const b2fGrid* grid, b2Pos p, float reach, int r, bool trim )
+{
+	b2fSpan span = { -r, r, -r, r };
+	if ( trim == false || r < 0 )
+	{
+		return span;
+	}
+	// The particle's cell, as b2fGridCell finds it
+	float inv = grid->ax.inverse;
+	float tx = (float)( p.x - grid->x ) * inv, ty = (float)( p.y - grid->y ) * inv;
+	float lo = (float)grid->border, hiX = (float)( grid->width - 1 - grid->border ), hiY = (float)( grid->height - 1 - grid->border );
+	int cx = (int)( tx > lo ? ( tx < hiX ? tx : hiX ) : lo );
+	int cy = (int)( ty > lo ? ( ty < hiY ? ty : hiY ) : lo );
+	float rc = reach * inv + B2F_SPAN_MARGIN;
+
+	// The square's sides as offsets from the cell, clamped to one cell past the window, then floored: shifted positive
+	// first, so the conversion's truncation floors
+	float side = (float)( r + 1 ), shift = (float)( r + 2 );
+	float fx = tx - (float)cx, fy = ty - (float)cy;
+	float ax = b2ClampFloat( fx - rc, -side, side ), bx = b2ClampFloat( fx + rc, -side, side );
+	float ay = b2ClampFloat( fy - rc, -side, side ), by = b2ClampFloat( fy + rc, -side, side );
+	int x0 = (int)( ax + shift ) - ( r + 2 ), x1 = (int)( bx + shift ) - ( r + 2 );
+	int y0 = (int)( ay + shift ) - ( r + 2 ), y1 = (int)( by + shift ) - ( r + 2 );
+	span.x0 = x0 > -r ? x0 : -r;
+	span.x1 = x1 < r ? x1 : r;
+	span.y0 = y0 > -r ? y0 : -r;
+	span.y1 = y1 < r ? y1 : r;
+	return span;
+}
+
+// FOR_NEIGHBOURS over the cells of a span in each grid, spans[0] in the grid of awake particles and spans[1] in the
+// sleep grid. A row with x1 below x0 is empty, as start[] never falls.
+#define FOR_NEIGHBOURS_SPANS( f, i, j, spans )                                                                         \
+	for ( int g_ = ( f )->activeCount > 0 ? 0 : 1, last_ = ( f )->settledCount > 0 ? 2 : 1; g_ < last_; ++g_ )         \
+		for ( const b2fGrid* grid_ = g_ == 0 ? &( f )->grid : &( f )->sleepGrid; grid_ != NULL; grid_ = NULL )           \
+			for ( int row_ = ( spans )[g_].y0, cell_ = g_ == 0 ? ( f )->cell[i] : ( f )->sleepCell[i]; row_ <= ( spans )[g_].y1; \
+				  ++row_ )                                                                                               \
+				for ( int j = grid_->start.data[cell_ + row_ * grid_->width + ( spans )[g_].x0],                         \
+						  end_ = grid_->start.data[cell_ + row_ * grid_->width + ( spans )[g_].x1 + 1];                  \
+					  j < end_; ++j )
+
 // Densities for one particle, from current positions, keeping each neighbour within reach for the move pass. A pair
 // uses the mean of the two sizes and weights the other particle by its area, which keeps moves equal and opposite in
 // momentum when sizes differ. A neighbour of a liquid this particle's liquid does not push on is not counted and not
@@ -147,14 +211,17 @@ static void FormSprings( b2fFluid* f )
 
 // The same for one liquid with uniform sizes, where every pair's reach is the interaction radius and weighs 1. It
 // gives the same densities up to rounding, and is kept because it is faster: without it and its move pass below, the two passes
-// took 12% longer in the Tank and 17% longer in the Pool with uniform sizes.
-static inline void UniformDensity( b2fFluid* f, int i, b2fPair* pairs, float* density, float* nearDensity )
+// took 12% longer in the Tank and 17% longer in the Pool with uniform sizes. trim[g] says whether to search only the
+// span of the window in grid g (WindowSpan).
+static inline void UniformDensity( b2fFluid* f, int i, b2fPair* pairs, float* density, float* nearDensity, const bool trim[2] )
 {
 	float h = f->radius, h2 = h * h, inv = 1.0f / h;
 	b2fCoord x = f->pos[i].x, y = f->pos[i].y;
 	float a = 0.0f, b = 0.0f;
 	int n = 0;
-	FOR_NEIGHBOURS( f, i, j )
+	b2fSpan spans[2] = { WindowSpan( &f->grid, f->pos[i], h, f->grid.uniformWindow, trim[0] ),
+						 WindowSpan( &f->sleepGrid, f->pos[i], h, f->sleepWindow[i], trim[1] ) };
+	FOR_NEIGHBOURS_SPANS( f, i, j, spans )
 	{
 		float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
 		if ( d2 < h2 && j != i )
@@ -323,13 +390,15 @@ static void DensityTask( int start, int end, int worker, void* context )
 	(void)worker;
 	b2fFluid* f = context;
 	bool springy = f->springy;
+	// A grid with no particles is not searched
+	bool trim[2] = { f->activeCount > 0 && Trims( f, &f->grid ), f->settledCount > 0 && Trims( f, &f->sleepGrid ) };
 	if ( UsesUniformPasses( f ) )
 	{
 		for ( int k = start; k < end; ++k )
 		{
 			int i = DensityParticle( f, k );
 			b2fPair* pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * k;
-			UniformDensity( f, i, pairs, f->rho + i, f->rhoNear + i );
+			UniformDensity( f, i, pairs, f->rho + i, f->rhoNear + i, trim );
 			if ( springy )
 			{
 				OfferSprings( f, i, pairs );
