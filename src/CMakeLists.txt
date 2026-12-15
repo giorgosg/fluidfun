@@ -86,6 +86,9 @@ set(FLUIDFUN_SOURCE_FILES
 	fluid.c
 	fluid_adapt.c
 	fluid_boundary.c
+	fluid_density_w4.c
+	fluid_density_w8.c
+	fluid_density_wide.inl
 	fluid_grid.c
 	fluid_push.c
 	fluid_sleep.c
@@ -209,14 +212,14 @@ if (MSVC)
 	endif()
 
 	if (NOT BOX2D_DISABLE_SIMD AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_ARCHITECTURE_ID MATCHES "^(x64|X86)$")
-		set_source_files_properties(contact_solver_w8.c PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+		set_source_files_properties(contact_solver_w8.c fluid_density_w8.c PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
 	endif()
 
 elseif (MINGW)
 	message(STATUS "Box2D on MinGW")
 	target_compile_options(box2d PRIVATE -Wmissing-prototypes -Wall -Wextra -pedantic -Wno-unused-value)
 	if (NOT BOX2D_DISABLE_SIMD AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
-		set_source_files_properties(contact_solver_w8.c PROPERTIES COMPILE_OPTIONS "-Wa,-muse-unaligned-vector-move")
+		set_source_files_properties(contact_solver_w8.c fluid_density_w8.c PROPERTIES COMPILE_OPTIONS "-Wa,-muse-unaligned-vector-move")
 	endif()
 elseif (APPLE)
 	message(STATUS "Box2D on Apple")

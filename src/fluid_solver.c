@@ -4,6 +4,7 @@
 // separate pull. Liquids with springs get Clavet's springs and plasticity in a pass of their own before it.
 #include "fluid_internal.h"
 
+#include "physics_world.h"
 #include "platform.h"
 
 // The density excess that pressure acts on. Below rest density only the tensile share of it pulls.
@@ -24,11 +25,6 @@ static inline float TensileClamp( float excess, float tensile )
 // square clamped to one cell past the window, which keeps every cell of the window its square overlaps.
 // B2F_SPAN_MARGIN, in cells, covers rounding: positions in cells are floats up to B2F_GRID_SIDE.
 #define B2F_SPAN_MARGIN 0.01f
-
-typedef struct b2fSpan
-{
-	int x0, x1, y0, y1;
-} b2fSpan;
 
 static inline bool Trims( const b2fFluid* f, const b2fGrid* grid )
 {
@@ -65,47 +61,34 @@ static inline b2fSpan WindowSpan( const b2fGrid* grid, b2Pos p, float reach, int
 	return span;
 }
 
-// FOR_NEIGHBOURS over the cells of a span in each grid, spans[0] in the grid of awake particles and spans[1] in the
-// sleep grid. A row with x1 below x0 is empty, as start[] never falls.
-#define FOR_NEIGHBOURS_SPANS( f, i, j, spans )                                                                         \
-	for ( int g_ = ( f )->activeCount > 0 ? 0 : 1, last_ = ( f )->settledCount > 0 ? 2 : 1; g_ < last_; ++g_ )         \
-		for ( const b2fGrid* grid_ = g_ == 0 ? &( f )->grid : &( f )->sleepGrid; grid_ != NULL; grid_ = NULL )           \
-			for ( int row_ = ( spans )[g_].y0, cell_ = g_ == 0 ? ( f )->cell[i] : ( f )->sleepCell[i]; row_ <= ( spans )[g_].y1; \
-				  ++row_ )                                                                                               \
-				for ( int j = grid_->start.data[cell_ + row_ * grid_->width + ( spans )[g_].x0],                         \
-						  end_ = grid_->start.data[cell_ + row_ * grid_->width + ( spans )[g_].x1 + 1];                  \
-					  j < end_; ++j )
+// The wide loops (fluid_density_wide.inl) at the world's SIMD width, as Box2D picks its contact solver's
+static inline int DensitySums( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2], bool uniform, int width )
+{
+#if defined( B2_SIMD_HAS_WIDTH_8 )
+	if ( width == 8 )
+	{
+		return uniform ? b2fUniformDensityW8( f, i, spans, pairs, sums ) : b2fDensityW8( f, i, spans, pairs, sums );
+	}
+#else
+	(void)width;
+#endif
+	return uniform ? b2fUniformDensityW4( f, i, spans, pairs, sums ) : b2fDensityW4( f, i, spans, pairs, sums );
+}
 
 // Densities for one particle, from current positions, keeping each neighbour within reach for the move pass. A pair
 // uses the mean of the two sizes and weights the other particle by its area, which keeps moves equal and opposite in
 // momentum when sizes differ. A neighbour of a liquid this particle's liquid does not push on is not counted and not
-// kept, so no pair move, viscosity or cohesion acts between them either.
-static inline void Density( b2fFluid* f, int i, b2fPair* pairs, float* density, float* nearDensity )
+// kept, so no pair move, viscosity or cohesion acts between them either. The loop over the neighbours is
+// b2fDensityW4 or W8, which sum in eight partial sums in a fixed order, so every width gives the same result.
+static inline void Density( b2fFluid* f, int i, b2fPair* pairs, float* density, float* nearDensity, int width )
 {
-	b2fCoord x = f->pos[i].x, y = f->pos[i].y;
-	float si = f->size[i], a = 0.0f, b = 0.0f;
-	uint32_t sees = f->liquidSees[f->liquid[i]];
-	bool all = sees == UINT32_MAX;
-	int n = 0;
-	FOR_NEIGHBOURS( f, i, j )
-	{
-		float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy, sj = f->size[j], h = b2fLatticeSize( si + sj );
-		if ( d2 < h * h && j != i && ( all || ( sees >> f->liquid[j] & 1u ) != 0 ) )
-		{
-			float mean = 0.5f * ( si + sj ), w = sj * sj / ( mean * mean );
-			float l = sqrtf( d2 ), q = 1.0f - l / h;
-			a += w * q * q;
-			b += w * q * q * q;
-			if ( n < B2F_PAIRS_PER_PARTICLE )
-			{
-				pairs[n] = ( b2fPair ){ j, l };
-			}
-			n += 1;
-		}
-	}
+	int r = f->grid.uniformWindow > 0 ? f->grid.uniformWindow : f->window[i], sr = f->sleepWindow[i];
+	b2fSpan spans[2] = { { -r, r, -r, r }, { -sr, sr, -sr, sr } };
+	float sums[2];
+	int n = DensitySums( f, i, spans, pairs, sums, false, width );
 	f->pairCount[i] = n <= B2F_PAIRS_PER_PARTICLE ? n : -1;
-	*density = a + f->wallDensity[i];
-	*nearDensity = b + f->wallNearDensity[i];
+	*density = sums[0] + f->wallDensity[i];
+	*nearDensity = sums[1] + f->wallNearDensity[i];
 }
 
 // Shapes cannot move out of the way, so the particle takes the whole of the move. Below rest
@@ -213,33 +196,16 @@ static void FormSprings( b2fFluid* f )
 // gives the same densities up to rounding, and is kept because it is faster: without it and its move pass below, the two passes
 // took 12% longer in the Tank and 17% longer in the Pool with uniform sizes. trim[g] says whether to search only the
 // span of the window in grid g (WindowSpan).
-static inline void UniformDensity( b2fFluid* f, int i, b2fPair* pairs, float* density, float* nearDensity, const bool trim[2] )
+static inline void UniformDensity( b2fFluid* f, int i, b2fPair* pairs, float* density, float* nearDensity, const bool trim[2], int width )
 {
-	float h = f->radius, h2 = h * h, inv = 1.0f / h;
-	b2fCoord x = f->pos[i].x, y = f->pos[i].y;
-	float a = 0.0f, b = 0.0f;
-	int n = 0;
+	float h = f->radius;
 	b2fSpan spans[2] = { WindowSpan( &f->grid, f->pos[i], h, f->grid.uniformWindow, trim[0] ),
 						 WindowSpan( &f->sleepGrid, f->pos[i], h, f->sleepWindow[i], trim[1] ) };
-	FOR_NEIGHBOURS_SPANS( f, i, j, spans )
-	{
-		float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
-		if ( d2 < h2 && j != i )
-		{
-			float l = sqrtf( d2 ), q = 1.0f - l * inv;
-			float q2 = q * q;
-			a += q2;
-			b += q2 * q;
-			if ( n < B2F_PAIRS_PER_PARTICLE )
-			{
-				pairs[n] = ( b2fPair ){ j, l };
-			}
-			n += 1;
-		}
-	}
+	float sums[2];
+	int n = DensitySums( f, i, spans, pairs, sums, true, width );
 	f->pairCount[i] = n <= B2F_PAIRS_PER_PARTICLE ? n : -1;
-	*density = a + f->wallDensity[i];
-	*nearDensity = b + f->wallNearDensity[i];
+	*density = sums[0] + f->wallDensity[i];
+	*nearDensity = sums[1] + f->wallNearDensity[i];
 }
 
 // One liquid with uniform sizes runs its own density and move passes
@@ -392,13 +358,14 @@ static void DensityTask( int start, int end, int worker, void* context )
 	bool springy = f->springy;
 	// A grid with no particles is not searched
 	bool trim[2] = { f->activeCount > 0 && Trims( f, &f->grid ), f->settledCount > 0 && Trims( f, &f->sleepGrid ) };
+	int width = f->world->simdWidth;
 	if ( UsesUniformPasses( f ) )
 	{
 		for ( int k = start; k < end; ++k )
 		{
 			int i = DensityParticle( f, k );
 			b2fPair* pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * k;
-			UniformDensity( f, i, pairs, f->rho + i, f->rhoNear + i, trim );
+			UniformDensity( f, i, pairs, f->rho + i, f->rhoNear + i, trim, width );
 			if ( springy )
 			{
 				OfferSprings( f, i, pairs );
@@ -416,7 +383,7 @@ static void DensityTask( int start, int end, int worker, void* context )
 	{
 		int i = DensityParticle( f, k );
 		b2fPair* pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * k;
-		Density( f, i, pairs, f->rho + i, f->rhoNear + i );
+		Density( f, i, pairs, f->rho + i, f->rhoNear + i, width );
 		const b2LiquidDef* def = &f->liquids[f->liquid[i]].def;
 		float hi = 2.0f * b2fLatticeSize( f->size[i] ), hi2 = hi * hi;
 		f->pressure[i] = def->tuning.stiffness * step * hi2 * TensileClamp( f->rho[i] - rest, def->tuning.tensilePressure );
