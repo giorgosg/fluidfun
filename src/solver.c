@@ -1041,6 +1041,20 @@ static void b2ExecuteMainStage( b2SolverStage* stage, b2StepContext* context, ui
 	}
 }
 
+// A loop of more than minRange items is cut into every block the stage has, four a worker, so that each worker takes a
+// share and a worker that arrives late or runs slow leaves only small blocks to the others. A loop cut into fewer
+// blocks than workers leaves workers idle for its whole length, and one cut into a number of blocks that the workers
+// do not divide leaves some of them a block more than others. Handing a loop out costs about the same however many
+// blocks it has (box2d-fluids findings 117, 130), so minRange only says whether the loop is worth handing out at all.
+static int b2SubStepBlockCount( int workerCount, int itemCount, int minRange )
+{
+	if ( itemCount <= b2MaxInt( minRange, 1 ) )
+	{
+		return 1;
+	}
+	return b2MinInt( 4 * workerCount, itemCount );
+}
+
 void b2SubStep_ParallelFor( b2SubStepContext* context, b2ParallelForCallback* task, int itemCount, int minRange, void* taskContext )
 {
 	if ( itemCount <= 0 )
@@ -1057,8 +1071,7 @@ void b2SubStep_ParallelFor( b2SubStepContext* context, b2ParallelForCallback* ta
 
 	b2StepContext* stepContext = context->stepContext;
 	int maxBlockCount = 4 * stepContext->workerCount;
-	int blockCount = b2MinInt( maxBlockCount, ( itemCount + minRange - 1 ) / b2MaxInt( minRange, 1 ) );
-	blockCount = b2MaxInt( blockCount, 1 );
+	int blockCount = b2SubStepBlockCount( stepContext->workerCount, itemCount, minRange );
 
 	if ( blockCount == 1 )
 	{

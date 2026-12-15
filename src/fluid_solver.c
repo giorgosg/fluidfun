@@ -861,13 +861,13 @@ void b2fRelaxSprings( b2fFluid* f, b2SubStepContext* context )
 	b2fArray_ResizeGrow( f->springWork, f->springs.count );
 	b2SubStep_ParallelFor( context, SpringTask, f->springs.count, 512, f );
 	ListSprings( f );
-	b2SubStep_ParallelFor( context, SpringApplyTask, f->activeCount, 1024, f );
+	b2SubStep_ParallelFor( context, SpringApplyTask, f->activeCount, 256, f );
 }
 
 void b2fPredict( b2fFluid* f, b2SubStepContext* context )
 {
 	// Just filed, the awake particles are not yet first
-	b2SubStep_ParallelFor( context, PredictTask, f->filePending ? f->count : f->activeCount, 1024, f );
+	b2SubStep_ParallelFor( context, PredictTask, f->filePending ? f->count : f->activeCount, 256, f );
 }
 
 // Makes room for the pairs of the particles this call covers. Short of room, it frees the array, since nothing in it
@@ -900,14 +900,14 @@ void b2fRelaxDensity( b2fFluid* f, b2SubStepContext* context )
 		FormSprings( f );
 	}
 	b2SubStep_ParallelFor( context, AccumulateTask, f->activeCount, 256, f );
-	b2SubStep_ParallelFor( context, ApplyTask, f->activeCount, 2048, f );
+	b2SubStep_ParallelFor( context, ApplyTask, f->activeCount, 256, f );
 }
 
 void b2fUpdateVelocities( b2fFluid* f, b2SubStepContext* context )
 {
-	b2SubStep_ParallelFor( context, VelocityTask, f->activeCount, 2048, f );
+	b2SubStep_ParallelFor( context, VelocityTask, f->activeCount, 256, f );
 	uint64_t ticks = b2GetTicks();
-	b2SubStep_ParallelFor( context, ShellEndTask, f->shellCount, 2048, f );
+	b2SubStep_ParallelFor( context, ShellEndTask, f->shellCount, 256, f );
 	// Groups whose particles are all ready fall asleep together, and those of which some woke in this substep wake
 	// together, before the next substep works out their springs
 	if ( f->springy && ( f->sleepOn || f->springAsleep != 0 ) )
