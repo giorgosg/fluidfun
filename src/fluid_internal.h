@@ -1058,8 +1058,8 @@ typedef struct b2fSpan
 	int x0, x1, y0, y1;
 } b2fSpan;
 
-// fluid_density_wide.inl: the density pass's loop for particle i over the spans, at width 4 (fluid_density_w4.c, scalar in
-// builds without SIMD) and 8 (fluid_density_w8.c, AVX2, only where B2_SIMD_HAS_WIDTH_8). Each keeps particle i's pairs
+// fluid_density_wide.inl: the density pass's loop for particle i over the spans, at width 4 (fluid_wide_w4.c, scalar in
+// builds without SIMD) and 8 (fluid_wide_w8.c, AVX2, only where B2_SIMD_HAS_WIDTH_8). Each keeps particle i's pairs
 // within reach, the first B2F_PAIRS_PER_PARTICLE in candidate order, and returns how many there are; sums gets the
 // density and near density without the wall terms. Every width gives the same results, bit for bit. b2fDensity is
 // Density's, with sizes that vary and liquids that may not push on each other; b2fUniformDensity is UniformDensity's,
@@ -1068,6 +1068,22 @@ int b2fDensityW4( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pai
 int b2fUniformDensityW4( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
 int b2fDensityW8( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
 int b2fUniformDensityW8( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
+
+// What the move pass for one liquid of uniform size works out once a task: its settings scaled for this substep
+typedef struct b2fUniformMove
+{
+	float inv, scale, nearScale, rest, tensile, single, pullScale, sigma, beta, dt;
+	bool clamped, viscous;
+} b2fUniformMove;
+
+// fluid_move_wide.inl: the move pass's loop over the pairs the density pass kept for awake particle i (pairCount >= 0),
+// at width 4 and 8 as above. out gets the move and the change of velocity from viscosity: x, y, then x, y. Every
+// width gives the same results, bit for bit. b2fMove is AccumulateTask's, with sizes and liquids that vary, at substep
+// dt and b2fStepScale step; b2fUniformMove is UniformAccumulate's.
+void b2fMoveW4( const b2fFluid* f, int i, float dt, float step, float out[4] );
+void b2fUniformMoveW4( const b2fFluid* f, int i, const b2fUniformMove* m, float out[4] );
+void b2fMoveW8( const b2fFluid* f, int i, float dt, float step, float out[4] );
+void b2fUniformMoveW8( const b2fFluid* f, int i, const b2fUniformMove* m, float out[4] );
 
 // boundary.c
 void b2fBuildWallTable( b2fFluid* f );

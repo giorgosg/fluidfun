@@ -214,74 +214,98 @@ static inline bool UsesUniformPasses( const b2fFluid* f )
 	return f->liquidCount <= 1 && f->adaptive == false;
 }
 
+// The wide move loops (fluid_move_wide.inl) at the world's SIMD width
+static inline void MoveSums( const b2fFluid* f, int i, float dt, float step, float out[4], int width )
+{
+#if defined( B2_SIMD_HAS_WIDTH_8 )
+	if ( width == 8 )
+	{
+		b2fMoveW8( f, i, dt, step, out );
+		return;
+	}
+#else
+	(void)width;
+#endif
+	b2fMoveW4( f, i, dt, step, out );
+}
+
+static inline void UniformMoveSums( const b2fFluid* f, int i, const b2fUniformMove* m, float out[4], int width )
+{
+#if defined( B2_SIMD_HAS_WIDTH_8 )
+	if ( width == 8 )
+	{
+		b2fUniformMoveW8( f, i, m, out );
+		return;
+	}
+#else
+	(void)width;
+#endif
+	b2fUniformMoveW4( f, i, m, out );
+}
+
 // The move pass for one liquid with uniform sizes. It gives the same moves as the general pass up to rounding, faster.
 static void UniformAccumulate( b2fFluid* f, int start, int end )
 {
 	const b2LiquidDef* def = &f->liquids[0].def;
-	float h = f->radius, h2 = h * h, inv = 1.0f / h;
-	float step = b2fStepScale( f->h );
-	float scale = def->tuning.stiffness * step * h, nearScale = def->tuning.nearStiffness * step * h, rest = 2.0f * f->restDensity;
-	float tensile = def->tuning.tensilePressure, single = f->restDensity, pullScale = def->cohesion * step * h;
-	bool clamped = tensile < 1.0f;
-	float sigma = def->viscosity, beta = def->tuning.quadraticViscosity, dt = f->h;
-	bool viscous = sigma > 0.0f || beta > 0.0f;
+	float h = f->radius, h2 = h * h, step = b2fStepScale( f->h );
+	b2fUniformMove m = {
+		.inv = 1.0f / h,
+		.scale = def->tuning.stiffness * step * h,
+		.nearScale = def->tuning.nearStiffness * step * h,
+		.rest = 2.0f * f->restDensity,
+		.tensile = def->tuning.tensilePressure,
+		.single = f->restDensity,
+		.pullScale = def->cohesion * step * h,
+		.sigma = def->viscosity,
+		.beta = def->tuning.quadraticViscosity,
+		.dt = f->h,
+		.clamped = def->tuning.tensilePressure < 1.0f,
+		.viscous = def->viscosity > 0.0f || def->tuning.quadraticViscosity > 0.0f,
+	};
+	int width = f->world->simdWidth;
 	for ( int i = start; i < end; ++i )
 	{
 		if ( f->asleep[i] != 0 )
 		{
 			continue;
 		}
-		b2fCoord x = f->pos[i].x, y = f->pos[i].y;
-		float moveX = 0.0f, moveY = 0.0f;
-		float rhoI = f->rho[i], nearI = f->rhoNear[i], pressureI = TensileClamp( rhoI - single, tensile );
-		float vx = f->vx[i], vy = f->vy[i], dvx = 0.0f, dvy = 0.0f;
-#define B2F_UNIFORM_PAIR( j, l )                                                                                     \
-	{                                                                                                                  \
-		float q = 1.0f - l * inv;                                                                                      \
-		float excess = clamped ? pressureI + TensileClamp( f->rho[j] - single, tensile ) : rhoI + f->rho[j] - rest;   \
-		float pull = pullScale * q * ( 1.0f - 2.0f * q );                                                              \
-		float d = 0.5f * ( scale * excess * q + nearScale * ( nearI + f->rhoNear[j] ) * q * q - pull ) / l;            \
-		moveX -= d * dx;                                                                                               \
-		moveY -= d * dy;                                                                                               \
-		float u = ( ( vx - f->vx[j] ) * dx + ( vy - f->vy[j] ) * dy ) / l;                                            \
-		if ( viscous && u > 0.0f )                                                                                     \
-		{                                                                                                              \
-			float impulse = 0.5f * dt * q * ( sigma * u + beta * u * u ) / l;                                          \
-			dvx -= impulse * dx;                                                                                       \
-			dvy -= impulse * dy;                                                                                       \
-		}                                                                                                              \
-	}
-		int n = f->pairCount[i];
-		if ( n >= 0 )
+		float out[4];
+		if ( f->pairCount[i] >= 0 )
 		{
-			const b2fPair* pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * i;
-			for ( int p = 0; p < n; ++p )
-			{
-				int j = pairs[p].j;
-				float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy, l = pairs[p].l;
-				if ( d2 > 1e-12f )
-				{
-					B2F_UNIFORM_PAIR( j, l )
-				}
-			}
+			UniformMoveSums( f, i, &m, out, width );
 		}
 		else
 		{
+			// Too many neighbours to keep: the window, one at a time in candidate order, the same at every width
+			b2fCoord x = f->pos[i].x, y = f->pos[i].y;
+			float rhoI = f->rho[i], nearI = f->rhoNear[i], pressureI = TensileClamp( rhoI - m.single, m.tensile );
+			float vx = f->vx[i], vy = f->vy[i];
+			out[0] = out[1] = out[2] = out[3] = 0.0f;
 			FOR_NEIGHBOURS( f, i, j )
 			{
 				float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
 				if ( d2 < h2 && d2 > 1e-12f && j != i )
 				{
-					float l = sqrtf( d2 );
-					B2F_UNIFORM_PAIR( j, l )
+					float l = sqrtf( d2 ), q = 1.0f - l * m.inv, rl = 1.0f / l;
+					float excess = m.clamped ? pressureI + TensileClamp( f->rho[j] - m.single, m.tensile ) : rhoI + f->rho[j] - m.rest;
+					float pull = m.pullScale * q * ( 1.0f - 2.0f * q );
+					float d = 0.5f * ( m.scale * excess * q + m.nearScale * ( nearI + f->rhoNear[j] ) * q * q - pull ) * rl;
+					out[0] -= d * dx;
+					out[1] -= d * dy;
+					float u = ( ( vx - f->vx[j] ) * dx + ( vy - f->vy[j] ) * dy ) * rl;
+					if ( m.viscous && u > 0.0f )
+					{
+						float impulse = 0.5f * m.dt * q * ( m.sigma * u + m.beta * u * u ) * rl;
+						out[2] -= impulse * dx;
+						out[3] -= impulse * dy;
+					}
 				}
 			}
 		}
-#undef B2F_UNIFORM_PAIR
-		f->dx[i] = moveX;
-		f->dy[i] = moveY;
-		f->viscX[i] = dvx;
-		f->viscY[i] = dvy;
+		f->dx[i] = out[0];
+		f->dy[i] = out[1];
+		f->viscX[i] = out[2];
+		f->viscY[i] = out[3];
 	}
 }
 
@@ -402,6 +426,14 @@ static void DensityTask( int start, int end, int worker, void* context )
 // The move from pressure, near pressure and cohesion, and the change of velocity from viscosity. A pair takes its
 // cohesion, viscosity and mass weight from the table for the two liquids, which keeps the pair's moves equal and
 // opposite in momentum when the liquids differ in density.
+//
+// Both move passes were held by the divider and by latency, not memory (findings 123). They run over the pair list at
+// the world's SIMD width (fluid_move_wide.inl), adding pair p into partial sum p mod 8, so every width gives the same
+// result. A pair divides twice, 1 / l and 1 / ( si + sj ), and multiplies by them: 1 / h is B2F_REST_PITCH / ( si + sj )
+// and sj / mean is 2 sj / ( si + sj ). That replaced five divides a pair here and three in the uniform pass. The two
+// divides do not wait on each other, which made them faster than one divide, 1 / ( h l ), that the rest waits on, and
+// working the viscosity impulse out for every pair and selecting it cost 5-8% more in scalar code than the branch's
+// mispredicts (findings 126). A particle with more neighbours than its list holds runs the scalar loop below.
 static void AccumulateTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
@@ -413,69 +445,57 @@ static void AccumulateTask( int start, int end, int worker, void* context )
 	}
 
 	float dt = f->h, step = b2fStepScale( dt );
+	int width = f->world->simdWidth;
 	for ( int i = start; i < end; ++i )
 	{
 		if ( f->asleep[i] != 0 )
 		{
 			continue;
 		}
-		b2fCoord x = f->pos[i].x, y = f->pos[i].y;
-		float si = f->size[i], moveX = 0.0f, moveY = 0.0f;
-		float pressure = f->pressure[i], nearPressure = f->nearPressure[i];
-		float vx = f->vx[i], vy = f->vy[i], dvx = 0.0f, dvy = 0.0f;
-		const b2fLiquidPair* row = f->liquidPairs[f->liquid[i]];
-		// The density pass kept only neighbours this particle's liquid pushes on; a particle with too many to keep
-		// scans the grid, and skips the others here
-		uint32_t sees = f->liquidSees[f->liquid[i]];
-		bool all = sees == UINT32_MAX;
-#define B2F_PAIR( j, l )                                                                                             \
-	{                                                                                                                  \
-		const b2fLiquidPair* pair = row + f->liquid[j];                                                                \
-		float sj = f->size[j], h = b2fLatticeSize( si + sj );                                                          \
-		float q = 1.0f - l / h, mean = 0.5f * ( si + sj ), w = pair->weight * sj * sj / ( mean * mean );             \
-		float pull = pair->cohesion * step * h * h * q * ( 1.0f - 2.0f * q );                                          \
-		float d = 0.5f * w * ( ( pressure + f->pressure[j] ) * q + ( nearPressure + f->nearPressure[j] ) * q * q - pull ) / ( h * l ); \
-		moveX -= d * dx;                                                                                               \
-		moveY -= d * dy;                                                                                               \
-		float u = ( ( vx - f->vx[j] ) * dx + ( vy - f->vy[j] ) * dy ) / l;                                            \
-		if ( u > 0.0f )                                                                                                \
-		{                                                                                                              \
-			float impulse = 0.5f * w * dt * q * ( pair->viscosity * u + pair->quadraticViscosity * u * u ) / l;          \
-			dvx -= impulse * dx;                                                                                       \
-			dvy -= impulse * dy;                                                                                       \
-		}                                                                                                              \
-	}
-		int n = f->pairCount[i];
-		if ( n >= 0 )
+		float out[4];
+		if ( f->pairCount[i] >= 0 )
 		{
-			const b2fPair* pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * i;
-			for ( int p = 0; p < n; ++p )
-			{
-				int j = pairs[p].j;
-				float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy, l = pairs[p].l;
-				if ( d2 > 1e-12f )
-				{
-					B2F_PAIR( j, l )
-				}
-			}
+			MoveSums( f, i, dt, step, out, width );
 		}
 		else
 		{
+			// Too many neighbours to keep: the window, one at a time in candidate order, the same at every width,
+			// skipping the liquids this particle's liquid does not push on, which the density pass leaves out
+			b2fCoord x = f->pos[i].x, y = f->pos[i].y;
+			float si = f->size[i], pressure = f->pressure[i], nearPressure = f->nearPressure[i];
+			float vx = f->vx[i], vy = f->vy[i];
+			const b2fLiquidPair* row = f->liquidPairs[f->liquid[i]];
+			uint32_t sees = f->liquidSees[f->liquid[i]];
+			bool all = sees == UINT32_MAX;
+			out[0] = out[1] = out[2] = out[3] = 0.0f;
 			FOR_NEIGHBOURS( f, i, j )
 			{
-				float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy, reach = b2fLatticeSize( si + f->size[j] );
-				if ( d2 < reach * reach && d2 > 1e-12f && j != i && ( all || ( sees >> f->liquid[j] & 1u ) != 0 ) )
+				float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy, sj = f->size[j];
+				float h = b2fLatticeSize( si + sj );
+				if ( d2 < h * h && d2 > 1e-12f && j != i && ( all || ( sees >> f->liquid[j] & 1u ) != 0 ) )
 				{
-					float l = sqrtf( d2 );
-					B2F_PAIR( j, l )
+					const b2fLiquidPair* pair = row + f->liquid[j];
+					float l = sqrtf( d2 ), s = 1.0f / ( si + sj ), rl = 1.0f / l;
+					float ih = B2F_REST_PITCH * s, t = 2.0f * sj * s;
+					float q = 1.0f - l * ih, w = pair->weight * t * t;
+					float pull = pair->cohesion * step * h * h * q * ( 1.0f - 2.0f * q );
+					float d = 0.5f * w * ( ( pressure + f->pressure[j] ) * q + ( nearPressure + f->nearPressure[j] ) * q * q - pull ) * ( ih * rl );
+					out[0] -= d * dx;
+					out[1] -= d * dy;
+					float u = ( ( vx - f->vx[j] ) * dx + ( vy - f->vy[j] ) * dy ) * rl;
+					if ( u > 0.0f )
+					{
+						float impulse = 0.5f * w * dt * q * ( pair->viscosity * u + pair->quadraticViscosity * u * u ) * rl;
+						out[2] -= impulse * dx;
+						out[3] -= impulse * dy;
+					}
 				}
 			}
 		}
-#undef B2F_PAIR
-		f->dx[i] = moveX;
-		f->dy[i] = moveY;
-		f->viscX[i] = dvx;
-		f->viscY[i] = dvy;
+		f->dx[i] = out[0];
+		f->dy[i] = out[1];
+		f->viscX[i] = out[2];
+		f->viscY[i] = out[3];
 	}
 }
 
