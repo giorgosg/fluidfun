@@ -123,6 +123,8 @@ fn compileBox2d(b: *Build, target: ResolvedTarget, optimize: OptimizeMode, optio
         "src/fluid.c",
         "src/fluid_adapt.c",
         "src/fluid_boundary.c",
+        "src/fluid_density_w4.c",
+        "src/fluid_density_w8.c",
         "src/fluid_grid.c",
         "src/fluid_push.c",
         "src/fluid_sleep.c",

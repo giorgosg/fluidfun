@@ -12,7 +12,9 @@
 // that frame). LAB_POOL_SHAPE spawns the Deep Pool's liquid as a circle (2) or a hexagon (3) instead of a box. LAB_HZ
 // sets the step rate, 60 by default; frames count steps, and the probes that print seconds assume 60 except LAB_START.
 // LAB_WORLD_GRAVITY=x,y sets the world's gravity. LAB_PULL steps the runs at 3 and 12 workers, or the one run, through
-// b2World_BeginStep and b2World_ContinueStep (PullStep).
+// b2World_BeginStep and b2World_ContinueStep (PullStep). LAB_SIMD=4 runs every world at SIMD width 4
+// (b2World_EnableSSE2Fallback), and LAB_SIMD=8 every one at the CPU's width; otherwise, with LAB_CHECK, the runs at 3
+// and 12 workers take width 4, so on a CPU with AVX2 the hashes compare widths 4 and 8 too.
 #include "scene.h"
 
 #include "box2d/math_functions.h"
@@ -522,6 +524,8 @@ int main( int argc, char** argv )
 		worldDef.workerCount = onlyWorkers > 0 ? onlyWorkers : workerCounts[w];
 		b2WorldId worldId = b2CreateWorld( &worldDef );
 		bool pull = getenv( "LAB_PULL" ) != NULL && ( oneRun || w % 2 == 1 );
+		int simd = getenv( "LAB_SIMD" ) ? atoi( getenv( "LAB_SIMD" ) ) : ( check && oneRun == false && w % 2 == 1 ? 4 : 8 );
+		b2World_EnableSSE2Fallback( worldId, simd == 4 );
 
 		LabScene scene = LabDefaultScene( getenv( "LAB_SCENE" ) ? atoi( getenv( "LAB_SCENE" ) ) : lab_tank );
 		if ( getenv( "LAB_CONTROL" ) )
@@ -1124,8 +1128,8 @@ int main( int argc, char** argv )
 		}
 
 		float f = (float)frames;
-		printf( "workers=%2d%s n=%d %6.2f ms/frame | fluid %6.2f (sort %.2f density %.2f collide %.2f prepare %.2f sizes %.2f) top=%.2f hash=%016llx\n",
-				worldDef.workerCount, pull ? " pull" : "", n, ms, sum.total / f, sum.sort / f, sum.density / f, sum.collide / f, sum.prepare / f, sum.sizes / f, top,
+		printf( "workers=%2d%s%s n=%d %6.2f ms/frame | fluid %6.2f (sort %.2f density %.2f collide %.2f prepare %.2f sizes %.2f) top=%.2f hash=%016llx\n",
+				worldDef.workerCount, pull ? " pull" : "", simd == 4 ? " w4" : "", n, ms, sum.total / f, sum.sort / f, sum.density / f, sum.collide / f, sum.prepare / f, sum.sizes / f, top,
 				(unsigned long long)hash );
 		printf( "  leaked %d, measure %.3f ms/frame, capacity %d\n", scene.leaked, measureSum / f, b2Fluid_GetCapacity( fluid ) );
 		if ( w == ( oneRun ? 2u : 0u ) )

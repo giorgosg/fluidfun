@@ -1051,6 +1051,24 @@ void b2fRelaxDensity( b2fFluid* f, b2SubStepContext* context );
 void b2fUpdateVelocities( b2fFluid* f, b2SubStepContext* context );
 void b2fRelaxSprings( b2fFluid* f, b2SubStepContext* context );
 
+// The cells a particle searches in each grid, as offsets from its cell there: columns x0 to x1 of rows y0 to y1,
+// spans[0] in the grid of awake particles and spans[1] in the sleep grid
+typedef struct b2fSpan
+{
+	int x0, x1, y0, y1;
+} b2fSpan;
+
+// fluid_density_wide.inl: the density pass's loop for particle i over the spans, at width 4 (fluid_density_w4.c, scalar in
+// builds without SIMD) and 8 (fluid_density_w8.c, AVX2, only where B2_SIMD_HAS_WIDTH_8). Each keeps particle i's pairs
+// within reach, the first B2F_PAIRS_PER_PARTICLE in candidate order, and returns how many there are; sums gets the
+// density and near density without the wall terms. Every width gives the same results, bit for bit. b2fDensity is
+// Density's, with sizes that vary and liquids that may not push on each other; b2fUniformDensity is UniformDensity's,
+// for one liquid of uniform size.
+int b2fDensityW4( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
+int b2fUniformDensityW4( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
+int b2fDensityW8( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
+int b2fUniformDensityW8( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
+
 // boundary.c
 void b2fBuildWallTable( b2fFluid* f );
 void b2fGatherShapes( b2fFluid* f );
