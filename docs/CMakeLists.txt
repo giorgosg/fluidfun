@@ -3,7 +3,10 @@
 
 find_package(Doxygen REQUIRED)
 
-set(DOXYGEN_PROJECT_NAME "Box2D")
+set(DOXYGEN_PROJECT_NAME "fluidfun")
+set(DOXYGEN_PROJECT_BRIEF "Particle liquids in a fork of Box2D")
+# fluidfun has no version of its own yet, so say whose this is
+set(DOXYGEN_PROJECT_NUMBER "on Box2D ${PROJECT_VERSION}")
 set(DOXYGEN_GENERATE_HTML YES)
 set(DOXYGEN_GENERATE_XML YES)
 set(DOXYGEN_USE_MATHJAX YES)
@@ -24,8 +27,8 @@ set(DOXYGEN_JAVADOC_AUTOBRIEF YES)
 
 set(DOXYGEN_IMAGE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/images")
 set(DOXYGEN_HTML_EXTRA_STYLESHEET "${CMAKE_CURRENT_SOURCE_DIR}/extra.css")
-set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/overview.md")
-set(DOXYGEN_PROJECT_LOGO "${CMAKE_CURRENT_SOURCE_DIR}/images/logo.svg")
+set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/fluidfun.md")
+set(DOXYGEN_PROJECT_LOGO "${CMAKE_CURRENT_SOURCE_DIR}/images/fluidfun.svg")
 set(DOXYGEN_LAYOUT_FILE "${CMAKE_CURRENT_SOURCE_DIR}/layout.xml")
 
 set(DOXYGEN_INLINE_SIMPLE_STRUCTS YES)
@@ -54,8 +57,11 @@ set(DOXYGEN_ENUM_VALUES_PER_LINE 0)
 # No Graphviz diagrams, the struct collaboration graphs only repeat the field types
 set(DOXYGEN_HAVE_DOT NO)
 
+# fluidfun.h ahead of its folder, so that Liquids leads the list of topics
 doxygen_add_docs(doc
+                "${CMAKE_SOURCE_DIR}/include/box2d/fluidfun.h"
                 "${CMAKE_SOURCE_DIR}/include/box2d"
+                "fluidfun.md"
                 "overview.md"
                 "hello.md"
                 "samples.md"
