@@ -17,6 +17,7 @@
 
 #include "box2d/box2d.h"
 #include "box2d/constants.h"
+#include "box2d/fluidfun.h"
 #include "box2d/math_functions.h"
 
 #include <GLFW/glfw3.h>
@@ -1638,7 +1639,8 @@ static void DrawMenuBar( SampleContext* context )
 			if ( ImGui::Begin( "About", &showAbout, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize ) )
 			{
 				b2Version version = b2GetVersion();
-				ImGui::Text( "Box2D %d.%d.%d", version.major, version.minor, version.revision );
+				ImGui::Text( "fluidfun %d.%d.%d.%d, on Box2D %d.%d.%d", version.major, version.minor, version.revision,
+							 B2_FLUIDFUN_VERSION, version.major, version.minor, version.revision );
 				ImGui::Spacing();
 				ImGui::TextLinkOpenURL( "box2d.org", "https://box2d.org/" );
 				ImGui::TextLinkOpenURL( "github.com/erincatto/box2d", "https://github.com/erincatto/box2d" );
