@@ -8,6 +8,8 @@ by it.
 > fluidfun is early: there is no release, and the API will still change. It is not part of Box2D and
 > is not made by its author.
 
+[Try the demos](https://giorgosg.github.io/fluidfun/) in your browser.
+
 ## A first pool
 
 A world has one fluid, which holds all of its liquids. Create the fluid, add a liquid, and spawn
