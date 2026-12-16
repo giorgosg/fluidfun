@@ -36,8 +36,14 @@ for ( int i = 0; i < particles.count; ++i )
 }
 ```
 
-The pool needs walls and a floor to stand in, made from shapes as for bodies. Every call is
-described in the reference under [Liquids](@ref fluid).
+The pool needs walls and a floor to stand in, made from shapes as for bodies.
+
+## The liquids manual
+
+- [Liquids](@ref liquids): spawning, taps and drains, floating bodies, events, and drawing.
+- [Tuning Liquids](@ref liquids_tuning): choosing a liquid, what each setting is for, performance, and
+  known limitations.
+- [Reference](@ref fluid): every function and setting.
 
 ## Building it into your project
 

@@ -121,6 +121,8 @@ b2DestroyWorld( worldId );
 
 A world has one fluid, which holds all of its liquids, up to 16 of them. A liquid's settings come in two parts: what
 the liquid is like (density, viscosity, cohesion, friction, springs), and `tuning`, the solver's own settings. Every setting is described in `include/box2d/fluidfun.h`.
+The manual is in [docs/liquids.md](docs/liquids.md), and [docs/liquids_tuning.md](docs/liquids_tuning.md) covers
+choosing settings, performance and known limitations.
 A fluid starts with room for `capacity` particles and doubles it as spawns, emitters and splitting particles need, up to
 `maxCapacity`.
 

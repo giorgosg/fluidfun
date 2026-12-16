@@ -1,0 +1,259 @@
+# Liquids {#liquids}
+
+This chapter covers using liquids: filling a world with them, how they and bodies act on each other,
+asking where they are, and drawing them. [Tuning Liquids](@ref liquids_tuning) covers making a liquid
+behave the way you want, performance, and what the method cannot do. Every call is described in full in
+the [reference](@ref fluid).
+
+A liquid is a crowd of particles. Each one pushes on its neighbours when they crowd together, pulls a
+little when they thin out, and is pushed out of the shapes it runs into. The fluid runs inside
+`b2World_Step`, at the end of each of the solver's sub-steps, on the world's
+[workers](@ref multi). The same scene gives the same result at any worker count.
+
+## Fluid, liquids and particles
+
+There are three levels:
+
+- A **fluid** belongs to a world, and a world has at most one. It holds the settings that everything
+  shares, above all the particle size.
+- A **liquid** is one material in the fluid, such as water or oil. A fluid holds up to
+  `B2_MAX_LIQUIDS` of them, 16.
+- **Particles** belong to a liquid. You spawn them by the shapeful and never create one by itself.
+
+As with everything in Box2D, you fill in a definition that a function has initialized, and get an id
+back:
+
+```c
+b2FluidDef fluidDef = b2DefaultFluidDef();
+fluidDef.particleSpacing = 0.08f;
+b2FluidId fluidId = b2CreateFluid( worldId, &fluidDef );
+
+b2LiquidDef water = b2DefaultLiquidDef();
+b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
+
+b2LiquidDef oil = b2MakeOilDef();
+b2LiquidId oilId = b2CreateLiquid( fluidId, &oil );
+```
+
+Destroying the world destroys its fluid, with every liquid, particle and emitter in it. You can also use
+`b2DestroyFluid` and `b2DestroyLiquid`.
+
+> [!important]
+> Call the functions that change the fluid between steps, not from a callback during
+> `b2World_Step`.
+
+The particle spacing is the one choice to make early, since it cannot change later. It is the size of the
+smallest drop and the narrowest gap liquid can flow through, and the cost grows fast as it shrinks. See
+[performance](#performance).
+
+## Filling the world
+
+### Spawning
+
+The spawn functions fill a shape with particles, all moving at the velocity you give, and return how many
+they added:
+
+```c
+b2Liquid_SpawnBox( waterId, (b2Pos){ -4.0f, 0.0f }, (b2Pos){ 4.0f, 2.0f }, b2Vec2_zero );
+b2Liquid_SpawnBox( oilId, (b2Pos){ -4.0f, 2.0f }, (b2Pos){ 4.0f, 2.5f }, b2Vec2_zero );
+
+// A ball of water thrown sideways
+b2Liquid_SpawnCircle( waterId, (b2Pos){ -2.0f, 5.0f }, 0.4f, (b2Vec2){ 3.0f, 0.0f } );
+```
+
+There are also `b2Liquid_SpawnCapsule` and `b2Liquid_SpawnPolygon`. A few things to know:
+
+- **Spawning goes round shapes.** Points inside a solid shape, or very close to one, are left out. So
+  create the bodies first, then spawn the pool over them.
+- **Spawning does not go round liquid.** Liquid spawned inside other liquid is crammed in, and bursts out
+  in the next step. Spawn where there is none.
+- **A large spawn costs time once**, in the next step, while its particles find their sizes. Spawn big
+  pools while loading.
+
+### Emitters
+
+An emitter is a tap: a line that liquid comes out of. The world steps it, so there is nothing to call each
+frame.
+
+```c
+b2EmitterDef tap = b2DefaultEmitterDef();
+tap.point1 = (b2Pos){ 2.0f, 6.0f };
+tap.point2 = (b2Pos){ 2.5f, 6.0f };
+tap.velocity = (b2Vec2){ 0.0f, -2.0f };
+b2EmitterId tapId = b2CreateEmitter( waterId, &tap );
+```
+
+Only the part of the velocity that crosses the line carries liquid out. The flow, as area per second, is
+that speed times the line's length: 1 m² a second here. Set `bodyId` to make the emitter ride a body, with
+the points and velocity in the body's frame, for a hose or a sprinkler.
+
+To turn a tap off and on, change its definition:
+
+```c
+b2EmitterDef closed = b2Emitter_GetDef( tapId );
+closed.enabled = false;
+b2Emitter_SetDef( tapId, &closed );
+```
+
+### Removing liquid
+
+`b2Fluid_Remove` takes away the liquid inside a *region*: a box, a shape or a shape proxy. A drain is a
+sensor shape that you empty before each step. Without one, a tap fills the world until the fluid reaches
+`maxCapacity`.
+
+```c
+b2ShapeDef drainDef = b2DefaultShapeDef();
+drainDef.isSensor = true;
+b2Polygon drainBox = b2MakeOffsetBox( 0.5f, 0.25f, (b2Vec2){ 3.5f, 0.25f }, b2Rot_identity );
+b2ShapeId drainId = b2CreatePolygonShape( groundId, &drainDef, &drainBox );
+
+// Each frame, before b2World_Step. The null liquid id means every liquid.
+b2Fluid_Remove( fluidId, b2_nullLiquidId, b2MakeShapeRegion( drainId ), INT_MAX );
+```
+
+It returns how many particles went. The last argument is the most to remove, so a limited drain that feeds
+an emitter makes a pump.
+
+## Liquids and bodies
+
+You do not have to do anything for bodies and liquid to act on each other. A body floats if its density is
+below the liquid's and sinks if it is above: water's is 1, so a shape with a density of 0.5 floats about
+half under. Liquid drags the bodies it flows past, and moving bodies push it aside.
+
+### Which shapes and liquids collide
+
+Liquids have category and mask bits, as shapes have in `b2Filter`, and the rule is the same: two things
+collide when each one's mask includes the other's category. By default everything collides with everything.
+This makes a grate that stops crates and lets liquid through:
+
+```c
+enum { liquidBit = 0x2 };
+b2LiquidDef sludge = b2MakeSlimeDef();
+sludge.categoryBits = liquidBit;
+b2LiquidId sludgeId = b2CreateLiquid( fluidId, &sludge );
+
+b2ShapeDef grateDef = b2DefaultShapeDef();
+grateDef.filter.maskBits = B2_DEFAULT_MASK_BITS & ~(uint64_t)liquidBit;
+b2Polygon grateBox = b2MakeOffsetBox( 1.0f, 0.05f, (b2Vec2){ 0.0f, 4.0f }, b2Rot_identity );
+b2CreatePolygonShape( groundId, &grateDef, &grateBox );
+```
+
+Two liquids that do not collide pass through each other. Liquids have no group index.
+
+### How surfaces hold liquid
+
+Each liquid has `friction`, which slows it along every surface, and `adhesion`, which draws it to surfaces.
+`b2Shape_SetLiquidAdhesion` scales the second for one shape. It starts at 1 for shapes on static and
+kinematic bodies and at 0 for shapes on dynamic ones, since liquid that clings to a body also pulls on it.
+
+### What the liquid did to a body
+
+`b2Fluid_GetBodyState` tells you about the last step. Use it to slow a swimming character, or to play a
+sound:
+
+```c
+b2FluidBodyState state = b2Fluid_GetBodyState( fluidId, crateId );
+if ( state.inLiquid && state.submerged > 0.8f )
+{
+	// Mostly under. state.liquidId is the liquid it is in, and state.force how hard that pushes it.
+}
+```
+
+`inLiquid` means liquid is within reach of the body, so it can be true a little before they touch.
+
+## Events
+
+Liquid reaching or leaving a body, or a sensor shape, gives an event. They work like
+[Box2D's other events](@ref events): read them after the step, and before the next one.
+
+```c
+b2FluidEvents events = b2Fluid_GetEvents( fluidId );
+for ( int i = 0; i < events.bodyBeginCount; ++i )
+{
+	b2BodyId bodyId = events.bodyBeginEvents[i].bodyId;
+	// splash!
+}
+
+for ( int i = 0; i < events.sensorBeginCount; ++i )
+{
+	b2ShapeId sensorId = events.sensorBeginEvents[i].sensorShapeId;
+	// liquid reached this sensor
+}
+```
+
+There are end events to match. The body or shape in an end event may have been destroyed, so check it with
+`b2Body_IsValid` or `b2Shape_IsValid`.
+
+A sensor begins with the first drop that enters it. For "the bucket is full", ask how much liquid it holds:
+
+```c
+// The area the liquid in the sensor fills when still, in square metres
+float held = b2Fluid_GetSensorArea( fluidId, bucketSensorId );
+```
+
+## Asking where the liquid is
+
+These look through every particle, so call them a few times a frame, not hundreds:
+
+```c
+// How much water is in a box. The null liquid id counts every liquid.
+b2FluidRegion box = b2MakeBoxRegion( (b2Pos){ -4.0f, 0.0f }, (b2Pos){ 0.0f, 3.0f } );
+b2FluidAmount amount = b2Fluid_Measure( fluidId, waterId, box );
+// amount.count, amount.area, amount.mass
+
+// How high the liquid stands at x = 1
+b2Pos surface;
+if ( b2Fluid_GetSurfaceHeight( fluidId, (b2Pos){ 1.0f, 1.0f }, &surface ) )
+{
+	// the surface is at surface.y
+}
+```
+
+Ray casts and overlap tests do not see liquid.
+
+## Pushing the liquid
+
+Three calls change the liquid's velocity directly. Each acts once, so a steady wind is a call before every
+step. They push only the liquid: bodies feel it through the liquid that reaches them.
+
+```c
+// A fan: accelerate the liquid in a box upward at 20 m/s^2
+float timeStep = 1.0f / 60.0f;
+b2FluidRegion fan = b2MakeBoxRegion( (b2Pos){ -1.0f, 0.0f }, (b2Pos){ 1.0f, 3.0f } );
+b2Fluid_Accelerate( fluidId, b2_nullLiquidId, fan, (b2Vec2){ 0.0f, 20.0f * timeStep } );
+
+// A current: each step, move the liquid's velocity a tenth of the way to 2 m/s
+b2Fluid_BlendVelocity( fluidId, b2_nullLiquidId, box, (b2Vec2){ 2.0f, 0.0f }, 0.1f );
+```
+
+`b2World_Explode` throws liquid as well as bodies. `b2Fluid_Explode` throws only the liquid. An explosion
+throws the liquids whose category is in its `maskBits`.
+
+## Drawing the particles
+
+fluidfun draws nothing. `b2Fluid_GetParticles` gives you the fluid's own arrays, with no copy:
+
+```c
+b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+for ( int i = 0; i < particles.count; ++i )
+{
+	b2Pos center = particles.positions[i];
+	float diameter = particles.sizes[i];
+	bool isOil = particles.liquids[i] == b2Liquid_GetIndex( oilId );
+	DrawParticle( center, diameter, isOil );
+}
+```
+
+- **Use each particle's size.** Particles deep in a pool are several times larger than those at the
+  surface. Drawn all the same size, deep liquid looks full of holes.
+- **Circles leave gaps.** Circles of exactly `sizes[i]` only touch. For a solid look, draw each as a soft
+  blob larger than that, add the blobs up in a texture, and cut the result off at a threshold.
+- **The arrays last until the next step**, or until a call that changes the fluid. Read them again after
+  either.
+- **Indices do not last.** Particles change order every step. To follow one, for a trail or to smooth its
+  motion between steps, use `ids[i]`. Particles also split and merge, so an id can appear or go.
+
+## Recording
+
+[Recordings](@ref recording) and snapshots include the fluid, and the replay viewer draws it. A recording is
+the best thing to attach to a bug report.

@@ -62,6 +62,8 @@ doxygen_add_docs(doc
                 "${CMAKE_SOURCE_DIR}/include/box2d/fluidfun.h"
                 "${CMAKE_SOURCE_DIR}/include/box2d"
                 "fluidfun.md"
+                "liquids.md"
+                "liquids_tuning.md"
                 "overview.md"
                 "hello.md"
                 "samples.md"
