@@ -242,7 +242,6 @@ int RecordingTest( void )
 	b2Shape_EnableSensorEvents( capsuleShapeId, true );
 	b2Shape_EnableHitEvents( boxShapeId, true );
 	b2Shape_EnablePreSolveEvents( boxShapeId, true );
-	b2Shape_ApplyWind( capsuleShapeId, (b2Vec2){ 1.0f, 0.0f }, 0.1f, 0.0f, true );
 
 	// Change geometry in place
 	b2Circle newCircle = { { 0.0f, 0.0f }, 0.4f };
@@ -300,7 +299,7 @@ int RecordingTest( void )
 	b2Body_EnableContactRecycling( bodyId, false );
 	b2Body_EnableContactEvents( bodyId, true );
 	b2Body_EnableHitEvents( bodyId, true );
-	b2Body_SetMotionLocks( bodyId, (b2MotionLocks){ false, false, true } );
+	b2Body_SetFixedRotation( bodyId, true );
 	b2MassData md = { 2.0f, { 0.0f, 0.0f }, 0.5f };
 	b2Body_SetMassData( bodyId, md );
 	b2Body_UpdateMassFromShapes( bodyId );
@@ -366,6 +365,7 @@ int RecordingTest( void )
 	revDef.base.bodyIdB = jb[1];
 	revDef.base.localFrameA.p = (b2Vec2){ 0.5f, 0.0f };
 	revDef.base.localFrameB.p = (b2Vec2){ -0.5f, 0.0f };
+	revDef.maxSpringTorque = 20.0f;
 	b2JointId revId = b2CreateRevoluteJoint( worldId, &revDef );
 	ENSURE( b2Joint_IsValid( revId ) );
 	b2RevoluteJoint_EnableLimit( revId, true );
@@ -377,6 +377,7 @@ int RecordingTest( void )
 	b2RevoluteJoint_SetSpringHertz( revId, 2.0f );
 	b2RevoluteJoint_SetSpringDampingRatio( revId, 0.5f );
 	b2RevoluteJoint_SetTargetAngle( revId, 0.25f );
+	b2RevoluteJoint_SetMaxSpringTorque( revId, 5.0f );
 	b2Joint_SetLocalFrameA( revId, (b2Transform){ { 0.5f, 0.0f }, b2Rot_identity } );
 	b2Joint_SetLocalFrameB( revId, (b2Transform){ { -0.5f, 0.0f }, b2Rot_identity } );
 	b2Joint_SetConstraintTuning( revId, 60.0f, 2.0f );
@@ -440,6 +441,14 @@ int RecordingTest( void )
 	b2WeldJoint_SetLinearDampingRatio( weldId, 0.6f );
 	b2WeldJoint_SetAngularHertz( weldId, 5.0f );
 	b2WeldJoint_SetAngularDampingRatio( weldId, 0.6f );
+
+	b2MotionLockJointDef motionLockDef = b2DefaultMotionLockJointDef();
+	motionLockDef.base.bodyIdA = groundId;
+	motionLockDef.base.bodyIdB = jb[0];
+	motionLockDef.lockLinearY = true;
+	b2JointId motionLockId = b2CreateMotionLockJoint( worldId, &motionLockDef );
+	b2MotionLockJoint_EnableLinearLock( motionLockId, 0, true );
+	b2MotionLockJoint_EnableLinearLock( motionLockId, 0, false );
 
 	// Motor joint
 	b2MotorJointDef motorDef = b2DefaultMotorJointDef();
@@ -505,6 +514,8 @@ int RecordingTest( void )
 			b2Body_ClearForces( bodyId );
 			b2Body_SetGravityScale( bodyId, 1.0f );
 			b2Body_SetSafetyFactor( fastId, 0.4f );
+			b2Shape_ApplyWind( capsuleShapeId, (b2Vec2){ 1.0f, 0.0f }, 0.1f, 0.0f, true );
+			b2Shape_ApplyBuoyancy( capsuleShapeId, (b2Vec2){ 0.0f, 1.0f }, (b2Pos){ 0.0f, 100.0f }, 2.0f, (b2Vec2){ 0.5f, 0.0f }, 1.0f, 0.5f, true );
 		}
 
 		// Also issue queries mid-loop to exercise recording across steps

@@ -2,7 +2,7 @@
 // What the world and the solver call on the world's fluid. The public API is in box2d/fluidfun.h.
 #pragma once
 
-#include "parallel_for.h"
+#include "task.h"
 
 #include "box2d/types.h"
 
