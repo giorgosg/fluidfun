@@ -1578,7 +1578,7 @@ static void SettleMerged( b2fFluid* f, b2SubStepContext* context )
 		b2fSortAwake( f, context );
 		pass.from = from;
 		pass.to = scratch;
-		b2SubStep_ParallelFor( context, SettleFromTask, n, 2048, &pass );
+		b2SubStep_ParallelFor( context, SettleFromTask, n, 256, &pass );
 		int* swap = from;
 		from = scratch;
 		scratch = swap;
@@ -1588,7 +1588,7 @@ static void SettleMerged( b2fFluid* f, b2SubStepContext* context )
 		b2fCollideHeld( f, context );
 
 		memset( pass.largest, 0, sizeof( pass.largest ) );
-		b2SubStep_ParallelFor( context, SettleResetTask, n, 2048, &pass );
+		b2SubStep_ParallelFor( context, SettleResetTask, n, 256, &pass );
 		float largest = 0.0f;
 		for ( int w = 0; w < B2_MAX_WORKERS; ++w )
 		{

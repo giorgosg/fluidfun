@@ -667,8 +667,10 @@ static void SpreadTask( int start, int end, int worker, void* context )
 }
 
 // Particles a chunk takes at least, and chunks a worker at most. A run of one chunk, as on one worker, is sorted into
-// its cells in one pass on this thread, as the cost of handing out the passes outweighs what they share there.
-#define B2F_GRID_CHUNK 2048
+// its cells in one pass on this thread, as the cost of handing out the passes outweighs what they share there. At 2048
+// a chunk, a liquid of a few thousand particles was two or three chunks, and the chunk passes left most workers idle;
+// 1024 took 1-5% off the step at 12 workers in most scenes and changed none at 6 (box2d-fluids findings 130).
+#define B2F_GRID_CHUNK 1024
 #define B2F_GRID_CHUNKS_PER_WORKER 4
 
 // Lays a grid over the particles first to last and counts them into its cells: their cells in sortCell, and in
@@ -961,7 +963,7 @@ static void FinishReorder( b2fFluid* f, int first, int last, bool sleepFields )
 static void Reorder( b2fFluid* f, b2SubStepContext* context, int first, int last, bool sleepFields )
 {
 	b2fReorder reorder = { f, first, sleepFields };
-	b2SubStep_ParallelFor( context, ReorderTask, last - first, 1024, &reorder );
+	b2SubStep_ParallelFor( context, ReorderTask, last - first, 256, &reorder );
 	FinishReorder( f, first, last, sleepFields );
 }
 

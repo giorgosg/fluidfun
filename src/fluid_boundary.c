@@ -2579,6 +2579,6 @@ void b2fCollide( b2fFluid* f, b2SubStepContext* context )
 
 	if ( sharing )
 	{
-		b2SubStep_ParallelFor( context, ShareTask, f->activeCount, 1024, f );
+		b2SubStep_ParallelFor( context, ShareTask, f->activeCount, 256, f );
 	}
 }
