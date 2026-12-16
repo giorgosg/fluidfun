@@ -31,7 +31,8 @@ extern "C" {
 /// The most liquids one fluid can hold
 #define B2_MAX_LIQUIDS 16
 
-/// The solver's settings for one liquid. The defaults suit most liquids; change them knowing how the solver works.
+/// The solver's settings for one liquid. The defaults suit most liquids; change them knowing how the solver works. The manual's page
+/// on tuning liquids, docs/liquids_tuning.md, says which to change for what.
 typedef struct b2LiquidTuning
 {
 	/// Displacement per substep per unit of density error, as a fraction of the interaction radius, at a substep of

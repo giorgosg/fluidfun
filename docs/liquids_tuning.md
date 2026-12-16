@@ -1,0 +1,182 @@
+# Tuning Liquids {#liquids_tuning}
+
+Start from a ready-made liquid, and change one setting at a time. The samples app has sliders for most of
+the settings, under **Fluid**, which is the quickest way to learn what they do.
+
+## Ready-made liquids
+
+Each starts from water, the default. These are the settings that set them apart most. Those with more cohesion also have
+their own adhesion and spawn spacing, and jelly and dough are held together by [springs](#springs).
+
+| Function | Density | Viscosity | Cohesion | Friction | What it is like |
+|---|---|---|---|---|---|
+| `b2DefaultLiquidDef` | 1.0 | 0.5 | 0.02 | 0.1 | Water |
+| `b2MakeOilDef` | 0.6 | 0.5 | 0.1 | 0.1 | Floats on water |
+| `b2MakeHoneyDef` | 1.4 | 20 | 0.2 | 0.3 | Thick and slow |
+| `b2MakeMercuryDef` | 13.6 | 0.5 | 0.1 | 0.1 | Very heavy, beads up |
+| `b2MakeSlimeDef` | 1.0 | 10 | 0.25 | 0.5 | Thick and sticky |
+| `b2MakeJellyDef` | 1.0 | 0.5 | 0.02 | 0.1 | Springs back to the shape it was spawned in |
+| `b2MakeDoughDef` | 1.0 | 0.5 | 0.02 | 0.1 | Gives way and keeps its new shape |
+
+## What to change
+
+| You want | Change |
+|---|---|
+| Something to float or sink | The shape's density against the liquid's `density` |
+| Thicker liquid | `viscosity` up |
+| Round drops, liquid that holds together | `cohesion` up, to about 0.1 |
+| Liquid that clings to walls and floors | `adhesion` up |
+| Liquid that slides off faster | `friction` down |
+| Smoke or drops that hang in the air | `gravityScale` to 0 or below |
+| Finer detail | `particleSpacing` down, at a cost |
+| Less squash in deep liquid | `stiffness` and `nearStiffness` up together, a little |
+| Two liquids that cling to each other | `b2Liquid_SetCohesionBetween` |
+
+Everything but `particleSpacing` and `capacity` can change while the liquid runs. Get the definition, change
+it, and set it:
+
+```c
+b2LiquidDef def = b2Liquid_GetDef( waterId );
+def.viscosity = 5.0f;
+b2Liquid_SetDef( waterId, &def );
+```
+
+> [!note]
+> Changing `adaptiveRatio` this way makes a settled pool bounce. Create the liquid again instead.
+
+## The main settings
+
+### Cohesion
+
+Pull between neighbours: surface tension. At water's 0.02 a splash breaks up freely, and a drop without
+gravity drifts apart. At 0.1 liquid forms round drops.
+
+Cohesion also packs a liquid tighter, so a pool of it sinks after it is spawned. `tuning.spawnSpacing` makes
+up for that by spawning it tighter to begin with. When you raise the cohesion of water yourself, take the
+`spawnSpacing` of the ready-made liquid with the nearest cohesion:
+
+```c
+b2LiquidDef syrup = b2DefaultLiquidDef();
+syrup.density = 1.3f;
+syrup.viscosity = 10.0f;
+syrup.cohesion = 0.2f;
+syrup.tuning.spawnSpacing = b2MakeHoneyDef().tuning.spawnSpacing;
+```
+
+### Adhesion and friction
+
+Adhesion near the liquid's own cohesion wets a surface lightly. Much higher, and thin films creep up walls
+and bodies a little heavier than the liquid no longer settle on the floor: both start between 0.1 and 0.3.
+
+Friction is the share of its sliding speed a particle loses in each sub-step it touches a shape, so even 0.1 is
+a firm grip. At 0 liquid slides freely. Keep it at 0.98 or below.
+
+### Springs {#springs}
+
+With `springStiffness` above 0, neighbours are tied by springs and the liquid becomes elastic. Two settings
+choose what kind:
+
+- `plasticity` is how quickly a spring accepts being stretched. At 0 it never does, and the material pulls
+  back to its shape. Higher, it flows like dough or clay. `yieldRatio` is how far a spring gives before that
+  starts.
+- `formSpringsAfterSpawn` lets new springs form for as long as the material lives. With it on, the material
+  heals when torn, and slowly keeps dents. With it off, it always returns to the shape it was spawned in,
+  and a tear is for good.
+
+Use uniform particles for elastic material that must keep its shape, `tuning.adaptiveRatio = 1`, as
+`b2MakeJellyDef` does: particles that split or merge lose their springs.
+
+### The solver's settings
+
+The settings in `tuning` belong to the solver, and the defaults suit most liquids. The ones you may want:
+
+- `stiffness` and `nearStiffness` are how hard squeezed liquid pushes back. Keep the second about 2.5 times
+  the first. Too high, and the liquid shakes; see [below](#stability).
+- `adaptiveRatio` is the size of the largest particles over the smallest. 1 makes them all the same size.
+- `buoyancyAssist` and `addedMass` make floating bodies behave well where particles alone do not. Leave both
+  at 1 unless you are studying the method.
+
+## Several liquids
+
+Liquids with different densities sort themselves, the lighter on top, and do not mix. If one will not rise
+through another, see [small drops](#limitations).
+
+`b2Liquid_SetCohesionBetween` lets two liquids pull on each other. It starts at 0. Near their own cohesion,
+nothing keeps them apart, and they mingle.
+
+## Time steps and stability {#stability}
+
+The settings are tuned for 60 steps a second with 4 sub-steps, which is also what Box2D recommends. More
+sub-steps, or shorter steps, keep the liquid's behaviour nearly the same and make it more stable. Fewer make
+it softer. As with bodies, use a fixed time step.
+
+A liquid that shakes and never settles is being pushed too hard for the sub-step. Lower `cohesion`,
+`stiffness` and `nearStiffness`, or use more sub-steps. Slime, the most cohesive of the ready-made liquids,
+settles in pools up to about 1 m deep at 4 sub-steps, but not 2 m.
+
+## Performance {#performance}
+
+**Cost follows the number of awake particles**, and that follows `particleSpacing`. Uniform particles at the
+default 0.08 m take about 180 for each square metre of liquid, and halving the spacing takes four times as
+many. So use the coarsest spacing that looks right, but keep bodies that should float many particles wide.
+
+As a guide, the Tank sample, a dam break with floating crates and about 4000 particles, takes 6.7 ms a step
+with 1 worker and 2.1 ms with 6, on a 2018 desktop processor (Ryzen 5 2600), in December 2026.
+
+What the library does to save time, and how to help it:
+
+- **Adaptive sizes.** Particles are fine at the surface and around shapes, and grow with depth. Deep, wide
+  pools gain the most. Small containers are nearly all surface and gain little.
+- **Sleep.** Still liquid falls asleep and costs almost nothing until something disturbs it. Emitters,
+  drains and fans that you leave running keep the liquid near them awake.
+- **Workers.** Set `b2WorldDef::workerCount`. Scenes of a few thousand particles gain up to about 6 workers.
+- **Compiler optimization.** Build the library in Release. A debug build is many times slower.
+
+`b2Fluid_GetProfile` says where the time went in the last step.
+
+### Memory
+
+A fluid starts with room for `capacity` particles, and doubles it whenever it needs more, up to
+`maxCapacity`. Each particle of room takes about 300 bytes. Growing causes a short hitch, so if you know you
+will need 20,000 particles, set `capacity` to that. Set `maxCapacity` to the most your game can afford: spawns
+and emitters stop there.
+
+## Units
+
+Lengths are in metres, as in the rest of Box2D. If you have called `b2SetLengthUnitsPerMeter`, the
+defaults are scaled to your units. Call it first, before any of the functions that make a definition.
+
+## Known limitations {#limitations}
+
+These come from the method itself. Each has a way round it.
+
+- **Small gaps stay dry.** Liquid does not fill a gap narrower than a few particles, such as the one under a
+  crate resting on the floor. *Widen the gap, or use a finer spacing.*
+- **Fast thin shapes let liquid through.** At the defaults, a wall 4 cm thick holds liquid up to about 50
+  m/s. *Make it thicker or slower, or use more sub-steps.*
+- **A shape that appears inside liquid throws it.** This happens when you create a body in a pool, move one
+  there, or switch its filter on. *Clear the place first, with `b2Fluid_Remove` and a region of the body's
+  shape.*
+- **Small drops get stuck in other liquids.** A drop of a few particles does not rise or sink through a
+  different liquid. *Use a finer spacing, larger drops, or less cohesion in the liquid around it.*
+- **Deep uniform liquid never settles.** With `adaptiveRatio` 1, water deeper than about 12 m at the default
+  spacing keeps churning. *Use adaptive sizes, which are the default, or a coarser spacing.*
+- **Crates on a tiled floor can sit unevenly in liquid**, where the tiles meet. *Use one shape, or a chain,
+  for the floor.*
+- **Bodies in tight containers report `submerged` loosely.** The surface is read from the liquid beside a
+  body. *Leave about three particle spacings beside it if you rely on the value.*
+- **Floating circles keep a slow spin**, since nothing slows the turn once they float. *Set `friction` to 0,
+  or give the body some `angularDamping`.*
+- **Liquid is a little springy and can lose height.** Deep liquid is squeezed by its own weight, and a
+  spawned pool bobs before it rests. *Let a pool settle before the player sees it.*
+
+## How it works
+
+The method is double density relaxation (Clavet, Beaudoin and Poulin 2005, *Particle-based Viscoelastic Fluid
+Simulation*, [doi:10.1145/1073368.1073400](https://doi.org/10.1145/1073368.1073400)), which also gives the
+springs and the wet friction. Particle sizes follow Winchenbach, Hochstetter and Kolb 2017, *Infinite
+Continuous Adaptivity for Incompressible SPH*,
+[doi:10.1145/3072959.3073713](https://doi.org/10.1145/3072959.3073713), and adhesion follows Akinci, Akinci
+and Teschner 2013, *Versatile Surface Tension and Adhesion for SPH Fluids*,
+[doi:10.1145/2508363.2508395](https://doi.org/10.1145/2508363.2508395). fluidfun changes all three in places;
+the comments in the source say where.

@@ -131,7 +131,7 @@ b2FluidDef b2DefaultFluidDef( void )
 }
 
 // The defs are checked as Box2D checks its own: an assert, and a log and a refusal in builds without asserts. Each
-// range is what the field's documentation allows; SETTINGS.md has what the values do.
+// range is what the field's documentation allows; docs/liquids_tuning.md has what the main ones do.
 static bool IsValidFluidDef( const b2FluidDef* def )
 {
 	B2_CHECK_DEF( def );
