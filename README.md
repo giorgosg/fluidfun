@@ -8,8 +8,8 @@ pushed and dragged by it.
 **[Try it in your browser](https://giorgosg.github.io/fluidfun/)**, with the manual beside it. The page is in `site/`;
 `site/build.sh` builds it.
 
-**Status: early.** There is no release yet, and the API will still change. A version is that of the Box2D it is
-built on and a fourth number of fluidfun's own, as in 3.3.0.0.
+**Status: beta.** The first release is `v3.3.0.0-beta.1`, and the API will still change. A version is that of the
+Box2D it is built on, then a number of fluidfun's own. It is a beta until Box2D 3.3.0 is out.
 fluidfun is not part of Box2D and is not made by its author.
 
 ## What it does

@@ -58,7 +58,7 @@ include(FetchContent)
 FetchContent_Declare(
 	fluidfun
 	GIT_REPOSITORY https://github.com/giorgosg/fluidfun.git
-	GIT_TAG main
+	GIT_TAG v3.3.0.0-beta.1
 )
 FetchContent_MakeAvailable(fluidfun)
 
@@ -68,8 +68,7 @@ target_link_libraries(your_target PRIVATE fluidfun::fluidfun)
 Built this way the header is `box2d/fluidfun.h`. An installed copy, found with
 `find_package(fluidfun)`, has it as `fluidfun/fluidfun.h`.
 
-There is no release to name yet, so pin `GIT_TAG` to a commit to keep the API from changing under
-you.
+The API will still change between releases, so name one in `GIT_TAG` rather than `main`.
 
 An application links fluidfun in place of Box2D, not both: fluidfun contains all of Box2D.
 
@@ -79,6 +78,10 @@ A fluidfun version is the Box2D version it is built on, then a number of its own
 fluidfun on Box2D 3.3.0, 3.3.0.1 the next. To move a project from Box2D to fluidfun, take the fluidfun
 whose first three numbers are the Box2D you have.
 
+A release ending in `-beta` is built on Box2D's `main` before that Box2D version is out, so it can lack
+some of what the finished version has. Its release notes name the Box2D commit. `v3.3.0.0-beta.1` is the
+first; 3.3.0.0 itself follows once Box2D 3.3.0 is out and merged.
+
 `b2GetVersion()` gives the Box2D version, as it does in Box2D, and `B2_FLUIDFUN_VERSION` is the
 fourth number:
 
@@ -87,7 +90,7 @@ b2Version version = b2GetVersion();
 printf("fluidfun %d.%d.%d.%d\n", version.major, version.minor, version.revision, B2_FLUIDFUN_VERSION);
 ```
 
-The fourth number does not say how much changed: it can be a fix or a change to the liquids' API.
+A beta gives the same numbers as the release it leads to. The fourth number does not say how much changed: it can be a fix or a change to the liquids' API.
 Zig and the Swift package manager only take versions of three numbers, so there name a commit instead.
 
 ## The Box2D manual
