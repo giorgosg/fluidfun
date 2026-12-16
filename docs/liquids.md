@@ -161,6 +161,25 @@ if ( state.inLiquid && state.submerged > 0.8f )
 
 `inLiquid` means liquid is within reach of the body, so it can be true a little before they touch.
 
+### Water without particles {#flat-water}
+
+Box2D can also float a shape without any liquid. `b2Shape_ApplyBuoyancy` pushes it up as if there were still
+water below a flat surface that you describe. Nothing is simulated but the body, so it is very cheap, but the
+water does not splash, flow or make way. Call it before every step:
+
+```c
+b2Vec2 up = { 0.0f, 1.0f };
+b2Pos surface = { 0.0f, 2.0f };
+b2Vec2 current = { 0.0f, 0.0f };
+b2Shape_ApplyBuoyancy( crateShapeId, up, surface, 1.0f, current, 1.0f, 1.0f, false );
+```
+
+Use it for calm water, or water far from the player. Use a liquid where water should splash, pour or be
+pushed around.
+
+Do not use both on the same body in the same water. The liquid already lifts the body, so it would be lifted
+twice. The function does not know about the liquid, and the liquid does not feel its push.
+
 ## Events
 
 Liquid reaching or leaving a body, or a sensor shape, gives an event. They work like

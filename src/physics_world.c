@@ -21,7 +21,6 @@
 #include "dynamic_tree.h"
 #include "island.h"
 #include "joint.h"
-#include "parallel_for.h"
 #include "platform.h"
 #include "recording.h"
 #include "scheduler.h"
@@ -30,6 +29,7 @@
 #include "simd.h"
 #include "solver.h"
 #include "solver_set.h"
+#include "task.h"
 
 #include "box2d/box2d.h"
 #include "box2d/constants.h"
@@ -555,11 +555,14 @@ static void b2CollideTask( int startIndex, int endIndex, int workerIndex, void* 
 
 			bool wasTouching = ( contactSim->simFlags & b2_simTouchingFlag );
 
-			// Update contact respecting shape/body order (A,B)
+			// Use these encoded body sim indices to avoid cache misses.
 			int encodedA = contactSim->encodedBodySimA;
 			int encodedB = contactSim->encodedBodySimB;
+
+			// These only load the body id from the shape if the body is sleeping.
 			b2BodySim* bodySimA = b2ResolveContactBodySim( world, awakeSims, staticSims, encodedA, shapeA->bodyId );
 			b2BodySim* bodySimB = b2ResolveContactBodySim( world, awakeSims, staticSims, encodedB, shapeB->bodyId );
+
 			b2WorldTransform transformA = bodySimA->transform;
 			b2WorldTransform transformB = bodySimB->transform;
 
@@ -570,13 +573,26 @@ static void b2CollideTask( int startIndex, int endIndex, int workerIndex, void* 
 			contactSim->invIB = bodySimB->invInertia;
 
 			bool hadTimeOfImpact = ( ( bodySimA->flags | bodySimB->flags ) & b2_hadTimeOfImpact ) != 0;
+			if ( hadTimeOfImpact )
+			{
+				contactSim->simFlags |= b2_simHadTimeOfImpact;
+			}
+			else
+			{
+				contactSim->simFlags &= ~b2_simHadTimeOfImpact;
+			}
 
 			// Contact recycling optimization. Please cite this code if you use this optimization.
 			// This is inspired by persistent contact manifolds used in some physics engines, such
 			// as PhysX. However, this allows larger relative motion and has fewer tuning parameters
 			// (just one).
-			if ( ( hadTimeOfImpact == false || wasTouching ) && recycleDistance > 0.0f &&
-				 ( contactSim->simFlags & b2_simRelativeTransformValid ) &&
+
+			// It is risky to recycle non-touching chain segment contact. Use a cached flag to avoid
+			// touching the shape data.
+			bool chainSegment = ( contactSim->simFlags & b2_simChainSegment ) != 0;
+
+			if ( ( hadTimeOfImpact == false || wasTouching ) && ( chainSegment == false || wasTouching ) &&
+				 recycleDistance > 0.0f && ( contactSim->simFlags & b2_simRelativeTransformValid ) &&
 				 ( contactSim->simFlags & b2_contactRecycleFlag ) )
 			{
 				b2Rot cachedQA = contactSim->cachedRotationA;
@@ -1015,7 +1031,6 @@ static void b2LaunchTreeTask( b2StepContext* context, bool deferred )
 	if ( deferred == false )
 	{
 		context->tasks[0].deferred = false;
-		context->stepTasks[0].deferred = false;
 		b2AtomicStoreInt( &context->treePending, 0 );
 	}
 }
@@ -1382,7 +1397,6 @@ static void b2RunTaskBatch( b2StepDriver* driver, b2TaskBatch batch )
 void b2World_Step( b2WorldId worldId, float timeStep, int subStepCount )
 {
 	B2_CHECK_INPUT( b2IsValidFloat( timeStep ) );
-	B2_ASSERT( 0 < subStepCount );
 
 	b2World* world = b2GetWorldFromId( worldId );
 	B2_ASSERT( world->locked == false );
@@ -1491,7 +1505,6 @@ void b2World_Step( b2WorldId worldId, float timeStep, int subStepCount )
 b2TaskBatch b2World_BeginStep( b2WorldId worldId, float timeStep, int subStepCount )
 {
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( timeStep ), (b2TaskBatch){ 0 } );
-	B2_ASSERT( 0 < subStepCount );
 
 	b2World* world = b2GetWorldFromId( worldId );
 	B2_ASSERT( world->locked == false );
@@ -2760,6 +2773,12 @@ void b2World_DumpMemoryStats( b2WorldId worldId )
 	fprintf( file, "kinematic tree: %d\n", kinematicTreeBytes );
 	fprintf( file, "dynamic tree: %d\n", dynamicTreeBytes );
 	fprintf( file, "pairSet: %d (%u, %u)\n", pairSetBytes, pairSet->count, pairSet->capacity );
+	fprintf( file, "\n" );
+
+	int stepContextBytes = (int)sizeof( b2StepContext );
+	total += stepContextBytes;
+
+	fprintf( file, "step context: %d\n", stepContextBytes );
 	fprintf( file, "\n" );
 
 	// solver sets

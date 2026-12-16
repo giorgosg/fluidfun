@@ -37,6 +37,7 @@ extern int FluidTest( void );
 extern int FluidRecordingTest( void );
 extern int IdTest( void );
 extern int InvalidInputTest( void );
+extern int JointTest( void );
 extern int LargeWorldTest( void );
 extern int MathTest( void );
 extern int MoverTest( void );
@@ -119,6 +120,7 @@ int main( int argc, char** argv )
 	MAYBE_RUN_TEST( FluidRecordingTest );
 	MAYBE_RUN_TEST( IdTest );
 	MAYBE_RUN_TEST( InvalidInputTest );
+	MAYBE_RUN_TEST( JointTest );
 	MAYBE_RUN_TEST( LargeWorldTest );
 	MAYBE_RUN_TEST( MathTest );
 	MAYBE_RUN_TEST( MoverTest );

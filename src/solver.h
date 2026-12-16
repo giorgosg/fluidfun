@@ -49,7 +49,7 @@
 #pragma once
 
 #include "core.h"
-#include "parallel_for.h"
+#include "task.h"
 
 #include "box2d/constants.h"
 #include "box2d/math_functions.h"
@@ -85,7 +85,6 @@ typedef struct b2StepTask
 	b2TaskCallbackFcn* fcn;
 	void* context;
 	b2StepContext* stepContext;
-	bool deferred;
 } b2StepTask;
 
 typedef struct b2WorkerContext

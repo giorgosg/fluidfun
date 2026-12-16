@@ -236,6 +236,14 @@ static int ShapeInputTest( void )
 		REJECTS( b2Shape_ApplyWind( shapeId, badVec, 1.0f, 1.0f, true ) );
 		REJECTS( b2Shape_ApplyWind( shapeId, b2Vec2_zero, bad, 1.0f, true ) );
 		REJECTS( b2Shape_ApplyWind( shapeId, b2Vec2_zero, 1.0f, bad, true ) );
+		REJECTS( b2Shape_ApplyBuoyancy( shapeId, badVec, (b2Pos){ 0.0f, 0.0f }, 1.0f, b2Vec2_zero, 1.0f, 1.0f, true ) );
+		REJECTS( b2Shape_ApplyBuoyancy( shapeId, (b2Vec2){ 0.0f, 2.0f }, (b2Pos){ 0.0f, 0.0f }, 1.0f, b2Vec2_zero, 1.0f, 1.0f,
+										true ) );
+		REJECTS( b2Shape_ApplyBuoyancy( shapeId, (b2Vec2){ 0.0f, 1.0f }, (b2Pos){ 0.0f, bad }, 1.0f, b2Vec2_zero, 1.0f, 1.0f, true ) );
+		REJECTS( b2Shape_ApplyBuoyancy( shapeId, (b2Vec2){ 0.0f, 1.0f }, (b2Pos){ 0.0f, 0.0f }, bad, b2Vec2_zero, 1.0f, 1.0f, true ) );
+		REJECTS( b2Shape_ApplyBuoyancy( shapeId, (b2Vec2){ 0.0f, 1.0f }, (b2Pos){ 0.0f, 0.0f }, 1.0f, badVec, 1.0f, 1.0f, true ) );
+		REJECTS( b2Shape_ApplyBuoyancy( shapeId, (b2Vec2){ 0.0f, 1.0f }, (b2Pos){ 0.0f, 0.0f }, 1.0f, b2Vec2_zero, bad, 1.0f, true ) );
+		REJECTS( b2Shape_ApplyBuoyancy( shapeId, (b2Vec2){ 0.0f, 1.0f }, (b2Pos){ 0.0f, 0.0f }, 1.0f, b2Vec2_zero, 1.0f, bad, true ) );
 		REJECTS( b2Shape_SetCircle( shapeId, &badCircle ) );
 		REJECTS( b2Shape_SetCapsule( shapeId, &badCapsule ) );
 		REJECTS( b2Shape_SetSegment( shapeId, &badSegment ) );
@@ -308,6 +316,7 @@ static int JointInputTest( void )
 		REJECTS( b2RevoluteJoint_SetLimits( jointId, -1.0f, bad ) );
 		REJECTS( b2RevoluteJoint_SetTargetMotorSpeed( jointId, bad ) );
 		REJECTS( b2RevoluteJoint_SetMaxMotorTorque( jointId, bad ) );
+		REJECTS( b2RevoluteJoint_SetMaxSpringTorque( jointId, bad ) );
 	}
 
 	ACCEPTS( b2RevoluteJoint_SetTargetMotorSpeed( jointId, 2.0f ) );
@@ -388,6 +397,9 @@ static int CreateInputTest( void )
 		badJointDef.base.bodyIdA = bodyId;
 		badJointDef.base.bodyIdB = b2CreateBody( worldId, &bodyDef );
 		badJointDef.hertz = bad;
+		ENSURE( b2Joint_IsValid( b2CreateRevoluteJoint( worldId, &badJointDef ) ) == false );
+		badJointDef.hertz = 0.0f;
+		badJointDef.maxSpringTorque = bad;
 		ENSURE( b2Joint_IsValid( b2CreateRevoluteJoint( worldId, &badJointDef ) ) == false );
 
 		b2ExplosionDef badExplosionDef = b2DefaultExplosionDef();

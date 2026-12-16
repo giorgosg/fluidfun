@@ -52,8 +52,11 @@ void b2RecBufAppend( b2RecBuffer* buf, const void* data, int size )
 		buf->capacity = newCap;
 	}
 
-	memcpy( buf->data + buf->size, data, (size_t)size );
-	buf->size += size;
+	if ( size > 0 )
+	{
+		memcpy( buf->data + buf->size, data, (size_t)size );
+		buf->size += size;
+	}
 }
 
 void b2RecBufFree( b2RecBuffer* buf )
@@ -230,11 +233,10 @@ void b2RecW_MASSDATA( b2RecBuffer* buf, b2MassData v )
 	b2RecW_F32( buf, v.rotationalInertia );
 }
 
-void b2RecW_LOCKS( b2RecBuffer* buf, b2MotionLocks v )
+void b2RecW_PLANE( b2RecBuffer* buf, b2Plane v )
 {
-	b2RecW_BOOL( buf, v.linearX );
-	b2RecW_BOOL( buf, v.linearY );
-	b2RecW_BOOL( buf, v.angularZ );
+	b2RecW_VEC2( buf, v.normal );
+	b2RecW_F32( buf, v.offset );
 }
 
 void b2RecW_STR( b2RecBuffer* buf, const char* s )
@@ -274,7 +276,7 @@ void b2RecW_BODYDEF( b2RecBuffer* buf, b2BodyDef v )
 	b2RecW_STR( buf, v.name );
 	// userData: not preserved
 	b2RecW_U64( buf, 0u );
-	b2RecW_LOCKS( buf, v.motionLocks );
+	b2RecW_BOOL( buf, v.fixedRotation );
 	b2RecW_BOOL( buf, v.enableSleep );
 	b2RecW_BOOL( buf, v.isAwake );
 	b2RecW_BOOL( buf, v.isBullet );
@@ -431,6 +433,7 @@ void b2RecW_REVOLUTEJOINTDEF( b2RecBuffer* buf, b2RevoluteJointDef v )
 	b2RecW_BOOL( buf, v.enableSpring );
 	b2RecW_F32( buf, v.hertz );
 	b2RecW_F32( buf, v.dampingRatio );
+	b2RecW_F32( buf, v.maxSpringTorque );
 	b2RecW_BOOL( buf, v.enableLimit );
 	b2RecW_F32( buf, v.lowerAngle );
 	b2RecW_F32( buf, v.upperAngle );
@@ -446,6 +449,13 @@ void b2RecW_WELDJOINTDEF( b2RecBuffer* buf, b2WeldJointDef v )
 	b2RecW_F32( buf, v.angularHertz );
 	b2RecW_F32( buf, v.linearDampingRatio );
 	b2RecW_F32( buf, v.angularDampingRatio );
+}
+
+void b2RecW_MOTIONLOCKJOINTDEF( b2RecBuffer* buf, b2MotionLockJointDef v )
+{
+	b2RecW_JointBase( buf, &v.base );
+	b2RecW_BOOL( buf, v.lockLinearX );
+	b2RecW_BOOL( buf, v.lockLinearY );
 }
 
 void b2RecW_WHEELJOINTDEF( b2RecBuffer* buf, b2WheelJointDef v )
@@ -961,8 +971,8 @@ bool b2Recording_SaveToFile( const b2Recording* recording, const char* path )
 	}
 
 	size_t written = fwrite( recording->buffer.data, 1, (size_t)recording->buffer.size, f );
-	fclose( f );
-	return (int)written == recording->buffer.size;
+	int closed = fclose( f );
+	return closed == 0 && (int)written == recording->buffer.size;
 }
 
 b2Recording* b2CreateRecordingFromFile( const char* path )
