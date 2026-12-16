@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fluidfun: liquids for Box2D</title>
+<meta name="description" content="Particle liquids inside Box2D v3. Water, honey, jelly and more that bodies float in, push and get pushed by.">
+<meta name="theme-color" content="#e7f1ef">
+<link rel="icon" href="fluidfun.svg" type="image/svg+xml">
+<link rel="preload" href="rubik.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+
+<header class="hero">
+	<nav>
+		<a href="manual/liquids.html">Manual</a>
+		<a href="manual/group__fluid.html">Reference</a>
+		<a href="https://github.com/giorgosg/fluidfun">GitHub</a>
+	</nav>
+	<div class="pitch">
+		<h1>Liquids for Box2D</h1>
+		<p>fluidfun is a fork of Box2D v3 with water, honey, jelly and more inside its solver. Bodies float in them, push them, and get carried away.</p>
+	</div>
+	<div class="demo" id="hero-demo">
+		<canvas class="liquid" aria-hidden="true"></canvas>
+		<canvas class="shapes" role="img" aria-label="Eight crates that spell fluidfun, floating in a pool of simulated water"></canvas>
+	</div>
+	<div class="controls" id="hero-controls">
+		<p>Drag a crate. Stir the water. Press in the air to pour more.</p>
+		<button type="button" class="again">Start again</button>
+		<button type="button" class="pause">Pause</button>
+	</div>
+	<p class="failed">The demos need WebAssembly and JavaScript, and could not start here.</p>
+</header>
+
+<main>
+	<section class="play" aria-labelledby="play">
+		<h2 id="play">More than water</h2>
+		<div class="stage">
+			<div class="scenes" id="scenes" role="group" aria-label="Choose a scene"></div>
+			<div class="view">
+				<div class="demo" id="stage-demo">
+					<canvas class="liquid" aria-hidden="true"></canvas>
+					<canvas class="shapes" role="img" aria-labelledby="scene-text"></canvas>
+				</div>
+				<div class="controls" id="stage-controls">
+					<label hidden><span id="control-label"></span> <input type="range" id="control"></label>
+					<button type="button" class="again">Start again</button>
+					<button type="button" class="pause">Pause</button>
+				</div>
+				<p id="scene-text" aria-live="polite"></p>
+				<p id="stats"></p>
+			</div>
+		</div>
+	</section>
+
+	<section class="code" aria-labelledby="code">
+		<div>
+			<h2 id="code">A pool in a few lines</h2>
+			<p>Give your world a fluid, add a liquid, and spawn some. <code>b2World_Step</code> does the rest.</p>
+			<p>Nothing is drawn for you. Read the particles back each step, and draw them however your game draws.</p>
+			<p><a href="manual/liquids.html">Read the liquids manual</a></p>
+		</div>
+<pre><code>b2FluidDef fluidDef = b2DefaultFluidDef();
+b2FluidId fluid = b2CreateFluid( worldId, &amp;fluidDef );
+
+b2LiquidDef honey = b2MakeHoneyDef();
+b2LiquidId honeyId = b2CreateLiquid( fluid, &amp;honey );
+
+b2Pos lower = { -4.0f, 0.0f }, upper = { 4.0f, 3.0f };
+b2Liquid_SpawnBox( honeyId, lower, upper, b2Vec2_zero );
+
+b2World_Step( worldId, 1.0f / 60.0f, 4 );
+b2FluidParticles particles = b2Fluid_GetParticles( fluid );</code></pre>
+	</section>
+
+	<section class="facts" aria-labelledby="facts">
+		<h2 id="facts">What it does</h2>
+		<dl>
+			<div><dt>Pushes both ways</dt><dd>The liquid runs in every solver sub-step, so light bodies float and heavy ones sink without any buoyancy code of yours.</dd></div>
+			<div><dt>Spends particles where they show</dt><dd>They are fine at the surface and around bodies, and grow with depth. Still liquid falls asleep.</dd></div>
+			<div><dt>Uses Box2D’s threads</dt><dd>It runs on the world’s workers, and gives the same result with any number of them.</dd></div>
+			<div><dt>Answers questions</dt><dd>How much of a body is under, how full a sensor is, where the surface stands, and events when liquid comes and goes.</dd></div>
+			<div><dt>Pours and drains</dt><dd>Emitters that ride bodies, and regions to remove liquid from, blow it along or blow it up.</dd></div>
+			<div><dt>Records</dt><dd>Box2D’s recordings and snapshots include the liquid.</dd></div>
+		</dl>
+	</section>
+
+	<section class="start" aria-labelledby="start">
+		<div>
+			<h2 id="start">Try it in your project</h2>
+			<p><strong>fluidfun is early.</strong> There is no release yet, the API will still change, and only the CMake build includes the liquids. Pin a commit.</p>
+			<p>It has known limits, such as gaps too narrow for a particle. <a href="manual/liquids_tuning.html#limitations">See them, and the ways round</a>.</p>
+		</div>
+<pre><code>include(FetchContent)
+FetchContent_Declare(
+  fluidfun
+  GIT_REPOSITORY https://github.com/giorgosg/fluidfun.git
+  GIT_TAG main
+)
+FetchContent_MakeAvailable(fluidfun)
+target_link_libraries(game PRIVATE fluidfun::fluidfun)</code></pre>
+	</section>
+</main>
+
+<footer>
+	<p>MIT licensed. <a href="https://box2d.org">Box2D</a> is by Erin Catto. fluidfun is not part of it, and is not made by its author.</p>
+</footer>
+
+</body>
+</html>

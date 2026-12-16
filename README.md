@@ -5,6 +5,9 @@ Particle liquids for [Box2D](https://github.com/erincatto/box2d) v3, in a fork o
 Liquids run inside Box2D's solver sub-steps, on its worker threads. Bodies float, sink, push the liquid and get
 pushed and dragged by it.
 
+**[Try it in your browser](https://giorgosg.github.io/fluidfun/)**, with the manual beside it. The page is in `site/`;
+`site/build.sh` builds it.
+
 **Status: early.** There is no release, the API will still change, and only the CMake build includes the liquids.
 fluidfun is not part of Box2D and is not made by its author.
 
