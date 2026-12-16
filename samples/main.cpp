@@ -16,6 +16,7 @@
 
 #include "box2d/base.h"
 #include "box2d/box2d.h"
+#include "box2d/fluidfun.h"
 #include "box2d/math_functions.h"
 
 // clang-format off
@@ -614,7 +615,8 @@ int main( int argc, char** argv )
 
 	b2Version version = b2GetVersion();
 	const char* precision = b2IsDoublePrecision() ? "double" : "single";
-	snprintf( buffer, 128, "Box2D Version %d.%d.%d - %s precision", version.major, version.minor, version.revision, precision );
+	snprintf( buffer, 128, "fluidfun %d.%d.%d.%d - %s precision", version.major, version.minor, version.revision,
+			  B2_FLUIDFUN_VERSION, precision );
 
 	if ( GLFWmonitor* primaryMonitor = glfwGetPrimaryMonitor() )
 	{

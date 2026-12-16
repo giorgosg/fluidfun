@@ -28,6 +28,10 @@ extern "C" {
  * @{
  */
 
+/// fluidfun's own number, the fourth in its version. The first three are those of the Box2D it is built on, which
+/// b2GetVersion gives: 3.3.0.0 is the first fluidfun on Box2D 3.3.0. It goes back to 0 when they change.
+#define B2_FLUIDFUN_VERSION 0
+
 /// The most liquids one fluid can hold
 #define B2_MAX_LIQUIDS 16
 

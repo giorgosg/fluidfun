@@ -1,7 +1,8 @@
 ﻿cmake_minimum_required(VERSION 3.22)
 
+# fluidfun: the first three numbers are the Box2D version this is built on, the fourth is B2_FLUIDFUN_VERSION
 project(box2d
-	VERSION 3.3.0
+	VERSION 3.3.0.0
 	DESCRIPTION "A 2D physics engine for games"
 	HOMEPAGE_URL "https://box2d.org"
 	LANGUAGES C CXX

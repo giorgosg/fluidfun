@@ -5,8 +5,7 @@ find_package(Doxygen REQUIRED)
 
 set(DOXYGEN_PROJECT_NAME "fluidfun")
 set(DOXYGEN_PROJECT_BRIEF "Particle liquids in a fork of Box2D")
-# fluidfun has no version of its own yet, so say whose this is
-set(DOXYGEN_PROJECT_NUMBER "on Box2D ${PROJECT_VERSION}")
+set(DOXYGEN_PROJECT_NUMBER "${PROJECT_VERSION}")
 set(DOXYGEN_GENERATE_HTML YES)
 set(DOXYGEN_GENERATE_XML YES)
 set(DOXYGEN_USE_MATHJAX YES)

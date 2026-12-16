@@ -8,7 +8,8 @@ pushed and dragged by it.
 **[Try it in your browser](https://giorgosg.github.io/fluidfun/)**, with the manual beside it. The page is in `site/`;
 `site/build.sh` builds it.
 
-**Status: early.** There is no release, the API will still change, and only the CMake build includes the liquids.
+**Status: early.** There is no release yet, and the API will still change. A version is that of the Box2D it is
+built on and a fourth number of fluidfun's own, as in 3.3.0.0.
 fluidfun is not part of Box2D and is not made by its author.
 
 ## What it does
