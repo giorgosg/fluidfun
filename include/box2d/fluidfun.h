@@ -7,11 +7,31 @@
 extern "C" {
 #endif
 
+/**
+ * @defgroup fluid Liquids
+ * Particle liquids that run inside the world's step and push bodies and are pushed by them.
+ *
+ * A world has one fluid (b2CreateFluid), which holds up to B2_MAX_LIQUIDS liquids (b2CreateLiquid). A fluid starts
+ * empty: fill it with the spawn calls or with emitters, and b2World_Step steps it with the bodies. Read the particles
+ * back with b2Fluid_GetParticles to draw them.
+ * @{
+ */
+
+/**
+ * @defgroup fluid_settings Settings
+ * What a fluid and its liquids are made from, and the ready-made liquids.
+ *
+ * Use b2DefaultFluidDef, b2DefaultLiquidDef and the presets to initialize the defs, as for every Box2D def: create
+ * and set calls check that they came from there. Values outside what each field allows, such as a negative viscosity
+ * or a value that is not finite, are turned away with an assert and a log, and a create then returns a null id, as
+ * Box2D's own creates do.
+ * @{
+ */
+
 /// The most liquids one fluid can hold
 #define B2_MAX_LIQUIDS 16
 
 /// The solver's settings for one liquid. The defaults suit most liquids; change them knowing how the solver works.
-/// What each does, and what has been measured about it, is written up outside this header.
 typedef struct b2LiquidTuning
 {
 	/// Displacement per substep per unit of density error, as a fraction of the interaction radius, at a substep of
@@ -142,6 +162,8 @@ typedef struct b2LiquidDef
 	/// Sensor shapes count the liquids they would collide with by the same rule. A change takes effect at the next
 	/// step.
 	uint64_t categoryBits;
+
+	/// The categories this liquid collides with. See categoryBits.
 	uint64_t maskBits;
 
 	/// The solver's settings, for those who need them
@@ -196,9 +218,11 @@ typedef struct b2FluidProfile
 {
 	/// Before the substeps: coarsening spawns, emitters and gathering the shapes near the liquid
 	float prepare;
+	/// Putting the particles in grid order
 	float sort;
 	/// Density relaxation and viscosity, which share a pass
 	float density;
+	/// Collision with shapes and the velocity update
 	float collide;
 	/// The sleep passes, taken out of the parts above: the shell, spring groups, counting the asleep and waking the
 	/// bodies the liquid reached. The checks other passes make for each asleep particle stay in those passes.
@@ -207,14 +231,13 @@ typedef struct b2FluidProfile
 	float sizes;
 	/// Part of sizes spent measuring depth, flow and distance to bodies
 	float measure;
+	/// The fluid's whole step
 	float total;
 	/// Splits, merges and mass shares at the end of the last step
 	int sizeChanges;
 } b2FluidProfile;
 
-/// Use these to initialize the defs, as for every Box2D def: create and set calls check that they came from here.
-/// Values outside what each field allows, such as a negative viscosity or a value that is not finite, are turned
-/// away with an assert and a log, and a create then returns a null id, as Box2D's own creates do.
+/// A fluid's default settings: particles 0.08 m apart, and sleep on
 B2_API b2FluidDef b2DefaultFluidDef( void );
 
 /// Water, which the other liquids below start from
@@ -231,6 +254,14 @@ B2_API b2LiquidDef b2MakeSlimeDef( void );
 B2_API b2LiquidDef b2MakeJellyDef( void );
 /// Gives way when pushed and keeps its new shape
 B2_API b2LiquidDef b2MakeDoughDef( void );
+
+/**@}*/
+
+/**
+ * @defgroup fluid_world Fluid
+ * Giving a world its fluid, and the settings that can change after.
+ * @{
+ */
 
 /// Give a world its fluid, which holds all of its liquids. A world has at most one, and b2World_Step steps it with
 /// the bodies. Returns b2_nullFluidId if the world already has one. Call between steps.
@@ -249,22 +280,31 @@ B2_API void b2DestroyFluid( b2FluidId fluidId );
 /// Whether the id names a fluid that still exists
 B2_API bool b2Fluid_IsValid( b2FluidId fluidId );
 
-/// The fluid's settings that can change after it is made, each as b2FluidDef describes it. The spacing and the starting
-/// capacity cannot change, since every particle and the solver's lengths are made from them. Changes take effect at the
-/// next step.
+/// Change b2FluidDef::adaptiveDepth from the next step on. The spacing and the starting capacity cannot change after
+/// the fluid is made, since every particle and the solver's lengths are made from them.
 B2_API void b2Fluid_SetAdaptiveDepth( b2FluidId fluidId, float adaptiveDepth );
+
+/// The fluid's b2FluidDef::adaptiveDepth
 B2_API float b2Fluid_GetAdaptiveDepth( b2FluidId fluidId );
+
+/// Change b2FluidDef::adaptiveFullBox from the next step on
 B2_API void b2Fluid_SetAdaptiveFullBox( b2FluidId fluidId, float adaptiveFullBox );
+
+/// The fluid's b2FluidDef::adaptiveFullBox
 B2_API float b2Fluid_GetAdaptiveFullBox( b2FluidId fluidId );
 
 /// Whether still liquid may fall asleep, b2FluidDef::enableSleep. Turning it off wakes every particle. Particles sleep
 /// only while the world's sleep is on as well.
 B2_API void b2Fluid_EnableSleep( b2FluidId fluidId, bool flag );
+
+/// Whether still liquid may fall asleep
 B2_API bool b2Fluid_IsSleepEnabled( b2FluidId fluidId );
 
 /// The most particles the fluid will grow to hold. It cannot go below the room the fluid already has, and a value
 /// below that keeps that room as the most.
 B2_API void b2Fluid_SetMaxCapacity( b2FluidId fluidId, int maxCapacity );
+
+/// The most particles the fluid will grow to hold
 B2_API int b2Fluid_GetMaxCapacity( b2FluidId fluidId );
 
 /// The spacing the fluid was made with, b2FluidDef::particleSpacing
@@ -273,6 +313,17 @@ B2_API float b2Fluid_GetParticleSpacing( b2FluidId fluidId );
 /// How many particles the fluid has room for now. It starts at b2FluidDef::capacity and doubles as needed, up to
 /// b2FluidDef::maxCapacity.
 B2_API int b2Fluid_GetCapacity( b2FluidId fluidId );
+
+/// Timing of the last step
+B2_API b2FluidProfile b2Fluid_GetProfile( b2FluidId fluidId );
+
+/**@}*/
+
+/**
+ * @defgroup fluid_liquid Liquid
+ * Adding liquids to a fluid and changing them.
+ * @{
+ */
 
 /// Add a liquid to a fluid, which starts with none. Returns b2_nullLiquidId if the fluid already holds
 /// B2_MAX_LIQUIDS. Call between steps.
@@ -289,6 +340,8 @@ B2_API bool b2Liquid_IsValid( b2LiquidId liquidId );
 /// split into finer ones and the rest keep their sizes. Once any liquid has had adaptive sizes, the fluid steps with
 /// the slower passes that read each particle's size until it is made again. For a clean change, make the liquid again.
 B2_API void b2Liquid_SetDef( b2LiquidId liquidId, const b2LiquidDef* def );
+
+/// A liquid's settings as they are now
 B2_API b2LiquidDef b2Liquid_GetDef( b2LiquidId liquidId );
 
 /// The number b2FluidParticles::liquids gives for particles of this liquid
@@ -301,34 +354,49 @@ B2_API int b2Fluid_GetLiquidCount( b2FluidId fluidId );
 /// at zero, so liquids keep apart; a value near their own cohesion lets them cling to each other.
 B2_API void b2Liquid_SetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB, float cohesion );
 
-/// Spawning fills a shape with new particles of a liquid, all moving at the given velocity, and returns how many it
-/// added. Particles go on a triangular lattice 0.97 particleSpacing apart, a little tighter than liquid at rest, so a
-/// pool settles to about the depth it was spawned at. Lattice points inside a shape the liquid collides with, or
-/// within half a particleSpacing of one, are left out, so a spawn over a body fills round it; sensors, and shapes the
-/// liquid's filter leaves out (b2LiquidDef::categoryBits), do not count, and of a chain segment only its front side
-/// does. A spawn does not look at liquid already there: particles put inside other liquid are pushed out hard on the
-/// next step, so keeping them clear of it is the caller's business. When the fluid is full it grows
-/// (b2FluidDef::capacity); at b2FluidDef::maxCapacity a spawn stops short, and b2Fluid_GetParticleCount then equals
-/// it. Call between steps.
-///
-/// With adaptive sizes (b2LiquidTuning::adaptiveRatio) a spawn's particles start at the finest size and take the sizes
-/// their depth asks for at the start of the next step, before they first move: sizes change pass after pass with
-/// nothing moving until they stop, then the particles that merged settle into place under the solver while the rest
-/// of the spawn, other liquid and bodies are held where they are. Settling costs about one substep on one thread for
-/// each of up to 64 iterations, once, in the step after the spawn: a pool 10 m wide took 35 ms when 2 m deep and
-/// 190 ms when 20 m deep. Emitted particles start fine and coarsen as they move, since they enter at the surface.
-///
-/// A box, between two corners. The lattice is centred on the box and keeps the points inside it, edges included.
+/**@}*/
+
+/**
+ * @defgroup fluid_spawn Spawning
+ * Spawning fills a shape with new particles of a liquid, all moving at the given velocity, and returns how many it
+ * added. Particles go on a triangular lattice 0.97 particleSpacing apart, a little tighter than liquid at rest, so a
+ * pool settles to about the depth it was spawned at. Lattice points inside a shape the liquid collides with, or
+ * within half a particleSpacing of one, are left out, so a spawn over a body fills round it; sensors, and shapes the
+ * liquid's filter leaves out (b2LiquidDef::categoryBits), do not count, and of a chain segment only its front side
+ * does. A spawn does not look at liquid already there: particles put inside other liquid are pushed out hard on the
+ * next step, so keeping them clear of it is the caller's business. When the fluid is full it grows
+ * (b2FluidDef::capacity); at b2FluidDef::maxCapacity a spawn stops short, and b2Fluid_GetParticleCount then equals
+ * it. Call between steps.
+ *
+ * With adaptive sizes (b2LiquidTuning::adaptiveRatio) a spawn's particles start at the finest size and take the sizes
+ * their depth asks for at the start of the next step, before they first move: sizes change pass after pass with
+ * nothing moving until they stop, then the particles that merged settle into place under the solver while the rest
+ * of the spawn, other liquid and bodies are held where they are. Settling costs about one substep on one thread for
+ * each of up to 64 iterations, once, in the step after the spawn: a pool 10 m wide took 35 ms when 2 m deep and
+ * 190 ms when 20 m deep. Emitted particles start fine and coarsen as they move, since they enter at the surface.
+ * @{
+ */
+
+/// Fill a box between two corners with liquid, and return how many particles it added. The lattice is centred on the box and keeps the points inside it, edges included.
 B2_API int b2Liquid_SpawnBox( b2LiquidId liquidId, b2Pos lowerBound, b2Pos upperBound, b2Vec2 velocity );
 
-/// A circle
+/// Fill a circle with liquid, and return how many particles it added
 B2_API int b2Liquid_SpawnCircle( b2LiquidId liquidId, b2Pos center, float radius, b2Vec2 velocity );
 
-/// A capsule, the points within radius of the segment between two centres
+/// Fill a capsule, the points within radius of the segment between two centres, and return how many particles it added
 B2_API int b2Liquid_SpawnCapsule( b2LiquidId liquidId, b2Pos center1, b2Pos center2, float radius, b2Vec2 velocity );
 
-/// A convex polygon, as Box2D makes them, placed at origin with this rotation. Its radius rounds it.
+/// Fill a convex polygon, as Box2D makes them, placed at origin with this rotation. Its radius rounds it. Returns how
+/// many particles it added.
 B2_API int b2Liquid_SpawnPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, const b2Polygon* polygon, b2Vec2 velocity );
+
+/**@}*/
+
+/**
+ * @defgroup fluid_region Regions
+ * Parts of the world to remove, push or measure liquid in.
+ * @{
+ */
 
 /// What a region is
 typedef enum b2FluidRegionType
@@ -341,21 +409,25 @@ typedef enum b2FluidRegionType
 	b2_proxyRegion,
 } b2FluidRegionType;
 
-/// A part of the world that the calls below act on: the particles whose centres are inside it, edges included. Make
+/// A part of the world to remove, push or measure liquid in: the particles whose centres are inside it, edges included. Make
 /// one with b2MakeBoxRegion, b2MakeShapeRegion or b2MakeProxyRegion. A region is only a place: its shape's filter, or
 /// the liquids' filters, play no part.
 typedef struct b2FluidRegion
 {
+	/// Which of the fields below are used
 	b2FluidRegionType type;
-	/// b2_boxRegion: the corners
-	b2Pos lowerBound, upperBound;
+	/// b2_boxRegion: the lower left corner
+	b2Pos lowerBound;
+	/// b2_boxRegion: the upper right corner
+	b2Pos upperBound;
 	/// b2_shapeRegion: a circle, capsule or polygon, which may be a sensor. Segments and chains have no inside, so a
 	/// region of one holds nothing.
 	b2ShapeId shapeId;
-	/// b2_proxyRegion: the proxy's points are relative to the origin. One point with a radius is a circle, two a
+	/// b2_proxyRegion: where the proxy is placed
+	b2Pos origin;
+	/// b2_proxyRegion: the proxy, its points relative to the origin. One point with a radius is a circle, two a
 	/// capsule, and more the rounded convex hull of the points, so a rotated box or any convex polygon. Points that
 	/// all lie on a line are taken as the capsule between the two furthest apart.
-	b2Pos origin;
 	b2ShapeProxy proxy;
 } b2FluidRegion;
 
@@ -369,6 +441,20 @@ B2_API b2FluidRegion b2MakeShapeRegion( b2ShapeId shapeId );
 /// b2Pos_zero and world points.
 B2_API b2FluidRegion b2MakeProxyRegion( b2Pos origin, const b2ShapeProxy* proxy );
 
+/**@}*/
+
+/**
+ * @defgroup fluid_push Removing and Pushing
+ * Removing liquid and changing its velocity, from code rather than by bodies.
+ *
+ * b2Fluid_Accelerate and b2Fluid_BlendVelocity change the velocity of the particles inside a region, of one liquid,
+ * or of every liquid if liquidId is null, and return how many they changed. They act once, between steps, and the
+ * next step moves the particles from their new velocities; there is no lasting force, so a fan or a current is a
+ * call the caller makes before every step, often on a sensor shape. They push particles only, not bodies: a fan
+ * blowing liquid at a crate moves the crate only through the liquid that reaches it. Call between steps.
+ * @{
+ */
+
 /// Remove the particles inside a region, of one liquid, or of every liquid if liquidId is null, but no more than
 /// maxCount of them, INT_MAX for all. When there are more, the first in the fluid's own order go: row by row up the
 /// world's y axis, then any added since the last substep, by splits at the end of the step and by spawns after it. A
@@ -377,12 +463,6 @@ B2_API b2FluidRegion b2MakeProxyRegion( b2Pos origin, const b2ShapeProxy* proxy 
 /// between steps.
 B2_API int b2Fluid_Remove( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRegion region, int maxCount );
 
-/// Pushing the liquid. These change the velocity of the particles inside a region, of one liquid, or of every liquid if
-/// liquidId is null, and return how many they changed. They act once, between steps, and the next step moves the
-/// particles from their new velocities; there is no lasting force, so a fan or a current is a call the caller makes
-/// before every step, often on a sensor shape. They push particles only, not bodies: a fan blowing liquid at a crate
-/// moves the crate only through the liquid that reaches it. Call between steps.
-///
 /// Add a velocity to every particle in a region. Called once it is an impulse; called every step with an acceleration
 /// times the step's time it is a steady force, such as wind.
 B2_API int b2Fluid_Accelerate( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRegion region, b2Vec2 velocityChange );
@@ -411,6 +491,14 @@ B2_API int b2Fluid_BlendVelocity( b2FluidId fluidId, b2LiquidId liquidId, b2Flui
 /// it includes. Returns how many particles it pushed. Call between steps.
 B2_API int b2Fluid_Explode( b2FluidId fluidId, const b2ExplosionDef* def );
 
+/**@}*/
+
+/**
+ * @defgroup fluid_emitter Emitters
+ * Taps and hoses: mouths that liquid comes out of, stepped by the world.
+ * @{
+ */
+
 /// The most emitters one fluid can hold
 #define B2_MAX_EMITTERS 32
 
@@ -422,8 +510,11 @@ typedef struct b2EmitterDef
 	/// each particle's point added: a hose on a moving cart, or a spinning sprinkler. The emitter ends when its body is
 	/// destroyed.
 	b2BodyId bodyId;
-	/// The ends of the mouth: liquid comes out across this segment. In the world, or in the body's frame with a body.
-	b2Pos point1, point2;
+	/// One end of the mouth: liquid comes out across the segment to point2. In the world, or in the body's frame with
+	/// a body.
+	b2Pos point1;
+	/// The other end of the mouth
+	b2Pos point2;
 	/// Velocity of the liquid as it leaves, relative to the mouth. Only the part across the mouth carries liquid out, so
 	/// the flow, as area of liquid at rest per second, is that speed times the mouth's length, and a velocity along the
 	/// mouth emits nothing. The stream is packed as a spawn is, a little tighter than at rest, and each row holds a whole
@@ -448,6 +539,8 @@ B2_API b2EmitterDef b2DefaultEmitterDef( void );
 /// b2FluidDef::maxCapacity, and ends when its liquid or its body is destroyed. Returns b2_nullEmitterId if the fluid
 /// already has B2_MAX_EMITTERS. Call between steps.
 B2_API b2EmitterId b2CreateEmitter( b2LiquidId liquidId, const b2EmitterDef* def );
+
+/// Remove an emitter. The liquid it has given stays. Call between steps.
 B2_API void b2DestroyEmitter( b2EmitterId emitterId );
 
 /// Whether the id names an emitter that still exists. Destroying its liquid, its fluid or its body ends it.
@@ -455,7 +548,17 @@ B2_API bool b2Emitter_IsValid( b2EmitterId emitterId );
 
 /// Change an emitter between steps, its body included. It keeps how far the liquid has gone since its last row.
 B2_API void b2Emitter_SetDef( b2EmitterId emitterId, const b2EmitterDef* def );
+
+/// An emitter's settings as they are now
 B2_API b2EmitterDef b2Emitter_GetDef( b2EmitterId emitterId );
+
+/**@}*/
+
+/**
+ * @defgroup fluid_particles Particles
+ * Reading the particles, to draw them or for your own use.
+ * @{
+ */
 
 /// How many particles the fluid holds, over all its liquids
 B2_API int b2Fluid_GetParticleCount( b2FluidId fluidId );
@@ -466,12 +569,14 @@ B2_API int b2Fluid_GetParticleCount( b2FluidId fluidId );
 /// every step, so an index names a particle only until then, and ids follow a particle across steps.
 typedef struct b2FluidParticles
 {
+	/// How many particles there are, and entries in each array
 	int count;
 	/// World positions, in double when Box2D is built for large worlds
 	const b2Pos* positions;
-	/// Velocities as two arrays, x and y, rather than b2Vec2: that is how the solver keeps them, so reading them costs
+	/// Velocities along x. They are two arrays, x and y, rather than b2Vec2: that is how the solver keeps them, so reading them costs
 	/// no copy. The split is deliberate and stays.
 	const float* velocitiesX;
+	/// Velocities along y
 	const float* velocitiesY;
 	/// The spacing of each particle, in the units of b2FluidDef::particleSpacing, so particleSpacing for a particle
 	/// at the finest size. Mass is proportional to its square.
@@ -496,8 +601,16 @@ typedef struct b2FluidParticles
 	float restDensity;
 } b2FluidParticles;
 
+/// Every particle of the fluid, as it is now, without a copy
 B2_API b2FluidParticles b2Fluid_GetParticles( b2FluidId fluidId );
-B2_API b2FluidProfile b2Fluid_GetProfile( b2FluidId fluidId );
+
+/**@}*/
+
+/**
+ * @defgroup fluid_body Bodies and Events
+ * What the liquid does to bodies and sensor shapes, and what began and ended.
+ * @{
+ */
 
 /// How strongly liquid sticks to a shape: a factor on each liquid's adhesion (b2LiquidDef::adhesion) at this shape,
 /// as each solid has its own adhesion coefficient in Akinci et al. 2013. Zero, no pull; 1, the liquid's own adhesion.
@@ -552,6 +665,7 @@ B2_API b2FluidBodyState b2Fluid_GetBodyState( b2FluidId fluidId, b2BodyId bodyId
 /// A body's inLiquid turned true in the last step
 typedef struct b2FluidBodyBeginEvent
 {
+	/// The body liquid came within reach of
 	b2BodyId bodyId;
 	/// The liquid most of what is within reach of it is
 	b2LiquidId liquidId;
@@ -561,12 +675,14 @@ typedef struct b2FluidBodyBeginEvent
 /// @warning the body may have been destroyed, so confirm it with b2Body_IsValid
 typedef struct b2FluidBodyEndEvent
 {
+	/// The body no liquid is within reach of now. It may have been destroyed.
 	b2BodyId bodyId;
 } b2FluidBodyEndEvent;
 
 /// A sensor shape went from holding no liquid to holding some in the last step
 typedef struct b2FluidSensorBeginEvent
 {
+	/// The sensor shape that holds liquid now
 	b2ShapeId sensorShapeId;
 } b2FluidSensorBeginEvent;
 
@@ -574,6 +690,7 @@ typedef struct b2FluidSensorBeginEvent
 /// @warning the shape may have been destroyed, so confirm it with b2Shape_IsValid
 typedef struct b2FluidSensorEndEvent
 {
+	/// The sensor shape that holds none now. It may have been destroyed.
 	b2ShapeId sensorShapeId;
 } b2FluidSensorEndEvent;
 
@@ -586,16 +703,25 @@ typedef struct b2FluidSensorEndEvent
 /// delay, unlike bodies: a sensor that one drop passes through begins and ends with it.
 typedef struct b2FluidEvents
 {
+	/// Bodies that liquid came within reach of
 	b2FluidBodyBeginEvent* bodyBeginEvents;
+	/// Bodies that no liquid is within reach of any more
 	b2FluidBodyEndEvent* bodyEndEvents;
+	/// Sensor shapes that liquid reached
 	b2FluidSensorBeginEvent* sensorBeginEvents;
+	/// Sensor shapes that liquid left
 	b2FluidSensorEndEvent* sensorEndEvents;
+	/// How many bodyBeginEvents there are
 	int bodyBeginCount;
+	/// How many bodyEndEvents there are
 	int bodyEndCount;
+	/// How many sensorBeginEvents there are
 	int sensorBeginCount;
+	/// How many sensorEndEvents there are
 	int sensorEndCount;
 } b2FluidEvents;
 
+/// What began and ended in the last step
 B2_API b2FluidEvents b2Fluid_GetEvents( b2FluidId fluidId );
 
 /// How much liquid a sensor shape held after the last step, as the area it fills at rest, in length units squared:
@@ -607,6 +733,14 @@ B2_API b2FluidEvents b2Fluid_GetEvents( b2FluidId fluidId );
 /// depth squeezes the liquid. A box 1 by 0.3 read 0.79 to 1.24, holding a few coarse particles, and a box 0.8 by 0.3
 /// in a pool 0.8 m deep 1.07 to 1.11. Particles crossing its edges make it vary from step to step.
 B2_API float b2Fluid_GetSensorArea( b2FluidId fluidId, b2ShapeId sensorShapeId );
+
+/**@}*/
+
+/**
+ * @defgroup fluid_query Queries
+ * How much liquid there is in a place, and where its surface is.
+ * @{
+ */
 
 /// An amount of liquid
 typedef struct b2FluidAmount
@@ -630,6 +764,10 @@ B2_API b2FluidAmount b2Fluid_Measure( b2FluidId fluidId, b2LiquidId liquidId, b2
 /// top of that on the shelf. Returns false, and leaves surface alone, if there is no such particle. With no gravity,
 /// up is +y. Call it between steps.
 B2_API bool b2Fluid_GetSurfaceHeight( b2FluidId fluidId, b2Pos point, b2Pos* surface );
+
+/**@}*/
+
+/**@}*/
 
 #ifdef __cplusplus
 }

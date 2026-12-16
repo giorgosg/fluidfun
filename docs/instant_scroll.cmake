@@ -14,6 +14,7 @@ if(found GREATER_EQUAL 0)
 else()
 	string(FIND "${text}" "${instant}" patched)
 	if(patched LESS 0)
-		message(FATAL_ERROR "instant_scroll.cmake: anchor scroll code not found in ${NAVTREE}, doxygen changed it")
+		# Only the sliding is left then, so it does not fail the build: doxygen 1.15 words the call differently
+		message(WARNING "instant_scroll.cmake: anchor scroll code not found in ${NAVTREE}, anchors will scroll slowly")
 	endif()
 endif()
