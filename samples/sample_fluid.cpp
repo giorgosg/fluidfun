@@ -5,6 +5,7 @@
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
+#include <initializer_list>
 
 // Draws every particle. Liquid 0 is blue, then amber and red. Speed lightens each toward white, and liquid 0 coarser
 // than the finest size is drawn greener. With showAsleep, sleeping particles are drawn dark.
@@ -402,3 +403,173 @@ public:
 };
 
 static int sampleHeldCrates = RegisterSample( "Fluid Tests", "Held Crates", SampleHeldCrates::Create );
+
+// A bucket floating upright in a pool, with a heavy slab on the inside of its floor to keep it from tipping. A click
+// in the open drops an iron ball there, so the bucket can be loaded until it sinks. A click on the bucket or a ball
+// drags it, as in the other samples. Not one of the test scenes.
+class SampleBucket : public Sample
+{
+public:
+	explicit SampleBucket( SampleContext* context )
+		: Sample( context )
+	{
+		if ( m_context->restart == false )
+		{
+			m_context->camera.center = { 0.0f, 4.0f };
+			m_context->camera.zoom = 6.5f;
+		}
+
+		float wallHeight = s_depth + 4.0f;
+		b2BodyDef bodyDef = b2DefaultBodyDef();
+		b2BodyId ground = b2CreateBody( m_worldId, &bodyDef );
+		b2ShapeDef shapeDef = b2DefaultShapeDef();
+		b2Polygon box = b2MakeOffsetBox( s_poolHalf + 0.5f, 0.25f, { 0.0f, -0.25f }, b2Rot_identity );
+		b2CreatePolygonShape( ground, &shapeDef, &box );
+		box = b2MakeOffsetBox( 0.25f, 0.5f * wallHeight, { -s_poolHalf - 0.25f, 0.5f * wallHeight }, b2Rot_identity );
+		b2CreatePolygonShape( ground, &shapeDef, &box );
+		box = b2MakeOffsetBox( 0.25f, 0.5f * wallHeight, { s_poolHalf + 0.25f, 0.5f * wallHeight }, b2Rot_identity );
+		b2CreatePolygonShape( ground, &shapeDef, &box );
+
+		// The bucket's origin is the middle of its underside
+		float b = s_bottomHalf, r = s_rimHalf, h = s_height, t = s_wall;
+		bodyDef.type = b2_dynamicBody;
+		m_bucket = b2CreateBody( m_worldId, &bodyDef );
+		shapeDef.density = s_bucketDensity;
+		box = b2MakeOffsetBox( b, 0.5f * t, { 0.0f, 0.5f * t }, b2Rot_identity );
+		b2CreatePolygonShape( m_bucket, &shapeDef, &box );
+		for ( float side : { -1.0f, 1.0f } )
+		{
+			b2Vec2 points[4] = { { side * b, 0.0f }, { side * r, h }, { side * ( r - t ), h }, { side * ( b - t ), 0.0f } };
+			b2Hull hull = b2ComputeHull( points, 4 );
+			b2Polygon wall = b2MakePolygon( &hull, 0.0f );
+			b2CreatePolygonShape( m_bucket, &shapeDef, &wall );
+		}
+		if ( s_ballastDensity > 0.0f )
+		{
+			shapeDef.density = s_ballastDensity;
+			shapeDef.material.customColor = b2_colorSlateGray;
+			box = b2MakeOffsetBox( b - t, 0.5f * s_ballast, { 0.0f, t + 0.5f * s_ballast }, b2Rot_identity );
+			b2CreatePolygonShape( m_bucket, &shapeDef, &box );
+		}
+
+		b2FluidDef fluidDef = b2DefaultFluidDef();
+		m_spacing = fluidDef.particleSpacing;
+		m_fluid = b2CreateFluid( m_worldId, &fluidDef );
+		b2LiquidDef liquidDef = b2DefaultLiquidDef();
+		b2LiquidId water = b2CreateLiquid( m_fluid, &liquidDef );
+
+		// Start the bucket at its own draft, where the water it displaces, 2 b d + k d^2, weighs what it does. The water
+		// goes under it and to each side, so that it starts empty.
+		float k = ( r - b ) / h;
+		float area = b2Body_GetMass( m_bucket ) / liquidDef.density;
+		float draft = b2MinFloat( ( sqrtf( b * b + k * area ) - b ) / k, 0.9f * h );
+		float keel = s_depth - draft, gap = 0.5f * m_spacing;
+		b2Body_SetTransform( m_bucket, { 0.0f, keel }, b2Rot_identity );
+		b2Liquid_SpawnBox( water, { -s_poolHalf + gap, gap }, { s_poolHalf - gap, keel - gap }, b2Vec2_zero );
+		for ( float side : { -1.0f, 1.0f } )
+		{
+			b2Vec2 points[4] = { { side * ( s_poolHalf - gap ), keel + gap },
+								 { side * ( s_poolHalf - gap ), s_depth },
+								 { side * ( b + k * draft + gap ), s_depth },
+								 { side * ( b + gap ), keel + gap } };
+			b2Hull hull = b2ComputeHull( points, 4 );
+			b2Polygon part = b2MakePolygon( &hull, 0.0f );
+			b2Liquid_SpawnPolygon( water, b2Pos_zero, b2Rot_identity, &part, b2Vec2_zero );
+		}
+	}
+
+	~SampleBucket() override
+	{
+		b2DestroyFluid( m_fluid );
+	}
+
+	void MouseDown( b2Pos p, int button, int mod ) override
+	{
+		Sample::MouseDown( p, button, mod );
+
+		// Over nothing to drag, and between the pool's walls
+		if ( button == GLFW_MOUSE_BUTTON_1 && B2_IS_NULL( m_mouseJointId ) && p.y > s_ballRadius &&
+			 b2AbsFloat( (float)p.x ) < s_poolHalf - s_ballRadius )
+		{
+			b2BodyDef bodyDef = b2DefaultBodyDef();
+			bodyDef.type = b2_dynamicBody;
+			bodyDef.position = p;
+			b2BodyId ball = b2CreateBody( m_worldId, &bodyDef );
+			b2ShapeDef shapeDef = b2DefaultShapeDef();
+			shapeDef.density = s_ballDensity;
+			shapeDef.material.customColor = b2_colorDimGray;
+			b2Circle circle = { b2Vec2_zero, s_ballRadius };
+			b2CreateCircleShape( ball, &shapeDef, &circle );
+			m_ballCount += 1;
+		}
+	}
+
+	void Step() override
+	{
+		Sample::Step();
+		DrawLiquid( m_context, m_fluid, m_spacing, s_pointSize, nullptr, false );
+	}
+
+	bool DrawControls() override
+	{
+		ImGui::TextWrapped( "Click in the open to drop an iron ball, or on a body to drag it. R starts again." );
+		ImGui::Text( "Balls %d", m_ballCount );
+
+		b2Pos origin = b2Body_GetPosition( m_bucket );
+		b2Rot rotation = b2Body_GetRotation( m_bucket );
+		ImGui::Text( "Tilt %.1f deg", b2Rot_GetAngle( rotation ) * 180.0f / B2_PI );
+
+		// The pool's level, read at the end of it farther from the bucket
+		b2Pos surface;
+		if ( b2Fluid_GetSurfaceHeight( m_fluid, { origin.x > 0.0f ? 0.5f - s_poolHalf : s_poolHalf - 0.5f, 0.0f }, &surface ) )
+		{
+			b2Pos left = b2Body_GetWorldPoint( m_bucket, { -s_rimHalf, s_height } );
+			b2Pos right = b2Body_GetWorldPoint( m_bucket, { s_rimHalf, s_height } );
+			ImGui::Text( "Lower rim above water %.2f m", b2MinFloat( (float)left.y, (float)right.y ) - (float)surface.y );
+		}
+
+		b2Vec2 inside[4] = { { s_wall - s_bottomHalf, s_wall },
+							 { s_bottomHalf - s_wall, s_wall },
+							 { s_rimHalf - s_wall, s_height },
+							 { s_wall - s_rimHalf, s_height } };
+		for ( b2Vec2& point : inside )
+		{
+			point = b2RotateVector( rotation, point );
+		}
+		b2ShapeProxy proxy = b2MakeProxy( inside, 4, 0.0f );
+		b2FluidAmount held = b2Fluid_Measure( m_fluid, b2_nullLiquidId, b2MakeProxyRegion( origin, &proxy ) );
+		ImGui::Text( "Water in the bucket %.2f m^2", held.area );
+
+		// For the next ball
+		ImGui::SliderFloat( "Ball radius", &s_ballRadius, 0.08f, 0.5f, "%.2f" );
+		ImGui::SliderFloat( "Ball density", &s_ballDensity, 0.5f, 20.0f, "%.1f" );
+		ImGui::SliderFloat( "Dot size", &s_pointSize, 1.0f, 12.0f, "%.1f" );
+
+		// These need a new scene
+		bool rebuild = ImGui::SliderFloat( "Bucket density", &s_bucketDensity, 0.2f, 2.0f, "%.2f" );
+		rebuild |= ImGui::SliderFloat( "Ballast density", &s_ballastDensity, 0.0f, 8.0f, "%.1f" );
+		if ( rebuild )
+		{
+			m_context->restart = true;
+		}
+		return false;
+	}
+
+	static Sample* Create( SampleContext* context )
+	{
+		return new SampleBucket( context );
+	}
+
+	static constexpr float s_poolHalf = 7.0f, s_depth = 5.0f;
+	static constexpr float s_bottomHalf = 1.4f, s_rimHalf = 1.7f, s_height = 3.0f, s_wall = 0.15f, s_ballast = 0.2f;
+	// Iron is 7.8 times as dense as water
+	static inline float s_ballRadius = 0.15f, s_ballDensity = 7.8f;
+	static inline float s_bucketDensity = 0.7f, s_ballastDensity = 4.0f, s_pointSize = 4.0f;
+
+	b2FluidId m_fluid;
+	b2BodyId m_bucket;
+	float m_spacing;
+	int m_ballCount = 0;
+};
+
+static int sampleBucket = RegisterSample( "Fluid", "Floating Bucket", SampleBucket::Create );
