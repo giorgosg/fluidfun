@@ -13,52 +13,12 @@ static inline float TensileClamp( float excess, float tensile )
 	return excess > 0.0f ? excess : tensile * excess;
 }
 
-// The cells of a particle's window in a grid with uniform sizes, as offsets from its cell, that the square of the
-// interaction radius around it overlaps: columns x0 to x1 of rows y0 to y1. Cells there are half a radius and a skin
-// wide (BuildGrid), so a window is 5 by 5 cells, 2.75 radii a side, and the square cuts it to 4 or 5 rows and columns
-// by where the particle is in its cell: the 3 m pool's density pass scanned 41.9 candidates a particle in main's 3 by 3
-// cells of 1.1 radii, and 25.5 in this square (findings 124). Every particle within the radius is inside the square,
-// so the pass keeps the same pairs as the whole window would, in the same order. That holds while particles are where
-// the grid was built from, which is why a liquid with springs, whose pass moves particles after the sort, searches
-// whole windows; so do a cut grid, whose cells are not a fixed size apart, and one over the bulk alone, whose edge cells
-// hold particles beyond them. A particle outside the grid, clamped into an edge cell, as an asleep one may be, has its
-// square clamped to one cell past the window, which keeps every cell of the window its square overlaps.
-// B2F_SPAN_MARGIN, in cells, covers rounding: positions in cells are floats up to B2F_GRID_SIDE.
-#define B2F_SPAN_MARGIN 0.01f
-
+// Whether a grid's windows can be cut to the span the radius reaches (b2fWindowSpan): not where a liquid with springs,
+// whose pass moves particles after the sort, has particles away from where the grid was built from, nor in a cut grid,
+// whose cells are not a fixed size apart, nor in one over the bulk alone, whose edge cells hold particles beyond them
 static inline bool Trims( const b2fFluid* f, const b2fGrid* grid )
 {
 	return grid->uniformWindow > 0 && grid->cut == false && grid->bulkOnly == false && f->springy == false;
-}
-
-static inline b2fSpan WindowSpan( const b2fGrid* grid, b2Pos p, float reach, int r, bool trim )
-{
-	b2fSpan span = { -r, r, -r, r };
-	if ( trim == false || r < 0 )
-	{
-		return span;
-	}
-	// The particle's cell, as b2fGridCell finds it
-	float inv = grid->ax.inverse;
-	float tx = (float)( p.x - grid->x ) * inv, ty = (float)( p.y - grid->y ) * inv;
-	float lo = (float)grid->border, hiX = (float)( grid->width - 1 - grid->border ), hiY = (float)( grid->height - 1 - grid->border );
-	int cx = (int)( tx > lo ? ( tx < hiX ? tx : hiX ) : lo );
-	int cy = (int)( ty > lo ? ( ty < hiY ? ty : hiY ) : lo );
-	float rc = reach * inv + B2F_SPAN_MARGIN;
-
-	// The square's sides as offsets from the cell, clamped to one cell past the window, then floored: shifted positive
-	// first, so the conversion's truncation floors
-	float side = (float)( r + 1 ), shift = (float)( r + 2 );
-	float fx = tx - (float)cx, fy = ty - (float)cy;
-	float ax = b2ClampFloat( fx - rc, -side, side ), bx = b2ClampFloat( fx + rc, -side, side );
-	float ay = b2ClampFloat( fy - rc, -side, side ), by = b2ClampFloat( fy + rc, -side, side );
-	int x0 = (int)( ax + shift ) - ( r + 2 ), x1 = (int)( bx + shift ) - ( r + 2 );
-	int y0 = (int)( ay + shift ) - ( r + 2 ), y1 = (int)( by + shift ) - ( r + 2 );
-	span.x0 = x0 > -r ? x0 : -r;
-	span.x1 = x1 < r ? x1 : r;
-	span.y0 = y0 > -r ? y0 : -r;
-	span.y1 = y1 < r ? y1 : r;
-	return span;
 }
 
 // The wide loops (fluid_density_wide.inl) at the world's SIMD width, as Box2D picks its contact solver's
@@ -193,14 +153,14 @@ static void FormSprings( b2fFluid* f )
 }
 
 // The same for one liquid with uniform sizes, where every pair's reach is the interaction radius and weighs 1. It
-// gives the same densities up to rounding, and is kept because it is faster: without it and its move pass below, the two passes
-// took 12% longer in the Tank and 17% longer in the Pool with uniform sizes. trim[g] says whether to search only the
-// span of the window in grid g (WindowSpan).
+// gives the same densities up to rounding, faster: without it and the uniform move pass the pair passes replaced, the
+// two passes took 12% longer in the Tank and 17% longer in the Pool with uniform sizes. Only the shell takes it now
+// (RelaxPairs). trim[g] says whether to search only the span of the window in grid g (b2fWindowSpan).
 static inline void UniformDensity( b2fFluid* f, int i, b2fPair* pairs, float* density, float* nearDensity, const bool trim[2], int width )
 {
 	float h = f->radius;
-	b2fSpan spans[2] = { WindowSpan( &f->grid, f->pos[i], h, f->grid.uniformWindow, trim[0] ),
-						 WindowSpan( &f->sleepGrid, f->pos[i], h, f->sleepWindow[i], trim[1] ) };
+	b2fSpan spans[2] = { b2fWindowSpan( &f->grid, f->pos[i], h, f->grid.uniformWindow, trim[0] ),
+						 b2fWindowSpan( &f->sleepGrid, f->pos[i], h, f->sleepWindow[i], trim[1] ) };
 	float sums[2];
 	int n = DensitySums( f, i, spans, pairs, sums, true, width );
 	f->pairCount[i] = n <= B2F_PAIRS_PER_PARTICLE ? n : -1;
@@ -208,7 +168,7 @@ static inline void UniformDensity( b2fFluid* f, int i, b2fPair* pairs, float* de
 	*nearDensity = sums[1] + f->wallNearDensity[i];
 }
 
-// One liquid with uniform sizes runs its own density and move passes
+// One liquid with uniform sizes runs its own density loop
 static inline bool UsesUniformPasses( const b2fFluid* f )
 {
 	return f->liquidCount <= 1 && f->adaptive == false;
@@ -229,86 +189,6 @@ static inline void MoveSums( const b2fFluid* f, int i, float dt, float step, flo
 	b2fMoveW4( f, i, dt, step, out );
 }
 
-static inline void UniformMoveSums( const b2fFluid* f, int i, const b2fUniformMove* m, float out[4], int width )
-{
-#if defined( B2_SIMD_HAS_WIDTH_8 )
-	if ( width == 8 )
-	{
-		b2fUniformMoveW8( f, i, m, out );
-		return;
-	}
-#else
-	(void)width;
-#endif
-	b2fUniformMoveW4( f, i, m, out );
-}
-
-// The move pass for one liquid with uniform sizes. It gives the same moves as the general pass up to rounding, faster.
-static void UniformAccumulate( b2fFluid* f, int start, int end )
-{
-	const b2LiquidDef* def = &f->liquids[0].def;
-	float h = f->radius, h2 = h * h, step = b2fStepScale( f->h );
-	b2fUniformMove m = {
-		.inv = 1.0f / h,
-		.scale = def->tuning.stiffness * step * h,
-		.nearScale = def->tuning.nearStiffness * step * h,
-		.rest = 2.0f * f->restDensity,
-		.tensile = def->tuning.tensilePressure,
-		.single = f->restDensity,
-		.pullScale = def->cohesion * step * h,
-		.sigma = def->viscosity,
-		.beta = def->tuning.quadraticViscosity,
-		.dt = f->h,
-		.clamped = def->tuning.tensilePressure < 1.0f,
-		.viscous = def->viscosity > 0.0f || def->tuning.quadraticViscosity > 0.0f,
-	};
-	int width = f->world->simdWidth;
-	for ( int i = start; i < end; ++i )
-	{
-		if ( f->asleep[i] != 0 )
-		{
-			continue;
-		}
-		float out[4];
-		if ( f->pairCount[i] >= 0 )
-		{
-			UniformMoveSums( f, i, &m, out, width );
-		}
-		else
-		{
-			// Too many neighbours to keep: the window, one at a time in candidate order, the same at every width
-			b2fCoord x = f->pos[i].x, y = f->pos[i].y;
-			float rhoI = f->rho[i], nearI = f->rhoNear[i], pressureI = TensileClamp( rhoI - m.single, m.tensile );
-			float vx = f->vx[i], vy = f->vy[i];
-			out[0] = out[1] = out[2] = out[3] = 0.0f;
-			FOR_NEIGHBOURS( f, i, j )
-			{
-				float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
-				if ( d2 < h2 && d2 > 1e-12f && j != i )
-				{
-					float l = sqrtf( d2 ), q = 1.0f - l * m.inv, rl = 1.0f / l;
-					float excess = m.clamped ? pressureI + TensileClamp( f->rho[j] - m.single, m.tensile ) : rhoI + f->rho[j] - m.rest;
-					float pull = m.pullScale * q * ( 1.0f - 2.0f * q );
-					float d = 0.5f * ( m.scale * excess * q + m.nearScale * ( nearI + f->rhoNear[j] ) * q * q - pull ) * rl;
-					out[0] -= d * dx;
-					out[1] -= d * dy;
-					float u = ( ( vx - f->vx[j] ) * dx + ( vy - f->vy[j] ) * dy ) * rl;
-					if ( m.viscous && u > 0.0f )
-					{
-						float impulse = 0.5f * m.dt * q * ( m.sigma * u + m.beta * u * u ) * rl;
-						out[2] -= impulse * dx;
-						out[3] -= impulse * dy;
-					}
-				}
-			}
-		}
-		f->dx[i] = out[0];
-		f->dy[i] = out[1];
-		f->viscX[i] = out[2];
-		f->viscY[i] = out[3];
-	}
-}
-
 // Whether an awake neighbour is faster than B2F_WAKE_SPEED, by the velocity it ended its last substep with. PredictTask
 // has added this substep's gravity to its velocity already: h g, 0.041 m/s at 60 Hz and 4 substeps, 0.082 at 2, which
 // read as speed let still liquid ringing in place at a few cm/s wake its asleep neighbours, which fell asleep again, as
@@ -327,7 +207,9 @@ static inline bool FastNeighbour( const b2fFluid* f, int j, float fast2 )
 }
 
 // Whether a shell particle, asleep beside awake liquid or against a shape, should wake: its density has moved from what
-// it was in its first substep asleep, or an awake neighbour within reach is fast (fluid_sleep.c)
+// it was in its first substep asleep, or an awake neighbour within reach is fast (fluid_sleep.c). With no pairs, as for
+// an asleep particle among the awake ones in the pair passes, which list each pair for one particle only, it finds its
+// neighbours within reach in the grids.
 static bool ShellWakes( b2fFluid* f, int i, const b2fPair* pairs )
 {
 	// Just asleep, this density is the one it wakes by. The bit goes at the end of the substep, since neighbours read
@@ -342,6 +224,22 @@ static bool ShellWakes( b2fFluid* f, int i, const b2fPair* pairs )
 	}
 
 	float fast2 = B2F_WAKE_SPEED * B2F_WAKE_SPEED;
+	if ( pairs == NULL )
+	{
+		b2fCoord x = f->pos[i].x, y = f->pos[i].y;
+		float h2 = f->radius * f->radius;
+		uint32_t sees = f->liquidSees[f->liquid[i]];
+		FOR_NEIGHBOURS( f, i, j )
+		{
+			float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y );
+			if ( dx * dx + dy * dy < h2 && j != i && ( sees >> f->liquid[j] & 1u ) != 0 && FastNeighbour( f, j, fast2 ) )
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	int n = f->pairCount[i];
 	if ( n >= 0 )
 	{
@@ -374,11 +272,10 @@ static inline int DensityParticle( const b2fFluid* f, int k )
 	return k < f->activeCount ? k : f->shell[k - f->activeCount];
 }
 
-// Each particle's pressure and near pressure, from its own liquid's settings, scale with its size squared
-static void DensityTask( int start, int end, int worker, void* context )
+// Each particle's pressure and near pressure, from its own liquid's settings, scale with its size squared. Particles k
+// from start to end, as DensityParticle numbers them, with the pairs of k from k - pairFirst on.
+static void DensityRange( b2fFluid* f, int start, int end, int pairFirst )
 {
-	(void)worker;
-	b2fFluid* f = context;
 	bool springy = f->springy;
 	// A grid with no particles is not searched
 	bool trim[2] = { f->activeCount > 0 && Trims( f, &f->grid ), f->settledCount > 0 && Trims( f, &f->sleepGrid ) };
@@ -388,7 +285,7 @@ static void DensityTask( int start, int end, int worker, void* context )
 		for ( int k = start; k < end; ++k )
 		{
 			int i = DensityParticle( f, k );
-			b2fPair* pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * k;
+			b2fPair* pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * ( k - pairFirst );
 			UniformDensity( f, i, pairs, f->rho + i, f->rhoNear + i, trim, width );
 			if ( springy )
 			{
@@ -406,7 +303,7 @@ static void DensityTask( int start, int end, int worker, void* context )
 	for ( int k = start; k < end; ++k )
 	{
 		int i = DensityParticle( f, k );
-		b2fPair* pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * k;
+		b2fPair* pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * ( k - pairFirst );
 		Density( f, i, pairs, f->rho + i, f->rhoNear + i, width );
 		const b2LiquidDef* def = &f->liquids[f->liquid[i]].def;
 		float hi = 2.0f * b2fLatticeSize( f->size[i] ), hi2 = hi * hi;
@@ -421,6 +318,12 @@ static void DensityTask( int start, int end, int worker, void* context )
 			f->wake[i] |= B2F_WAKE_NOW;
 		}
 	}
+}
+
+static void DensityTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	DensityRange( context, start, end, 0 );
 }
 
 // The move from pressure, near pressure and cohesion, and the change of velocity from viscosity. A pair takes its
@@ -438,12 +341,6 @@ static void AccumulateTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
 	b2fFluid* f = context;
-	if ( UsesUniformPasses( f ) )
-	{
-		UniformAccumulate( f, start, end );
-		return;
-	}
-
 	float dt = f->h, step = b2fStepScale( dt );
 	int width = f->world->simdWidth;
 	for ( int i = start; i < end; ++i )
@@ -874,9 +771,9 @@ void b2fPredict( b2fFluid* f, b2SubStepContext* context )
 // is kept, and makes one a quarter larger than needed so that a slowly growing liquid does not make a new one every few
 // substeps, but never larger than the particles' room, B2F_PAIRS_PER_PARTICLE for each particle of capacity, which
 // follows the room as b2fGrow grows it. The array never shrinks, as the particles' room does not.
-static void GrowPairs( b2fFluid* f )
+static void GrowPairs( b2fFluid* f, int particles )
 {
-	int needed = B2F_PAIRS_PER_PARTICLE * ( f->activeCount + f->shellCount );
+	int needed = B2F_PAIRS_PER_PARTICLE * particles;
 	if ( needed > f->pairs.capacity )
 	{
 		int room = B2F_PAIRS_PER_PARTICLE * f->capacity;
@@ -888,12 +785,437 @@ static void GrowPairs( b2fFluid* f )
 	f->pairs.count = needed;
 }
 
+// The pair passes, for liquid of one size, one liquid or several: each pair of awake particles is worked out once and
+// added to both, rather than once from each side as the passes above do. Sizes that vary keep the passes above: there a
+// particle's window is set by the largest size near it, so the later half of one particle's window need not hold the
+// other, and each side of a pair weighs the other by its own size. Making them work out each pair once too is left for
+// later.
+//
+// The awake particles are cut into chunks by count alone (b2fPairChunk), and each chunk's task lists its pairs and adds
+// their densities into sums of its own (b2fPairSearch), over its particles and those after them that its pairs reach,
+// which with sorted particles is at most a few rows of cells past its end. A second task for each chunk adds into its
+// particles' sums those of the chunks before it, nearest first, so every sum is added in an order that depends on the
+// particles alone, and any number of workers gives the same bits. The moves go the same way (b2fPairMoves). This is the
+// per-task buffers reduced in a fixed order that the passes above gave up for gathering each pair from both sides
+// (findings 5, 133).
+//
+// Asleep particles take part as in the passes above, each from its own side: an awake particle adds its asleep
+// neighbours' densities and moves to its own sums alone, from the sleep grid, since they do not move; the shell works out
+// its density as the passes above do, with its own pairs, which ShellWakes reads; and an asleep particle not yet filed
+// apart from the awake ones, found in the pair lists only from one side, looks for fast neighbours in the grids.
+static inline bool UsesPairPasses( const b2fFluid* f )
+{
+	return f->adaptive == false;
+}
+
+// A particle's state as the move loops read it: its pressure and near pressure from its own liquid's settings
+// (b2fPairPressure), and its velocity
+static inline b2fPairState PairState( const b2fFluid* f, int i, const b2fPairPressure* p )
+{
+	float excess = TensileClamp( f->rho[i] - f->restDensity, p->tensile );
+	return ( b2fPairState ){ p->stiffness * excess, p->nearStiffness * f->rhoNear[i], f->vx[i], f->vy[i] };
+}
+
+// The span of particle i's window in the sleep grid, as the density pass above searches it
+static inline b2fSpan SleepSpan( const b2fFluid* f, int i )
+{
+	bool trim = f->pairSettings.liquids == false && Trims( f, &f->sleepGrid );
+	return b2fWindowSpan( &f->sleepGrid, f->pos[i], f->radius, f->sleepWindow[i], trim );
+}
+
+// The density awake particle i finds round it in the sleep grid
+static inline void SleepDensity( const b2fFluid* f, int i, float sums[2], int width )
+{
+	b2fSpan spans[2] = { { 0, -1, 0, -1 }, SleepSpan( f, i ) };
+	b2fPair pairs[B2F_PAIRS_PER_PARTICLE];
+	DensitySums( f, i, spans, pairs, sums, f->pairSettings.liquids == false, width );
+}
+
+// The moves of awake particle i from its asleep neighbours, which do not move, taken from out: the pair terms of the
+// move loops, one pair at a time in candidate order
+static void SleepMoves( const b2fFluid* f, int i, b2fPairState si, b2fPairMove* out )
+{
+	const b2fPairSettings* set = &f->pairSettings;
+	const b2fGrid* grid = &f->sleepGrid;
+	const int* start = grid->start.data;
+	b2fSpan span = SleepSpan( f, i );
+	b2fCoord x = f->pos[i].x, y = f->pos[i].y;
+	float h2 = f->radius * f->radius;
+	int li = f->liquid[i], cell = f->sleepCell[i];
+	uint32_t sees = f->liquidSees[li];
+	for ( int row = span.y0; row <= span.y1; ++row )
+	{
+		for ( int j = start[cell + row * grid->width + span.x0], end = start[cell + row * grid->width + span.x1 + 1]; j < end; ++j )
+		{
+			float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
+			if ( d2 >= h2 || d2 <= 1e-12f || ( sees >> f->liquid[j] & 1u ) == 0 )
+			{
+				continue;
+			}
+			const b2fPairTerms* t = set->liquids ? &f->pairTerms[li][f->liquid[j]] : &set->one;
+			b2fPairState sj = PairState( f, j, f->pairPressure + f->liquid[j] );
+			float l = sqrtf( d2 ), q = 1.0f - l * set->inv, rl = 1.0f / l;
+			float e = ( si.pressure + sj.pressure ) * q + ( ( si.nearPressure + sj.nearPressure ) * q ) * q;
+			e -= ( t->pull * q ) * ( 1.0f - 2.0f * q );
+			float d = e * rl * t->weight;
+			out->x -= d * dx;
+			out->y -= d * dy;
+			float u = ( ( si.vx - sj.vx ) * dx + ( si.vy - sj.vy ) * dy ) * rl;
+			if ( set->viscous && u > 0.0f )
+			{
+				float v = q * ( u * ( t->sigma + t->beta * u ) ) * rl * t->weight;
+				out->viscX -= v * dx;
+				out->viscY -= v * dy;
+			}
+		}
+	}
+}
+
+// OfferSprings over a chunk's list: particle i's pairs are each pair once, so it offers all of them, the first
+// B2F_PAIRS_PER_PARTICLE, whatever the ids. The test is the same from either end.
+static void OfferPairSprings( b2fFluid* f, const b2fPairChunk* chunk, int i, int at )
+{
+	uint32_t offers = 0;
+	const b2LiquidDef* def = &f->liquids[f->liquid[i]].def;
+	if ( def->springStiffness > 0.0f && f->asleep[i] == 0 && f->springCount[i] < B2F_SPRINGS_PER_PARTICLE )
+	{
+		int n = b2MinInt( f->pairCounts[i], B2F_PAIRS_PER_PARTICLE );
+		bool forming = def->formSpringsAfterSpawn || f->springFormed[i] == false;
+		int first = f->springStart.data[i], last = f->springStart.data[i + 1];
+		const int* list = f->springList.data;
+		const b2fSpringWork* work = f->springWork.data;
+		for ( int p = 0; p < n; ++p )
+		{
+			int j = chunk->first + chunk->j[at + p];
+			if ( f->liquid[j] != f->liquid[i] || f->asleep[j] != 0 || f->springCount[j] >= B2F_SPRINGS_PER_PARTICLE ||
+				 ( forming == false && f->springFormed[j] ) )
+			{
+				continue;
+			}
+			bool found = false;
+			for ( int e = first; e < last && found == false; ++e )
+			{
+				found = work[list[e]].a == j || work[list[e]].b == j;
+			}
+			offers |= found ? 0u : 1u << p;
+		}
+	}
+	f->springOffers[i] = offers;
+}
+
+// FormSprings over the chunks' lists, on one thread, in particle order and each particle's pairs in order
+static void FormPairSprings( b2fFluid* f )
+{
+	for ( int c = 0; c < f->pairChunkCount; ++c )
+	{
+		const b2fPairChunk* chunk = f->pairChunks + c;
+		int at = 0;
+		for ( int i = chunk->first; i < chunk->last; ++i )
+		{
+			uint32_t offers = f->springOffers[i];
+			while ( offers != 0 && f->springCount[i] < B2F_SPRINGS_PER_PARTICLE )
+			{
+				int p = (int)b2CTZ32( offers );
+				offers &= offers - 1u;
+				int j = chunk->first + chunk->j[at + p];
+				if ( f->springCount[j] < B2F_SPRINGS_PER_PARTICLE )
+				{
+					b2fSpring spring = { f->id[i], f->id[j], chunk->l[at + p] };
+					b2Array_Push( f->springs, spring );
+					f->springCount[i] += 1;
+					f->springCount[j] += 1;
+				}
+			}
+			at += f->pairCounts[i];
+		}
+	}
+}
+
+static void PairSearchTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fFluid* f = context;
+	for ( int c = start; c < end; ++c )
+	{
+		b2fPairChunk* chunk = f->pairChunks + c;
+		if ( chunk->searched )
+		{
+			continue;
+		}
+		b2fPairDensity* sums = f->pairDensity + chunk->at;
+#if defined( B2_SIMD_HAS_WIDTH_8 )
+		if ( f->world->simdWidth == 8 )
+		{
+			chunk->searched = b2fPairSearchW8( f, chunk, sums );
+			continue;
+		}
+#endif
+		chunk->searched = b2fPairSearchW4( f, chunk, sums );
+	}
+}
+
+// Adds into chunk c's sums for its own particles those of the chunks before it whose pairs reach them, nearest first.
+// Each chunk's task writes only its own particles' sums, which the chunks after it never read.
+static void AddEarlierSums( const b2fFluid* f, int c, float* own, const float* all, int floats )
+{
+	const b2fPairChunk* chunk = f->pairChunks + c;
+	for ( int m = c - 1; m >= 0 && f->pairChunks[m].reach > chunk->first; --m )
+	{
+		const b2fPairChunk* earlier = f->pairChunks + m;
+		const float* in = all + floats * ( earlier->at + chunk->first - earlier->first );
+		int n = floats * ( b2MinInt( earlier->reach, chunk->last ) - chunk->first );
+		for ( int k = 0; k < n; ++k )
+		{
+			own[k] += in[k];
+		}
+	}
+}
+
+// Each awake particle's density from the chunks' sums, its asleep neighbours and the walls, and the state the move loops
+// read; its spring offers; and for an asleep one, whether it wakes
+static void PairDensityTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fFluid* f = context;
+	int width = f->world->simdWidth;
+	bool sleepGrid = f->settledCount > 0, liquids = f->pairSettings.liquids;
+	b2fPairPressure one = f->pairPressure[0];
+	for ( int c = start; c < end; ++c )
+	{
+		const b2fPairChunk* chunk = f->pairChunks + c;
+		b2fPairDensity* own = f->pairDensity + chunk->at;
+		AddEarlierSums( f, c, &own->rho, &f->pairDensity->rho, 2 );
+		int at = 0;
+		for ( int i = chunk->first; i < chunk->last; ++i )
+		{
+			float rho = own[i - chunk->first].rho, nearRho = own[i - chunk->first].nearRho;
+			if ( sleepGrid && f->sleepWindow[i] >= 0 )
+			{
+				float sums[2];
+				SleepDensity( f, i, sums, width );
+				rho += sums[0];
+				nearRho += sums[1];
+			}
+			f->rho[i] = rho + f->wallDensity[i];
+			f->rhoNear[i] = nearRho + f->wallNearDensity[i];
+			f->pairState[i] = PairState( f, i, liquids ? f->pairPressure + f->liquid[i] : &one );
+			if ( f->springy )
+			{
+				OfferPairSprings( f, chunk, i, at );
+			}
+			if ( f->asleep[i] != 0 && ShellWakes( f, i, NULL ) )
+			{
+				f->wake[i] |= B2F_WAKE_NOW;
+			}
+			at += f->pairCounts[i];
+		}
+	}
+}
+
+static void PairMoveTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fFluid* f = context;
+	for ( int c = start; c < end; ++c )
+	{
+		const b2fPairChunk* chunk = f->pairChunks + c;
+		b2fPairMove* sums = f->pairMove + chunk->at;
+#if defined( B2_SIMD_HAS_WIDTH_8 )
+		if ( f->world->simdWidth == 8 )
+		{
+			b2fPairMovesW8( f, chunk, sums );
+			continue;
+		}
+#endif
+		b2fPairMovesW4( f, chunk, sums );
+	}
+}
+
+// Each awake particle's move from the chunks' sums and its asleep neighbours, and then the moves applied, which read
+// nothing of other particles
+static void PairApplyTask( int start, int end, int worker, void* context )
+{
+	b2fFluid* f = context;
+	bool sleepGrid = f->settledCount > 0;
+	for ( int c = start; c < end; ++c )
+	{
+		const b2fPairChunk* chunk = f->pairChunks + c;
+		b2fPairMove* own = f->pairMove + chunk->at;
+		AddEarlierSums( f, c, &own->x, &f->pairMove->x, 4 );
+		for ( int i = chunk->first; i < chunk->last; ++i )
+		{
+			b2fPairMove move = own[i - chunk->first];
+			if ( sleepGrid && f->sleepWindow[i] >= 0 && f->asleep[i] == 0 )
+			{
+				SleepMoves( f, i, f->pairState[i], &move );
+			}
+			f->dx[i] = move.x;
+			f->dy[i] = move.y;
+			f->viscX[i] = move.viscX;
+			f->viscY[i] = move.viscY;
+		}
+		ApplyTask( chunk->first, chunk->last, worker, f );
+	}
+}
+
+static void ShellDensityTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fFluid* f = context;
+	DensityRange( f, f->activeCount + start, f->activeCount + end, f->activeCount );
+}
+
+// What the passes read of the liquids' settings this substep
+static void PairSettings( b2fFluid* f )
+{
+	b2fPairSettings* set = &f->pairSettings;
+	float h = f->radius, dt = f->h, step = b2fStepScale( dt ), scale = 0.5f * step * h;
+	set->inv = 1.0f / h;
+	set->liquids = f->liquidCount > 1;
+	set->trim = Trims( f, &f->grid );
+	set->viscous = false;
+	for ( int a = 0; a < f->liquidCount; ++a )
+	{
+		const b2LiquidDef* def = &f->liquids[a].def;
+		f->pairPressure[a] = ( b2fPairPressure ){ scale * def->tuning.stiffness, scale * def->tuning.nearStiffness, def->tuning.tensilePressure };
+		set->viscous = set->viscous || ( f->liquids[a].alive && ( def->viscosity > 0.0f || def->tuning.quadraticViscosity > 0.0f ) );
+		for ( int b = 0; b < f->liquidCount; ++b )
+		{
+			const b2fLiquidPair* pair = &f->liquidPairs[a][b];
+			f->pairTerms[a][b] = ( b2fPairTerms ){ pair->weight, 0.5f * pair->cohesion * step * h, 0.5f * dt * pair->viscosity,
+												  0.5f * dt * pair->quadraticViscosity };
+		}
+	}
+	set->one = f->pairTerms[0][0];
+	set->one.weight = 1.0f;
+}
+
+// Room for a chunk's lists: what it had, or more if it ran out of room or was given more particles
+static void GrowPairChunk( b2fPairChunk* chunk, int capacity )
+{
+	size_t entry = sizeof( int ) + 3 * sizeof( float );
+	b2Free( chunk->j, (size_t)chunk->capacity * entry );
+	chunk->j = b2Alloc( (size_t)capacity * entry );
+	chunk->x = (float*)( chunk->j + capacity );
+	chunk->y = chunk->x + capacity;
+	chunk->l = chunk->y + capacity;
+	chunk->capacity = capacity;
+}
+
+// Cuts the awake particles into chunks by count alone and makes room for their lists and sums
+static void PlanPairChunks( b2fFluid* f )
+{
+	int n = f->activeCount;
+	int size = b2MaxInt( ( n + B2F_PAIR_CHUNKS - 1 ) / B2F_PAIR_CHUNKS, B2F_PAIR_CHUNK_LEAST );
+	int count = ( n + size - 1 ) / size;
+	const b2fGrid* grid = &f->grid;
+	int r = grid->uniformWindow, cells = grid->width * grid->height, at = 0;
+	for ( int c = 0; c < count; ++c )
+	{
+		b2fPairChunk* chunk = f->pairChunks + c;
+		chunk->first = c * size;
+		chunk->last = b2MinInt( chunk->first + size, n );
+		// Particles are sorted by cell, so the furthest any of its particles' windows reach is the last one's
+		int furthest = b2MinInt( f->cell[chunk->last - 1] + r * grid->width + r + 1, cells );
+		chunk->reach = b2MaxInt( grid->start.data[furthest], chunk->last );
+		chunk->at = at;
+		chunk->searched = false;
+		at += chunk->reach - chunk->first;
+		// A particle of a pool at rest finds about 6 pairs in its half window
+		int least = 8 * ( chunk->last - chunk->first ) + 2 * B2F_PAIR_PAD;
+		if ( chunk->capacity < least )
+		{
+			GrowPairChunk( chunk, least );
+		}
+	}
+	f->pairChunkCount = count;
+
+	if ( at > f->pairSumRoom )
+	{
+		int room = at + at / 4;
+		b2Free( f->pairDensity, (size_t)f->pairSumRoom * sizeof( b2fPairDensity ) );
+		b2Free( f->pairMove, (size_t)f->pairSumRoom * sizeof( b2fPairMove ) );
+		f->pairDensity = b2Alloc( (size_t)room * sizeof( b2fPairDensity ) );
+		f->pairMove = b2Alloc( (size_t)room * sizeof( b2fPairMove ) );
+		f->pairSumRoom = room;
+	}
+	if ( n > f->pairRoom )
+	{
+		int room = n + n / 4;
+		b2Free( f->pairCounts, (size_t)f->pairRoom * sizeof( int ) );
+		b2Free( f->pairState, (size_t)f->pairRoom * sizeof( b2fPairState ) );
+		f->pairCounts = b2Alloc( (size_t)room * sizeof( int ) );
+		f->pairState = b2Alloc( (size_t)room * sizeof( b2fPairState ) );
+		f->pairRoom = room;
+	}
+}
+
+static void RelaxPairs( b2fFluid* f, b2SubStepContext* context )
+{
+	PairSettings( f );
+	if ( f->shellCount > 0 )
+	{
+		GrowPairs( f, f->shellCount );
+		b2SubStep_ParallelFor( context, ShellDensityTask, f->shellCount, 256, f );
+	}
+	if ( f->activeCount == 0 )
+	{
+		return;
+	}
+
+	PlanPairChunks( f );
+	// A chunk whose lists ran out of room is given twice the room and searched again, alone, which gives what it would
+	// have given with the room from the start
+	for ( ;; )
+	{
+		b2SubStep_ParallelFor( context, PairSearchTask, f->pairChunkCount, 1, f );
+		bool again = false;
+		for ( int c = 0; c < f->pairChunkCount; ++c )
+		{
+			b2fPairChunk* chunk = f->pairChunks + c;
+			if ( chunk->searched == false )
+			{
+				GrowPairChunk( chunk, 2 * chunk->capacity );
+				again = true;
+			}
+		}
+		if ( again == false )
+		{
+			break;
+		}
+	}
+	b2SubStep_ParallelFor( context, PairDensityTask, f->pairChunkCount, 1, f );
+	if ( f->springy )
+	{
+		FormPairSprings( f );
+	}
+	b2SubStep_ParallelFor( context, PairMoveTask, f->pairChunkCount, 1, f );
+	b2SubStep_ParallelFor( context, PairApplyTask, f->pairChunkCount, 1, f );
+}
+
+void b2fFreePairs( b2fFluid* f )
+{
+	for ( int c = 0; c < B2F_PAIR_CHUNKS; ++c )
+	{
+		b2Free( f->pairChunks[c].j, (size_t)f->pairChunks[c].capacity * ( sizeof( int ) + 3 * sizeof( float ) ) );
+	}
+	b2Free( f->pairDensity, (size_t)f->pairSumRoom * sizeof( b2fPairDensity ) );
+	b2Free( f->pairMove, (size_t)f->pairSumRoom * sizeof( b2fPairMove ) );
+	b2Free( f->pairCounts, (size_t)f->pairRoom * sizeof( int ) );
+	b2Free( f->pairState, (size_t)f->pairRoom * sizeof( b2fPairState ) );
+}
+
 // The pairs are scratch for this call, grown here on the thread that runs the substep, outside the parallel loops. Not
 // on the world's arena: the substep runs inside the solver's tasks, while b2SplitIslandTask may be allocating from it on
 // another thread.
 void b2fRelaxDensity( b2fFluid* f, b2SubStepContext* context )
 {
-	GrowPairs( f );
+	if ( UsesPairPasses( f ) )
+	{
+		RelaxPairs( f, context );
+		return;
+	}
+	GrowPairs( f, f->activeCount + f->shellCount );
 	b2SubStep_ParallelFor( context, DensityTask, f->activeCount + f->shellCount, 256, f );
 	if ( f->springy )
 	{

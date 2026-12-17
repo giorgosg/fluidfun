@@ -574,6 +574,73 @@ typedef struct b2fPair
 
 b2DeclareArray( b2fPair );
 
+// The pair passes for liquid of one size (fluid_solver.c's RelaxPairs, fluid_pairs_wide.inl), which work each pair of
+// awake particles out once and add it to both. The awake particles are cut into chunks by count alone, at most
+// B2F_PAIR_CHUNKS of at least B2F_PAIR_CHUNK_LEAST each, so the chunks, and with them every sum, do not depend on the
+// worker count.
+#define B2F_PAIR_CHUNKS 64
+#define B2F_PAIR_CHUNK_LEAST 256
+// Entries each list keeps past its last pair, for the lanes past a particle's last pair that the loops read, and room a
+// step of the search may need: a step lists at most eight pairs
+#define B2F_PAIR_PAD 8
+
+// What a pair adds to each of its particles: density and near density, and in the move pass the move and the change of
+// velocity from viscosity, x and y
+typedef struct b2fPairDensity
+{
+	float rho, nearRho;
+} b2fPairDensity;
+
+typedef struct b2fPairMove
+{
+	float x, y, viscX, viscY;
+} b2fPairMove;
+
+// What the move pass reads of each awake particle, together in one load: its pressure and near pressure, scaled for the
+// substep and halved for the pair, and its velocity
+typedef struct b2fPairState
+{
+	float pressure, nearPressure, vx, vy;
+} b2fPairState;
+
+// A chunk of the awake particles, first to last - 1, and the pairs each finds in the later half of its window, listed in
+// particle order: the other particle as an index counted from first, and the offset to it, x and y, and its length.
+// Every pair it finds is with particles from first to reach - 1, which its sums cover. The four lists are one block of
+// capacity entries each, grown when a pass finds it full, and kept for the next substep.
+typedef struct b2fPairChunk
+{
+	int first, last, reach;
+	int at;	 // where its sums start in the fluid's buffers
+	int count, capacity;
+	bool searched;	 // its lists are complete, which they are not if it ran out of room
+	int* j;
+	float *x, *y, *l;
+} b2fPairChunk;
+
+// What two liquids' pairs use in the move pass, scaled for the substep and halved for the pair: the first liquid's share
+// of the move (b2fLiquidPair's weight), cohesion, and viscosity and quadratic viscosity times the substep
+typedef struct b2fPairTerms
+{
+	float weight, pull, sigma, beta;
+} b2fPairTerms;
+
+// What a liquid's pressure and near pressure are in the pair passes, per unit of density over rest and of near density:
+// its stiffnesses scaled for the substep and halved for the pair; and its tensile share
+typedef struct b2fPairPressure
+{
+	float stiffness, nearStiffness, tensile;
+} b2fPairPressure;
+
+// What the pair passes read, set once a call
+typedef struct b2fPairSettings
+{
+	float inv;	 // one over the interaction radius
+	b2fPairTerms one;	 // the one liquid's terms, when there is only one
+	bool liquids;	 // more than one liquid: each pair looks its terms up
+	bool viscous;	 // some liquid has viscosity
+	bool trim;	 // search only the span of the window the radius reaches (b2fWindowSpan)
+} b2fPairSettings;
+
 // What the liquid gives a body in a substep, and the added mass of the liquid within reach: each particle's mass
 // along its contact normal n, as the symmetric 3x3 matrix of J J^T summed, with J = (n, r x n) and r from the body's
 // centre of mass. Entries in the order x, y, angular.
@@ -744,12 +811,25 @@ struct b2fFluid
 	// to find the shell
 	b2Array( int ) cellAwake;
 	// The pairs the density pass finds, B2F_PAIRS_PER_PARTICLE a particle it covers: the awake particles at their own
-	// index, then the shell in its order. OfferSprings and ShellWakes read them in the same pass, ShellWakes the index
+	// index, then the shell in its order; with the pair passes, for liquid of one size, the shell alone, from index 0. OfferSprings and ShellWakes read them in the same pass, ShellWakes the index
 	// only, FormSprings after it, and the move pass after that. They live for one b2fRelaxDensity call, which grows the
 	// array when it covers more particles than it has room for, to a quarter more than it needs and at most
 	// B2F_PAIRS_PER_PARTICLE for each particle of capacity (GrowPairs). The array never shrinks, as the particles'
 	// room does not.
 	b2Array( b2fPair ) pairs;
+	// Scratch for the pair passes, grown when short and never shrunk: the chunks and their lists, each awake particle's
+	// count of pairs and its state, and the chunks' sums, pairDensity in the density pass and pairMove in the move pass
+	b2fPairChunk pairChunks[B2F_PAIR_CHUNKS];
+	int pairChunkCount;
+	int* pairCounts;
+	b2fPairState* pairState;
+	int pairRoom;
+	b2fPairDensity* pairDensity;
+	b2fPairMove* pairMove;
+	int pairSumRoom;
+	b2fPairSettings pairSettings;
+	b2fPairTerms pairTerms[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
+	b2fPairPressure pairPressure[B2F_MAX_LIQUIDS];
 	// The cells near an awake body this substep are those marked with holdSerial, when holdMarked
 	b2Array( int ) cellHold;
 	int holdSerial;
@@ -1059,6 +1139,8 @@ void b2fPredict( b2fFluid* f, b2SubStepContext* context );
 void b2fRelaxDensity( b2fFluid* f, b2SubStepContext* context );
 void b2fUpdateVelocities( b2fFluid* f, b2SubStepContext* context );
 void b2fRelaxSprings( b2fFluid* f, b2SubStepContext* context );
+// Frees the pair passes' scratch (fluid_solver.c)
+void b2fFreePairs( b2fFluid* f );
 
 // The cells a particle searches in each grid, as offsets from its cell there: columns x0 to x1 of rows y0 to y1,
 // spans[0] in the grid of awake particles and spans[1] in the sleep grid
@@ -1066,6 +1148,58 @@ typedef struct b2fSpan
 {
 	int x0, x1, y0, y1;
 } b2fSpan;
+
+// The cells of a particle's window in a grid with uniform sizes, as offsets from its cell, that the square of reach
+// around it overlaps: columns x0 to x1 of rows y0 to y1. Cells there are half a radius and a skin wide (BuildGrid), so a
+// window is 5 by 5 cells, 2.75 radii a side, and the square cuts it to 4 or 5 rows and columns by where the particle is
+// in its cell: the 3 m pool's density pass scanned 41.9 candidates a particle in main's 3 by 3 cells of 1.1 radii, and
+// 25.5 in this square (findings 124). Every particle within reach is inside the square, so a pass keeps the same pairs
+// as the whole window would, in the same order. That holds while particles are where the grid was built from, which is
+// why a liquid with springs, whose pass moves particles after the sort, searches whole windows; so do a cut grid, whose
+// cells are not a fixed size apart, and one over the bulk alone, whose edge cells hold particles beyond them. A particle
+// outside the grid, clamped into an edge cell, as an asleep one may be, has its square clamped to one cell past the
+// window, which keeps every cell of the window its square overlaps. B2F_SPAN_MARGIN, in cells, covers rounding:
+// positions in cells are floats up to B2F_GRID_SIDE.
+#define B2F_SPAN_MARGIN 0.01f
+
+static inline b2fSpan b2fWindowSpan( const b2fGrid* grid, b2Pos p, float reach, int r, bool trim )
+{
+	b2fSpan span = { -r, r, -r, r };
+	if ( trim == false || r < 0 )
+	{
+		return span;
+	}
+	// The particle's cell, as b2fGridCell finds it
+	float inv = grid->ax.inverse;
+	float tx = (float)( p.x - grid->x ) * inv, ty = (float)( p.y - grid->y ) * inv;
+	float lo = (float)grid->border, hiX = (float)( grid->width - 1 - grid->border ), hiY = (float)( grid->height - 1 - grid->border );
+	int cx = (int)( tx > lo ? ( tx < hiX ? tx : hiX ) : lo );
+	int cy = (int)( ty > lo ? ( ty < hiY ? ty : hiY ) : lo );
+	float rc = reach * inv + B2F_SPAN_MARGIN;
+
+	// The square's sides as offsets from the cell, clamped to one cell past the window, then floored: shifted positive
+	// first, so the conversion's truncation floors
+	float side = (float)( r + 1 ), shift = (float)( r + 2 );
+	float fx = tx - (float)cx, fy = ty - (float)cy;
+	float ax = b2ClampFloat( fx - rc, -side, side ), bx = b2ClampFloat( fx + rc, -side, side );
+	float ay = b2ClampFloat( fy - rc, -side, side ), by = b2ClampFloat( fy + rc, -side, side );
+	int x0 = (int)( ax + shift ) - ( r + 2 ), x1 = (int)( bx + shift ) - ( r + 2 );
+	int y0 = (int)( ay + shift ) - ( r + 2 ), y1 = (int)( by + shift ) - ( r + 2 );
+	span.x0 = x0 > -r ? x0 : -r;
+	span.x1 = x1 < r ? x1 : r;
+	span.y0 = y0 > -r ? y0 : -r;
+	span.y1 = y1 < r ? y1 : r;
+	return span;
+}
+
+// fluid_pairs_wide.inl: the pair passes' loops over one chunk, at width 4 and 8 as the density and move loops below.
+// b2fPairSearch lists the chunk's pairs and adds their densities into its sums, from sums; it returns false, and leaves
+// the sums, if the chunk's lists were too short, which the caller grows before running it again. b2fPairMoves adds the
+// pairs' moves into its sums, from sums. Every width gives the same lists and sums, bit for bit.
+bool b2fPairSearchW4( const b2fFluid* f, b2fPairChunk* chunk, b2fPairDensity* sums );
+bool b2fPairSearchW8( const b2fFluid* f, b2fPairChunk* chunk, b2fPairDensity* sums );
+void b2fPairMovesW4( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
+void b2fPairMovesW8( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
 
 // fluid_density_wide.inl: the density pass's loop for particle i over the spans, at width 4 (fluid_wide_w4.c, scalar in
 // builds without SIMD) and 8 (fluid_wide_w8.c, AVX2, only where B2_SIMD_HAS_WIDTH_8). Each keeps particle i's pairs
@@ -1078,21 +1212,12 @@ int b2fUniformDensityW4( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPa
 int b2fDensityW8( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
 int b2fUniformDensityW8( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
 
-// What the move pass for one liquid of uniform size works out once a task: its settings scaled for this substep
-typedef struct b2fUniformMove
-{
-	float inv, scale, nearScale, rest, tensile, single, pullScale, sigma, beta, dt;
-	bool clamped, viscous;
-} b2fUniformMove;
-
 // fluid_move_wide.inl: the move pass's loop over the pairs the density pass kept for awake particle i (pairCount >= 0),
 // at width 4 and 8 as above. out gets the move and the change of velocity from viscosity: x, y, then x, y. Every
-// width gives the same results, bit for bit. b2fMove is AccumulateTask's, with sizes and liquids that vary, at substep
-// dt and b2fStepScale step; b2fUniformMove is UniformAccumulate's.
+// width gives the same results, bit for bit. It is AccumulateTask's, for sizes that vary, at substep dt and
+// b2fStepScale step; liquid of one size takes the pair passes instead.
 void b2fMoveW4( const b2fFluid* f, int i, float dt, float step, float out[4] );
-void b2fUniformMoveW4( const b2fFluid* f, int i, const b2fUniformMove* m, float out[4] );
 void b2fMoveW8( const b2fFluid* f, int i, float dt, float step, float out[4] );
-void b2fUniformMoveW8( const b2fFluid* f, int i, const b2fUniformMove* m, float out[4] );
 
 // boundary.c
 void b2fBuildWallTable( b2fFluid* f );

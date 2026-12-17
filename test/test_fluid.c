@@ -1232,8 +1232,9 @@ static int FluidFilter( void )
 	return 0;
 }
 
-// A particle with more neighbours than the pair list holds still forms springs, with the neighbours the list has.
-// Three spawns on the same box crowd every particle with about three times the neighbours of liquid at rest.
+// A particle with more neighbours than B2F_PAIRS_PER_PARTICLE, which the passes for sizes that vary keep a list of, still
+// forms springs. Three spawns on the same box crowd every particle with about three times the neighbours of liquid at
+// rest. Liquid of one size takes the pair passes, whose lists hold each pair once, for the particle that found it.
 static int FluidCrowdedSprings( void )
 {
 	b2WorldDef worldDef = b2DefaultWorldDef();
@@ -1260,16 +1261,30 @@ static int FluidCrowdedSprings( void )
 		springsOfId[f->springs.data[s].a] += 1;
 		springsOfId[f->springs.data[s].b] += 1;
 	}
+	int* neighbours = calloc( (size_t)f->count, sizeof( int ) );
+	for ( int c = 0; c < f->pairChunkCount; ++c )
+	{
+		const b2fPairChunk* chunk = f->pairChunks + c;
+		for ( int p = 0; p < chunk->count; ++p )
+		{
+			neighbours[chunk->first + chunk->j[p]] += 1;
+		}
+		for ( int i = chunk->first; i < chunk->last; ++i )
+		{
+			neighbours[i] += f->pairCounts[i];
+		}
+	}
 	int crowded = 0, springless = 0;
 	for ( int i = 0; i < f->count; ++i )
 	{
-		if ( f->pairCount[i] < 0 )
+		if ( neighbours[i] > B2F_PAIRS_PER_PARTICLE )
 		{
 			crowded += 1;
 			springless += springsOfId[f->id[i]] == 0 ? 1 : 0;
 		}
 	}
 	free( springsOfId );
+	free( neighbours );
 	ENSURE( crowded > 0 );
 	ENSURE( springless == 0 );
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The move pass's loop (fluid_solver.c's AccumulateTask and UniformAccumulate) over the pairs the density pass kept for
+// The move pass's loop (fluid_solver.c's AccumulateTask), for sizes that vary, over the pairs the density pass kept for
 // a particle, B2_SIMD_WIDTH pairs at a time, with the vector operations of fluid_wide.inl. fluid_wide_w4.c and
 // fluid_wide_w8.c compile it once for each width; builds without SIMD take a scalar loop here instead, at width 4.
 //
@@ -59,43 +59,6 @@ void B2F_WIDE( b2fMove )( const b2fFluid* f, int i, float dt, float step, float 
 			if ( u > 0.0f )
 			{
 				float impulse = 0.5f * w * dt * q * ( pair->viscosity * u + pair->quadraticViscosity * u * u ) * rl;
-				ux[k] -= impulse * dx;
-				uy[k] -= impulse * dy;
-			}
-		}
-	}
-	out[0] = CombineSums( mx );
-	out[1] = CombineSums( my );
-	out[2] = CombineSums( ux );
-	out[3] = CombineSums( uy );
-}
-
-void B2F_WIDE( b2fUniformMove )( const b2fFluid* f, int i, const b2fUniformMove* m, float out[4] )
-{
-	b2fCoord x = f->pos[i].x, y = f->pos[i].y;
-	float rhoI = f->rho[i], nearI = f->rhoNear[i], vx = f->vx[i], vy = f->vy[i];
-	float pressureI = rhoI - m->single > 0.0f ? rhoI - m->single : m->tensile * ( rhoI - m->single );
-	float mx[8] = { 0 }, my[8] = { 0 }, ux[8] = { 0 }, uy[8] = { 0 };
-	const b2fPair* pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * i;
-	for ( int p = 0, n = f->pairCount[i]; p < n; ++p )
-	{
-		int j = pairs[p].j;
-		float l = pairs[p].l;
-		float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y ), d2 = dx * dx + dy * dy;
-		if ( d2 > 1e-12f )
-		{
-			float q = 1.0f - l * m->inv, rl = 1.0f / l;
-			float e = f->rho[j] - m->single;
-			float excess = m->clamped ? pressureI + ( e > 0.0f ? e : m->tensile * e ) : rhoI + f->rho[j] - m->rest;
-			float pull = m->pullScale * q * ( 1.0f - 2.0f * q );
-			float d = 0.5f * ( m->scale * excess * q + m->nearScale * ( nearI + f->rhoNear[j] ) * q * q - pull ) * rl;
-			int k = p & 7;
-			mx[k] -= d * dx;
-			my[k] -= d * dy;
-			float u = ( ( vx - f->vx[j] ) * dx + ( vy - f->vy[j] ) * dy ) * rl;
-			if ( m->viscous && u > 0.0f )
-			{
-				float impulse = 0.5f * m->dt * q * ( m->sigma * u + m->beta * u * u ) * rl;
 				ux[k] -= impulse * dx;
 				uy[k] -= impulse * dy;
 			}
@@ -190,19 +153,6 @@ static inline void NeighbourOffsets( const b2fFluid* f, const b2fMoveLanes* lane
 #else
 	*dx = _mm_setr_ps( (float)( p[j[0]].x - x ), (float)( p[j[1]].x - x ), (float)( p[j[2]].x - x ), (float)( p[j[3]].x - x ) );
 	*dy = _mm_setr_ps( (float)( p[j[0]].y - y ), (float)( p[j[1]].y - y ), (float)( p[j[2]].y - y ), (float)( p[j[3]].y - y ) );
-#endif
-}
-
-// e where e > 0, otherwise t e: TensileClamp per lane
-static inline b2fFloatW TensileW( b2fFloatW e, b2fFloatW t )
-{
-#if B2F_LANES == 8
-	return _mm256_blendv_ps( _mm256_mul_ps( t, e ), e, _mm256_cmp_ps( e, _mm256_setzero_ps(), _CMP_GT_OQ ) );
-#elif defined( B2_SIMD_NEON )
-	return vbslq_f32( vcgtq_f32( e, vdupq_n_f32( 0.0f ) ), e, vmulq_f32( t, e ) );
-#else
-	__m128 positive = _mm_cmpgt_ps( e, _mm_setzero_ps() );
-	return _mm_or_ps( _mm_and_ps( positive, e ), _mm_andnot_ps( positive, _mm_mul_ps( t, e ) ) );
 #endif
 }
 
@@ -368,91 +318,6 @@ void B2F_WIDE( b2fMove )( const b2fFluid* f, int i, float dt, float step, float 
 	{
 		MoveChunk( &m, p0, &a );
 		B2F_SECOND_PAIRS( MoveChunk( &m, p0 + 4, &b ) )
-	}
-	StoreMove( &a, &b, out );
-}
-
-// What a particle's uniform move loop carries from chunk to chunk: its own fields and the liquid's settings, splatted
-typedef struct b2fUniformMoveLoop
-{
-	const b2fFluid* f;
-	const b2fPair* pairs;
-	int i, n;
-	bool clamped, viscous;
-	b2fCoord x, y;
-	b2fFloatW rhoI, nearI, pressureI, vx, vy;
-	b2fFloatW inv, scale, nearScale, rest, single, tensile, pullScale, sigma, beta, dt;
-} b2fUniformMoveLoop;
-
-static inline void UniformMoveChunk( const b2fUniformMoveLoop* m, int p0, b2fMoveSums* sums )
-{
-	const b2fFluid* f = m->f;
-	b2fMoveLanes lanes = PairLanes( m->pairs, p0, m->n, m->i );
-	b2fFloatW dx, dy;
-	NeighbourOffsets( f, &lanes, m->x, m->y, &dx, &dy );
-	b2fFloatW d2 = AddW( MulW( dx, dx ), MulW( dy, dy ) );
-	int on = LessW( SplatW( 1e-12f ), d2 ) & lanes.on;
-	if ( on == 0 )
-	{
-		return;
-	}
-	b2fFloatW one = SplatW( 1.0f ), l = lanes.l;
-	b2fFloatW q = SubW( one, MulW( l, m->inv ) ), rl = DivW( one, l );
-	b2fFloatW rhoJ = GatherW( f->rho, &lanes ), nearJ = GatherW( f->rhoNear, &lanes );
-	b2fFloatW excess = m->clamped ? AddW( m->pressureI, TensileW( SubW( rhoJ, m->single ), m->tensile ) ) : SubW( AddW( m->rhoI, rhoJ ), m->rest );
-	b2fFloatW pull = MulW( MulW( m->pullScale, q ), SubW( one, MulW( SplatW( 2.0f ), q ) ) );
-	b2fFloatW e = SubW( AddW( MulW( MulW( m->scale, excess ), q ), MulW( MulW( MulW( m->nearScale, AddW( m->nearI, nearJ ) ), q ), q ) ), pull );
-	b2fFloatW d = MulW( MulW( SplatW( 0.5f ), e ), rl );
-	sums->mx = SubtractAlong( sums->mx, d, on, dx );
-	sums->my = SubtractAlong( sums->my, d, on, dy );
-	if ( m->viscous == false )
-	{
-		return;
-	}
-	b2fFloatW vxj = GatherW( f->vx, &lanes ), vyj = GatherW( f->vy, &lanes );
-	b2fFloatW u = MulW( AddW( MulW( SubW( m->vx, vxj ), dx ), MulW( SubW( m->vy, vyj ), dy ) ), rl );
-	int approach = LessW( ZeroW(), u ) & on;
-	if ( approach != 0 )
-	{
-		b2fFloatW impulse = MulW( MulW( MulW( MulW( SplatW( 0.5f ), m->dt ), q ), AddW( MulW( m->sigma, u ), MulW( MulW( m->beta, u ), u ) ) ), rl );
-		sums->ux = SubtractAlong( sums->ux, impulse, approach, dx );
-		sums->uy = SubtractAlong( sums->uy, impulse, approach, dy );
-	}
-}
-
-void B2F_WIDE( b2fUniformMove )( const b2fFluid* f, int i, const b2fUniformMove* m, float out[4] )
-{
-	float rhoI = f->rho[i], e = rhoI - m->single;
-	b2fUniformMoveLoop u = {
-		.f = f,
-		.pairs = f->pairs.data + B2F_PAIRS_PER_PARTICLE * i,
-		.i = i,
-		.n = f->pairCount[i],
-		.clamped = m->clamped,
-		.viscous = m->viscous,
-		.x = f->pos[i].x,
-		.y = f->pos[i].y,
-		.rhoI = SplatW( rhoI ),
-		.nearI = SplatW( f->rhoNear[i] ),
-		.pressureI = SplatW( e > 0.0f ? e : m->tensile * e ),
-		.vx = SplatW( f->vx[i] ),
-		.vy = SplatW( f->vy[i] ),
-		.inv = SplatW( m->inv ),
-		.scale = SplatW( m->scale ),
-		.nearScale = SplatW( m->nearScale ),
-		.rest = SplatW( m->rest ),
-		.single = SplatW( m->single ),
-		.tensile = SplatW( m->tensile ),
-		.pullScale = SplatW( m->pullScale ),
-		.sigma = SplatW( m->sigma ),
-		.beta = SplatW( m->beta ),
-		.dt = SplatW( m->dt ),
-	};
-	b2fMoveSums a = { ZeroW(), ZeroW(), ZeroW(), ZeroW() }, b = a;
-	for ( int p0 = 0, n = u.n; p0 < n; p0 += 8 )
-	{
-		UniformMoveChunk( &u, p0, &a );
-		B2F_SECOND_PAIRS( UniformMoveChunk( &u, p0 + 4, &b ) )
 	}
 	StoreMove( &a, &b, out );
 }
