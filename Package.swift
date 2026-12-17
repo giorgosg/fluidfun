@@ -27,6 +27,7 @@ let package = Package(
                 "src/contact_solver_wide.inl",
                 "src/fluid_density_wide.inl",
                 "src/fluid_move_wide.inl",
+                "src/fluid_pairs_wide.inl",
                 "src/fluid_wide.inl",
                 "src/recording_fluid_ops.inl",
                 "src/recording_ops.inl"
