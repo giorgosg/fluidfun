@@ -89,7 +89,6 @@ set(FLUIDFUN_SOURCE_FILES
 	fluid_adapt.c
 	fluid_boundary.c
 	fluid_density_wide.inl
-	fluid_move_wide.inl
 	fluid_wide.inl
 	fluid_pairs_wide.inl
 	fluid_wide_w4.c
