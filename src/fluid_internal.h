@@ -108,8 +108,8 @@ static inline float b2fLatticeSize( float size )
 #define B2F_BLOCK_SHIFT 2
 #define B2F_BLOCK_CELLS ( 1 << B2F_BLOCK_SHIFT )
 
-// Neighbours the density pass keeps per particle. A particle with more keeps the first this many, which OfferSprings
-// offers springs to, and its pairCount is -1, so the move pass scans the grid for it instead.
+// Neighbours the shell's density pass keeps per particle, and the most an awake particle offers springs to. A shell
+// particle with more keeps the first this many, and its pairCount is -1, so ShellWakes scans the grid for it instead.
 #define B2F_PAIRS_PER_PARTICLE 32
 
 // The most one density pass may move a particle, as a fraction of the interaction radius. Effective stiffness
@@ -153,8 +153,8 @@ static inline float b2fLatticeSize( float size )
 // filed; shell lists the asleep particles that take part in this substep, those with inShell set (fluid_sleep.c). order
 // is the order filing puts the particles in (b2fFileAsleep).
 #define B2F_WORK_FIELDS( X )                                                                                            \
-	X( float, dx ) X( float, dy ) X( float, viscX ) X( float, viscY ) X( float, rhoNear ) X( float, pressure )          \
-		X( float, nearPressure ) X( float, wallDensity ) X( float, wallNearDensity ) X( int, contactCount )             \
+	X( float, dx ) X( float, dy ) X( float, viscX ) X( float, viscY ) X( float, rhoNear ) X( float, wallDensity )      \
+		X( float, wallNearDensity ) X( int, contactCount )                                                             \
 			X( int, pairCount ) X( int, cell ) X( int, sortCell ) X( int, permutation ) X( unsigned char, wake )        \
 				X( int, sleepCell ) X( int, sleepWindow ) X( int, shell ) X( unsigned char, inShell ) X( int, order )
 
@@ -564,8 +564,7 @@ typedef struct b2fContact
 	float adhesion;
 } b2fContact;
 
-// A neighbour within reach, found by the density pass. Nothing moves before the move pass reads it, so the
-// distance is exact there.
+// A neighbour within reach of a shell particle, found by its density pass
 typedef struct b2fPair
 {
 	int j;
@@ -574,8 +573,8 @@ typedef struct b2fPair
 
 b2DeclareArray( b2fPair );
 
-// The pair passes for liquid of one size (fluid_solver.c's RelaxPairs, fluid_pairs_wide.inl), which work each pair of
-// awake particles out once and add it to both. The awake particles are cut into chunks by count alone, at most
+// The pair passes (fluid_solver.c's b2fRelaxDensity, fluid_pairs_wide.inl), which work each pair of awake particles out
+// once and add it to both. The awake particles are cut into chunks by count alone, at most
 // B2F_PAIR_CHUNKS of at least B2F_PAIR_CHUNK_LEAST each, so the chunks, and with them every sum, do not depend on the
 // worker count.
 #define B2F_PAIR_CHUNKS 64
@@ -604,9 +603,9 @@ typedef struct b2fPairState
 } b2fPairState;
 
 // A chunk of the awake particles, first to last - 1, and the pairs each finds in the later half of its window, listed in
-// particle order: the other particle as an index counted from first, and the offset to it, x and y, and its length.
-// Every pair it finds is with particles from first to reach - 1, which its sums cover. The four lists are one block of
-// capacity entries each, grown when a pass finds it full, and kept for the next substep.
+// particle order: the other particle as an index counted from first, the offset to it, x and y, its length, and with
+// sizes that vary its size. Every pair it finds is with particles from first to reach - 1, which its sums cover. The five
+// lists are one block of capacity entries each, grown when a pass finds it full, and kept for the next substep.
 typedef struct b2fPairChunk
 {
 	int first, last, reach;
@@ -614,18 +613,21 @@ typedef struct b2fPairChunk
 	int count, capacity;
 	bool searched;	 // its lists are complete, which they are not if it ran out of room
 	int* j;
-	float *x, *y, *l;
+	float *x, *y, *l, *s;
 } b2fPairChunk;
 
 // What two liquids' pairs use in the move pass, scaled for the substep and halved for the pair: the first liquid's share
-// of the move (b2fLiquidPair's weight), cohesion, and viscosity and quadratic viscosity times the substep
+// of the move (b2fLiquidPair's weight), cohesion, and viscosity and quadratic viscosity times the substep. Cohesion is
+// times the interaction radius with uniform sizes; with sizes that vary each pair multiplies it by its own reach.
 typedef struct b2fPairTerms
 {
 	float weight, pull, sigma, beta;
 } b2fPairTerms;
 
 // What a liquid's pressure and near pressure are in the pair passes, per unit of density over rest and of near density:
-// its stiffnesses scaled for the substep and halved for the pair; and its tensile share
+// its stiffnesses scaled for the substep and halved for the pair; and its tensile share. With uniform sizes they are
+// also times the interaction radius; with sizes that vary each particle multiplies them by its own radius squared, and
+// each pair by one over its reach (PairState).
 typedef struct b2fPairPressure
 {
 	float stiffness, nearStiffness, tensile;
@@ -639,6 +641,7 @@ typedef struct b2fPairSettings
 	bool liquids;	 // more than one liquid: each pair looks its terms up
 	bool viscous;	 // some liquid has viscosity
 	bool trim;	 // search only the span of the window the radius reaches (b2fWindowSpan)
+	bool sized;	 // sizes vary: each pair's reach and weights go by the two sizes
 } b2fPairSettings;
 
 // What the liquid gives a body in a substep, and the added mass of the liquid within reach: each particle's mass
@@ -775,7 +778,7 @@ struct b2fFluid
 	b2Array( int ) springList;
 	// Made with springFormed, a byte or word for each particle of room. springCount is how many springs each particle
 	// takes part in, by index, from the spring pass of this substep and the springs formed since. springOffers marks,
-	// a bit for each of a particle's first 32 pairs, the springs the density pass offers to form (FormSprings).
+	// a bit for each of a particle's first 32 pairs, the springs the search offers to form (FormPairSprings).
 	unsigned char* springCount;
 	uint32_t* springOffers;
 	b2fIdSlot* idMap;
@@ -810,12 +813,10 @@ struct b2fFluid
 	// For each row of the awake particles' grid, how many of its cells up to each one hold a particle, width + 1 a row,
 	// to find the shell
 	b2Array( int ) cellAwake;
-	// The pairs the density pass finds, B2F_PAIRS_PER_PARTICLE a particle it covers: the awake particles at their own
-	// index, then the shell in its order; with the pair passes, for liquid of one size, the shell alone, from index 0. OfferSprings and ShellWakes read them in the same pass, ShellWakes the index
-	// only, FormSprings after it, and the move pass after that. They live for one b2fRelaxDensity call, which grows the
-	// array when it covers more particles than it has room for, to a quarter more than it needs and at most
-	// B2F_PAIRS_PER_PARTICLE for each particle of capacity (GrowPairs). The array never shrinks, as the particles'
-	// room does not.
+	// The pairs the shell's density pass finds, B2F_PAIRS_PER_PARTICLE a particle, in the shell's order, which ShellWakes
+	// reads in the same pass. They live for one b2fRelaxDensity call, which grows the array when the shell is larger
+	// than it has room for, to a quarter more than it needs and at most B2F_PAIRS_PER_PARTICLE for each particle of
+	// capacity (GrowPairs). The array never shrinks, as the particles' room does not.
 	b2Array( b2fPair ) pairs;
 	// Scratch for the pair passes, grown when short and never shrunk: the chunks and their lists, each awake particle's
 	// count of pairs and its state, and the chunks' sums, pairDensity in the density pass and pairMove in the move pass
@@ -1201,7 +1202,7 @@ bool b2fPairSearchW8( const b2fFluid* f, b2fPairChunk* chunk, b2fPairDensity* su
 void b2fPairMovesW4( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
 void b2fPairMovesW8( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
 
-// fluid_density_wide.inl: the density pass's loop for particle i over the spans, at width 4 (fluid_wide_w4.c, scalar in
+// fluid_density_wide.inl: the shell's density loop for particle i over the spans, at width 4 (fluid_wide_w4.c, scalar in
 // builds without SIMD) and 8 (fluid_wide_w8.c, AVX2, only where B2_SIMD_HAS_WIDTH_8). Each keeps particle i's pairs
 // within reach, the first B2F_PAIRS_PER_PARTICLE in candidate order, and returns how many there are; sums gets the
 // density and near density without the wall terms. Every width gives the same results, bit for bit. b2fDensity is
@@ -1211,13 +1212,6 @@ int b2fDensityW4( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pai
 int b2fUniformDensityW4( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
 int b2fDensityW8( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
 int b2fUniformDensityW8( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
-
-// fluid_move_wide.inl: the move pass's loop over the pairs the density pass kept for awake particle i (pairCount >= 0),
-// at width 4 and 8 as above. out gets the move and the change of velocity from viscosity: x, y, then x, y. Every
-// width gives the same results, bit for bit. It is AccumulateTask's, for sizes that vary, at substep dt and
-// b2fStepScale step; liquid of one size takes the pair passes instead.
-void b2fMoveW4( const b2fFluid* f, int i, float dt, float step, float out[4] );
-void b2fMoveW8( const b2fFluid* f, int i, float dt, float step, float out[4] );
 
 // boundary.c
 void b2fBuildWallTable( b2fFluid* f );

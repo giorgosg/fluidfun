@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-// What the fluid's wide loops (fluid_density_wide.inl, fluid_move_wide.inl) share: their names by width and the vector
+// What the fluid's wide loops (fluid_density_wide.inl, fluid_pairs_wide.inl) share: their names by width and the vector
 // operations of each SIMD path. fluid_wide_w4.c and fluid_wide_w8.c include this and then the loops, once for each
 // width, and the passes pick one by the world's SIMD width, as Box2D's contact solver does: AVX2 at width 8 where the
 // CPU has it, otherwise width 4 in SSE2, which wasm builds map to SIMD128, or NEON on 64-bit ARM. Builds without SIMD
-// (BOX2D_DISABLE_SIMD, 32-bit ARM) take the density and move loops' scalar versions instead, at width 4, and the pair
+// (BOX2D_DISABLE_SIMD, 32-bit ARM) take the density loop's scalar version instead, at width 4, and the pair
 // passes the same operations on four plain floats.
 //
 // Every operation is IEEE single precision per lane, as scalar code is, with no FMA contraction (CMakeLists.txt), so a
@@ -299,7 +299,7 @@ static inline void OffsetsW( const b2Pos* p, b2fCoord x, b2fCoord y, b2fFloatW* 
 
 // No SIMD: four lanes of plain floats, with the same operations, for loops written only for vectors (the pair passes,
 // fluid_pairs_wide.inl). Each operation is the scalar one per lane, so the results are those of the SIMD paths. The
-// density and move loops above keep scalar versions of their own.
+// density loop keeps a scalar version of its own.
 typedef struct b2fFloatW
 {
 	float v[4];

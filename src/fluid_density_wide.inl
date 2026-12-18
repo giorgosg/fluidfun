@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// The density pass's neighbour loop (fluid_solver.c's Density and UniformDensity) over B2_SIMD_WIDTH candidates at a
-// time, with the vector operations of fluid_wide.inl. fluid_wide_w4.c and fluid_wide_w8.c compile it once for each
+// The shell's density loop (fluid_solver.c's Density and UniformDensity), which an awake particle's density from its
+// asleep neighbours also takes (SleepDensity), over B2_SIMD_WIDTH candidates at a time, with the vector operations of fluid_wide.inl. fluid_wide_w4.c and fluid_wide_w8.c compile it once for each
 // width; builds without SIMD take a scalar loop here instead, at width 4.
 //
 // Every width gives the same densities, bit for bit, and the same pairs. Candidate t of each row's run, counted from
@@ -8,7 +8,7 @@
 // code in eight floats, and all of them combine the eight in one fixed order at the end. A lane out of reach adds zero,
 // which leaves a sum as it was. The rest is per lane what the scalar loop did, with no FMA contraction (CMakeLists.txt),
 // and IEEE division and square root at every width. Pairs are kept in candidate order, from the bits of each chunk's
-// mask, the first B2F_PAIRS_PER_PARTICLE of them, as OfferSprings and the move pass expect.
+// mask, the first B2F_PAIRS_PER_PARTICLE of them, which ShellWakes reads.
 //
 // Positions are read straight from each row's run, which is contiguous in the sorted arrays, a whole chunk at a time,
 // so a chunk runs past the run's end into particles that are masked off; only in a row near the end of the arrays,
