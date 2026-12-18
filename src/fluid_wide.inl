@@ -3,8 +3,8 @@
 // operations of each SIMD path. fluid_wide_w4.c and fluid_wide_w8.c include this and then the loops, once for each
 // width, and the passes pick one by the world's SIMD width, as Box2D's contact solver does: AVX2 at width 8 where the
 // CPU has it, otherwise width 4 in SSE2, which wasm builds map to SIMD128, or NEON on 64-bit ARM. Builds without SIMD
-// (BOX2D_DISABLE_SIMD, 32-bit ARM) take the loops' scalar versions instead, at width 4, and none of the operations
-// here.
+// (BOX2D_DISABLE_SIMD, 32-bit ARM) take the density and move loops' scalar versions instead, at width 4, and the pair
+// passes the same operations on four plain floats.
 //
 // Every operation is IEEE single precision per lane, as scalar code is, with no FMA contraction (CMakeLists.txt), so a
 // loop gives the same result at every width as long as it adds in the same order.
@@ -294,5 +294,75 @@ static inline void OffsetsW( const b2Pos* p, b2fCoord x, b2fCoord y, b2fFloatW* 
 #else
 #error "No SIMD path for this target"
 #endif
+
+#else
+
+// No SIMD: four lanes of plain floats, with the same operations, for loops written only for vectors (the pair passes,
+// fluid_pairs_wide.inl). Each operation is the scalar one per lane, so the results are those of the SIMD paths. The
+// density and move loops above keep scalar versions of their own.
+typedef struct b2fFloatW
+{
+	float v[4];
+} b2fFloatW;
+#define B2F_LANES 4
+
+static inline b2fFloatW SplatW( float a )
+{
+	return ( b2fFloatW ){ { a, a, a, a } };
+}
+
+static inline b2fFloatW ZeroW( void )
+{
+	return SplatW( 0.0f );
+}
+
+static inline b2fFloatW LoadW( const float* p )
+{
+	return ( b2fFloatW ){ { p[0], p[1], p[2], p[3] } };
+}
+
+static inline void StoreW( float* p, b2fFloatW a )
+{
+	memcpy( p, a.v, sizeof( a.v ) );
+}
+
+#define B2F_LANEWISE( name, op )                                                                                        \
+	static inline b2fFloatW name( b2fFloatW a, b2fFloatW b )                                                             \
+	{                                                                                                                    \
+		return ( b2fFloatW ){ { a.v[0] op b.v[0], a.v[1] op b.v[1], a.v[2] op b.v[2], a.v[3] op b.v[3] } };             \
+	}
+B2F_LANEWISE( AddW, + )
+B2F_LANEWISE( SubW, - )
+B2F_LANEWISE( MulW, * )
+B2F_LANEWISE( DivW, / )
+#undef B2F_LANEWISE
+
+static inline b2fFloatW SqrtW( b2fFloatW a )
+{
+	return ( b2fFloatW ){ { sqrtf( a.v[0] ), sqrtf( a.v[1] ), sqrtf( a.v[2] ), sqrtf( a.v[3] ) } };
+}
+
+static inline int LessW( b2fFloatW a, b2fFloatW b )
+{
+	return ( a.v[0] < b.v[0] ? 1 : 0 ) | ( a.v[1] < b.v[1] ? 2 : 0 ) | ( a.v[2] < b.v[2] ? 4 : 0 ) | ( a.v[3] < b.v[3] ? 8 : 0 );
+}
+
+static inline b2fFloatW KeepW( b2fFloatW a, int mask )
+{
+	for ( int k = 0; k < 4; ++k )
+	{
+		a.v[k] = ( mask >> k & 1 ) != 0 ? a.v[k] : 0.0f;
+	}
+	return a;
+}
+
+static inline void OffsetsW( const b2Pos* p, b2fCoord x, b2fCoord y, b2fFloatW* dx, b2fFloatW* dy )
+{
+	for ( int k = 0; k < 4; ++k )
+	{
+		dx->v[k] = (float)( p[k].x - x );
+		dy->v[k] = (float)( p[k].y - y );
+	}
+}
 
 #endif

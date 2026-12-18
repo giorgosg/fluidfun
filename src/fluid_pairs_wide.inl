@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: MIT
+// The pair passes' loops (fluid_solver.c's RelaxPairs) over one chunk of awake particles, B2_SIMD_WIDTH lanes at a time,
+// with the vector operations of fluid_wide.inl. fluid_wide_w4.c and fluid_wide_w8.c compile them once for each width,
+// and builds without SIMD at width 4 on plain floats.
+//
+// Each pair of awake particles is found once, by the one earlier in the sorted order, in the later half of its window:
+// the rest of its own row of cells after it, then the rows above. Particles are sorted by cell along rows, so the rest of
+// a row is the particles after it in the run, and the earlier particle of a pair within reach always has the later one
+// there. The search packs the pairs into the chunk's lists in candidate order, which is the same at every width. The
+// density loop then works each pair's density out once and adds it to both particles' sums: the earlier particle's in
+// eight partial sums, pair p into sum p mod 8, combined in one fixed order (CombineSums); the later particle's in the
+// chunk's sums, pair by pair in list order. The move loop does the same with the moves, reading each neighbour's pressure,
+// near pressure and velocity as one 16-byte load, and sums the earlier particle's eight pairs at a time in a fixed tree.
+//
+// Every width gives the same bits. A pair's terms are per lane what scalar code does, with no FMA contraction
+// (CMakeLists.txt), and both loops work whole groups of eight pairs, the lanes past a particle's last pair masked to
+// zero: their reads land on the next particle's pairs or the B2F_PAIR_PAD entries that end every list, and they add
+// their zeros to those pairs' particles, lane by lane in order, at every width. Adding zero leaves a sum as it was.
+
+// The loops keep vectors in arrays, which MSVC pads to the vectors' alignment and warns about (C4324), an error in CI
+#if defined( _MSC_VER )
+#pragma warning( push )
+#pragma warning( disable : 4324 )
+#endif
+
+// The positions of the candidates j0 onwards of a run ending at end: in place where the run's lanes stay inside the
+// particle arrays, which hold capacity + 1 particles (inPlace, decided once a run), otherwise copied, with the first
+// candidate in the lanes past the run
+static inline const b2Pos* PairCandidates( const b2fFluid* f, int j0, int end, bool inPlace, b2Pos* copy )
+{
+	if ( inPlace )
+	{
+		return f->pos + j0;
+	}
+	for ( int k = 0; k < B2F_LANES; ++k )
+	{
+		copy[k] = f->pos[j0 + k < end ? j0 + k : j0];
+	}
+	return copy;
+}
+
+// The lanes of mask whose liquids push on each other: since a liquid pushes on another if and only if the other pushes
+// on it, one test serves both particles of the pair
+static inline int PairSeen( const b2fFluid* f, uint32_t sees, int j0, int mask )
+{
+	int seen = mask;
+	for ( int bits = mask; bits != 0; bits &= bits - 1 )
+	{
+		int k = (int)b2CTZ32( (uint32_t)bits );
+		seen &= ( ( sees >> f->liquid[j0 + k] ) & 1u ) != 0 ? ~0 : ~( 1 << k );
+	}
+	return seen;
+}
+
+// Inlined with inPlace fixed, so the rare copy is a loop of its own
+#define B2F_FORCE_INLINE_RUN B2_FORCE_INLINE
+
+#if B2F_LANES == 8
+
+// The set lanes of each 4-bit mask in order, a byte each, for packing eight lanes by a permute
+static const uint32_t b2fNibbleLanes[16] = {
+	0x00000000u, 0x00000000u, 0x00000001u, 0x00000100u, 0x00000002u, 0x00000200u, 0x00000201u, 0x00020100u,
+	0x00000003u, 0x00000300u, 0x00000301u, 0x00030100u, 0x00000302u, 0x00030200u, 0x00030201u, 0x03020100u,
+};
+
+#endif
+
+// A chunk's lists and what the search reads, copied out of the chunk and the fluid: the vector stores may alias anything,
+// so fields read through pointers would be read again after every store
+typedef struct b2fPairLists
+{
+	int* j;
+	float *x, *y, *l;
+	int first, capacity;
+} b2fPairLists;
+
+typedef struct b2fPairSearchArea
+{
+	const b2fGrid* grid;
+	const b2Pos* pos;
+	const int* start;
+	const unsigned char* liquid;
+	int width, window, particleRoom;
+	float radius;
+	bool trim;
+} b2fPairSearchArea;
+
+// Appends the pairs of the lanes in mask to the lists, at n, in lane order, and returns the new count. Room for
+// B2F_LANES more is kept.
+static inline int PackPairs( b2fPairLists c, int n, int j0, int mask, b2fFloatW dx, b2fFloatW dy )
+{
+	int first = j0 - c.first;
+#if B2F_LANES == 8
+	int low = mask & 15, lowCount = b2PopCount64( (uint64_t)low );
+	uint64_t lanes = b2fNibbleLanes[low] | (uint64_t)( b2fNibbleLanes[mask >> 4] + 0x04040404u ) << ( 8 * lowCount );
+	__m256i perm = _mm256_cvtepu8_epi32( _mm_loadl_epi64( (const __m128i*)&lanes ) );
+	_mm256_storeu_si256( (__m256i*)( c.j + n ), _mm256_add_epi32( perm, _mm256_set1_epi32( first ) ) );
+	_mm256_storeu_ps( c.x + n, _mm256_permutevar8x32_ps( dx, perm ) );
+	_mm256_storeu_ps( c.y + n, _mm256_permutevar8x32_ps( dy, perm ) );
+	return n + b2PopCount64( (uint64_t)mask );
+#else
+	float xs[B2F_LANES], ys[B2F_LANES];
+	StoreW( xs, dx );
+	StoreW( ys, dy );
+	for ( int bits = mask; bits != 0; bits &= bits - 1 )
+	{
+		int k = (int)b2CTZ32( (uint32_t)bits );
+		c.j[n] = first + k;
+		c.x[n] = xs[k];
+		c.y[n] = ys[k];
+		n += 1;
+	}
+	return n;
+#endif
+}
+
+// The candidates j0 to end - 1 of a run within reach of at, appended to the lists from n on, with the positions read in
+// place or copied. Returns the new count, or -1 when the lists ran out of room.
+B2F_FORCE_INLINE_RUN int SearchRun( const b2fFluid* f, b2fPairLists c, const b2Pos* pos, b2Pos at, int j0, int end, int n, b2fFloatW h2,
+									uint32_t sees, bool inPlace )
+{
+	for ( ; j0 < end; j0 += B2F_LANES )
+	{
+		b2Pos copy[B2F_LANES];
+		const b2Pos* p = inPlace ? pos + j0 : PairCandidates( f, j0, end, false, copy );
+		b2fFloatW dx, dy;
+		OffsetsW( p, at.x, at.y, &dx, &dy );
+		int left = end - j0;
+		int mask = LessW( AddW( MulW( dx, dx ), MulW( dy, dy ) ), h2 ) & ( left >= B2F_LANES ? ( 1 << B2F_LANES ) - 1 : ( 1 << left ) - 1 );
+		if ( sees != UINT32_MAX && mask != 0 )
+		{
+			mask = PairSeen( f, sees, j0, mask );
+		}
+		if ( mask == 0 )
+		{
+			continue;
+		}
+		if ( n + B2F_LANES + B2F_PAIR_PAD > c.capacity )
+		{
+			return -1;
+		}
+		n = PackPairs( c, n, j0, mask, dx, dy );
+	}
+	return n;
+}
+
+// The later half of particle i's window in the grid of awake particles: candidates from start to end of each row of the
+// span, the first row's from just after i. Returns the new count, or -1 when the lists ran out of room.
+static inline int SearchParticle( const b2fFluid* f, b2fPairSearchArea a, b2fPairLists c, int i, int cell, int n, b2fFloatW h2,
+								  uint32_t sees )
+{
+	b2Pos at = a.pos[i];
+	b2fSpan span = b2fWindowSpan( a.grid, at, a.radius, a.window, a.trim );
+	for ( int row = 0; row <= span.y1 && n >= 0; ++row )
+	{
+		int base = cell + row * a.width;
+		int first = row == 0 ? i + 1 : a.start[base + span.x0], end = a.start[base + span.x1 + 1];
+		if ( end + B2F_LANES - 1 <= a.particleRoom )
+		{
+			n = SearchRun( f, c, a.pos, at, first, end, n, h2, sees, true );
+		}
+		else
+		{
+			n = SearchRun( f, c, a.pos, at, first, end, n, h2, sees, false );
+		}
+	}
+	return n;
+}
+
+// The lanes that hold one of the particle's pairs, of left still to come from the first lane on
+static inline int ListLanes( int left )
+{
+	return left >= B2F_LANES ? ( 1 << B2F_LANES ) - 1 : left > 0 ? ( 1 << left ) - 1 : 0;
+}
+
+// Adds lanes' densities to the sums of their particles, all lanes in lane order
+static inline void SpreadDensity( b2fPairDensity* sums, const int* j, b2fFloatW q2, b2fFloatW q3 )
+{
+#if B2F_LANES == 8
+	// Interleaved, rho and near of lanes 0 1 4 5 and 2 3 6 7, added two floats at a time
+	__m256 lo = _mm256_unpacklo_ps( q2, q3 ), hi = _mm256_unpackhi_ps( q2, q3 );
+	__m128 v[4] = { _mm256_castps256_ps128( lo ), _mm256_castps256_ps128( hi ), _mm256_extractf128_ps( lo, 1 ),
+					_mm256_extractf128_ps( hi, 1 ) };
+	for ( int k = 0; k < 8; ++k )
+	{
+		__m128 a = ( k & 1 ) != 0 ? _mm_movehl_ps( v[k >> 1], v[k >> 1] ) : v[k >> 1];
+		__m128i* d = (__m128i*)( sums + j[k] );
+		__m128 s = _mm_castsi128_ps( _mm_loadl_epi64( d ) );
+		_mm_storel_epi64( d, _mm_castps_si128( _mm_add_ps( s, a ) ) );
+	}
+#else
+	float a[B2F_LANES], b[B2F_LANES];
+	StoreW( a, q2 );
+	StoreW( b, q3 );
+	for ( int k = 0; k < B2F_LANES; ++k )
+	{
+		sums[j[k]].rho += a[k];
+		sums[j[k]].nearRho += b[k];
+	}
+#endif
+}
+
+// The density of the pairs from p0 on, lanes past left masked, into the particle's partial sums a and b and the other
+// particles' sums; it keeps each pair's length for the move loop
+static inline void DensityLanes( b2fPairLists c, b2fPairDensity* sums, int p0, int left, b2fFloatW inv, b2fFloatW* a, b2fFloatW* b )
+{
+	b2fFloatW dx = LoadW( c.x + p0 ), dy = LoadW( c.y + p0 );
+	b2fFloatW l = SqrtW( AddW( MulW( dx, dx ), MulW( dy, dy ) ) );
+	StoreW( c.l + p0, l );
+	b2fFloatW q = KeepW( SubW( SplatW( 1.0f ), MulW( l, inv ) ), ListLanes( left ) );
+	b2fFloatW q2 = MulW( q, q ), q3 = MulW( q2, q );
+	*a = AddW( *a, q2 );
+	*b = AddW( *b, q3 );
+	SpreadDensity( sums, c.j + p0, q2, q3 );
+}
+
+// The eight partial sums held in one vector at width 8, in two at width 4, in one fixed order
+static inline float CombineLanes( b2fFloatW a0, b2fFloatW a1 )
+{
+	float p[8];
+	StoreW( p, a0 );
+#if B2F_LANES == 4
+	StoreW( p + 4, a1 );
+#else
+	(void)a1;
+#endif
+	return CombineSums( p );
+}
+
+bool B2F_WIDE( b2fPairSearch )( const b2fFluid* f, b2fPairChunk* chunk, b2fPairDensity* sums )
+{
+	b2fPairLists c = { chunk->j, chunk->x, chunk->y, chunk->l, chunk->first, chunk->capacity };
+	b2fPairSearchArea area = {
+		.grid = &f->grid,
+		.pos = f->pos,
+		.start = f->grid.start.data,
+		.liquid = f->liquid,
+		.width = f->grid.width,
+		.window = f->grid.uniformWindow,
+		.particleRoom = f->capacity,
+		.radius = f->radius,
+		.trim = f->pairSettings.trim,
+	};
+	int first = c.first, last = chunk->last, n = 0;
+	int* counts = f->pairCounts;
+	const int* cells = f->cell;
+	const uint32_t* liquidSees = f->liquidsFiltered ? f->liquidSees : NULL;
+	b2fFloatW h2 = SplatW( area.radius * area.radius ), inv = SplatW( f->pairSettings.inv );
+	for ( int i = first; i < last; ++i )
+	{
+		uint32_t sees = liquidSees != NULL ? liquidSees[area.liquid[i]] : UINT32_MAX;
+		int next = SearchParticle( f, area, c, i, cells[i], n, h2, sees );
+		if ( next < 0 )
+		{
+			return false;
+		}
+		counts[i] = next - n;
+		n = next;
+	}
+	chunk->count = n;
+	// The lanes past the last pair read particle first, and add zero to it
+	for ( int k = n; k < n + B2F_PAIR_PAD; ++k )
+	{
+		c.j[k] = 0;
+		c.x[k] = 0.0f;
+		c.y[k] = 0.0f;
+	}
+
+	memset( sums, 0, (size_t)( chunk->reach - first ) * sizeof( b2fPairDensity ) );
+	int at = 0;
+	for ( int i = first; i < last; ++i )
+	{
+		int m = counts[i];
+		b2fFloatW a0 = ZeroW(), a1 = ZeroW(), b0 = ZeroW(), b1 = ZeroW();
+		for ( int p = 0; p < m; p += 8 )
+		{
+			DensityLanes( c, sums, at + p, m - p, inv, &a0, &b0 );
+#if B2F_LANES == 4
+			DensityLanes( c, sums, at + p + 4, m - p - 4, inv, &a1, &b1 );
+#endif
+		}
+		sums[i - first].rho += CombineLanes( a0, a1 );
+		sums[i - first].nearRho += CombineLanes( b0, b1 );
+		at += m;
+	}
+	return true;
+}
+
+// The neighbours' pressures, near pressures and velocities of B2F_LANES pairs, each read as one load
+static inline void GatherStates( const b2fPairState* state, const int* j, b2fFloatW* pressure, b2fFloatW* nearPressure, b2fFloatW* vx,
+								 b2fFloatW* vy )
+{
+#if B2F_LANES == 8
+	__m256 r[4];
+	for ( int k = 0; k < 4; ++k )
+	{
+		r[k] = _mm256_insertf128_ps( _mm256_castps128_ps256( _mm_loadu_ps( &state[j[k]].pressure ) ), _mm_loadu_ps( &state[j[k + 4]].pressure ), 1 );
+	}
+	__m256 t0 = _mm256_unpacklo_ps( r[0], r[1] ), t1 = _mm256_unpackhi_ps( r[0], r[1] );
+	__m256 t2 = _mm256_unpacklo_ps( r[2], r[3] ), t3 = _mm256_unpackhi_ps( r[2], r[3] );
+	*pressure = _mm256_shuffle_ps( t0, t2, 0x44 );
+	*nearPressure = _mm256_shuffle_ps( t0, t2, 0xee );
+	*vx = _mm256_shuffle_ps( t1, t3, 0x44 );
+	*vy = _mm256_shuffle_ps( t1, t3, 0xee );
+#elif defined( B2_SIMD_SSE2 )
+	__m128 r0 = _mm_loadu_ps( &state[j[0]].pressure ), r1 = _mm_loadu_ps( &state[j[1]].pressure );
+	__m128 r2 = _mm_loadu_ps( &state[j[2]].pressure ), r3 = _mm_loadu_ps( &state[j[3]].pressure );
+	_MM_TRANSPOSE4_PS( r0, r1, r2, r3 );
+	*pressure = r0, *nearPressure = r1, *vx = r2, *vy = r3;
+#else
+	float p[4], n[4], u[4], v[4];
+	for ( int k = 0; k < 4; ++k )
+	{
+		b2fPairState s = state[j[k]];
+		p[k] = s.pressure, n[k] = s.nearPressure, u[k] = s.vx, v[k] = s.vy;
+	}
+	*pressure = LoadW( p ), *nearPressure = LoadW( n ), *vx = LoadW( u ), *vy = LoadW( v );
+#endif
+}
+
+// Adds lanes' moves (x, y, then the change of velocity, x and y) to the sums of their particles, all lanes in lane
+// order, and returns, in total, the sum of the moves of mine, which are the same pairs' moves for the particle that
+// found them: ( ( m0 + m1 ) + ( m2 + m3 ) ), at width 8 plus ( ( m4 + m5 ) + ( m6 + m7 ) )
+static inline void SpreadMoves( b2fPairMove* sums, const int* j, const b2fFloatW theirs[4], const b2fFloatW mine[4], bool same, float total[4] )
+{
+#if B2F_LANES == 8
+	__m256 o[4], m[4];
+	for ( int pass = 0; pass < 2; ++pass )
+	{
+		const b2fFloatW* in = pass == 0 ? theirs : mine;
+		__m256* out = pass == 0 ? o : m;
+		__m256 t0 = _mm256_unpacklo_ps( in[0], in[1] ), t1 = _mm256_unpackhi_ps( in[0], in[1] );
+		__m256 t2 = _mm256_unpacklo_ps( in[2], in[3] ), t3 = _mm256_unpackhi_ps( in[2], in[3] );
+		// Lanes k and k + 4 of out[k]
+		out[0] = _mm256_shuffle_ps( t0, t2, 0x44 ), out[1] = _mm256_shuffle_ps( t0, t2, 0xee );
+		out[2] = _mm256_shuffle_ps( t1, t3, 0x44 ), out[3] = _mm256_shuffle_ps( t1, t3, 0xee );
+		if ( same )
+		{
+			m[0] = o[0], m[1] = o[1], m[2] = o[2], m[3] = o[3];
+			break;
+		}
+	}
+	for ( int k = 0; k < 8; ++k )
+	{
+		float* s = &sums[j[k]].x;
+		__m128 a = k < 4 ? _mm256_castps256_ps128( o[k & 3] ) : _mm256_extractf128_ps( o[k & 3], 1 );
+		_mm_storeu_ps( s, _mm_add_ps( _mm_loadu_ps( s ), a ) );
+	}
+	__m256 t = _mm256_add_ps( _mm256_add_ps( m[0], m[1] ), _mm256_add_ps( m[2], m[3] ) );
+	_mm_storeu_ps( total, _mm_add_ps( _mm256_castps256_ps128( t ), _mm256_extractf128_ps( t, 1 ) ) );
+#elif defined( B2_SIMD_SSE2 )
+	__m128 o0 = theirs[0], o1 = theirs[1], o2 = theirs[2], o3 = theirs[3];
+	_MM_TRANSPOSE4_PS( o0, o1, o2, o3 );
+	__m128 o[4] = { o0, o1, o2, o3 };
+	for ( int k = 0; k < 4; ++k )
+	{
+		float* s = &sums[j[k]].x;
+		_mm_storeu_ps( s, _mm_add_ps( _mm_loadu_ps( s ), o[k] ) );
+	}
+	if ( same == false )
+	{
+		o0 = mine[0], o1 = mine[1], o2 = mine[2], o3 = mine[3];
+		_MM_TRANSPOSE4_PS( o0, o1, o2, o3 );
+	}
+	_mm_storeu_ps( total, _mm_add_ps( _mm_add_ps( o0, o1 ), _mm_add_ps( o2, o3 ) ) );
+#else
+	float t[4][4], m[4][4];
+	for ( int c = 0; c < 4; ++c )
+	{
+		StoreW( t[c], theirs[c] );
+		StoreW( m[c], same ? theirs[c] : mine[c] );
+	}
+	for ( int k = 0; k < 4; ++k )
+	{
+		b2fPairMove* s = sums + j[k];
+		s->x += t[0][k], s->y += t[1][k], s->viscX += t[2][k], s->viscY += t[3][k];
+	}
+	for ( int c = 0; c < 4; ++c )
+	{
+		total[c] = ( m[c][0] + m[c][1] ) + ( m[c][2] + m[c][3] );
+	}
+#endif
+}
+
+// What the move loop reads, copied out of the chunk and the fluid, as b2fPairLists is
+typedef struct b2fPairMoveArea
+{
+	b2fPairLists c;
+	const b2fPairState* state;	// from the chunk's first particle on
+	const unsigned char* liquid;
+	b2fPairTerms one;
+	float inv;
+} b2fPairMoveArea;
+
+// The moves of the pairs from p0 on, lanes past left masked: added to the other particles' sums, and their sum for the
+// particle that found them, of liquid li, in part, as SpreadMoves gives it
+B2_FORCE_INLINE void MoveLanes( const b2fFluid* f, const b2fPairMoveArea* a, b2fPairMove* sums, int p0, int left, b2fPairState si, int li,
+								bool liquids, bool viscous, float part[4] )
+{
+	const int* j = a->c.j + p0;
+	b2fFloatW pj, nj, vxj, vyj;
+	GatherStates( a->state, j, &pj, &nj, &vxj, &vyj );
+	b2fFloatW dx = LoadW( a->c.x + p0 ), dy = LoadW( a->c.y + p0 ), l = LoadW( a->c.l + p0 );
+	b2fFloatW one = SplatW( 1.0f ), zero = ZeroW();
+
+	// Each lane's terms: the one liquid's, or looked up for the pair's liquids
+	b2fFloatW pull, sigma, beta, mineW = one, theirsW = one;
+	if ( liquids )
+	{
+		const b2fPairTerms* row = f->pairTerms[li];
+		float wi[B2F_LANES], wj[B2F_LANES], pl[B2F_LANES], sg[B2F_LANES], bt[B2F_LANES];
+		for ( int k = 0; k < B2F_LANES; ++k )
+		{
+			int lj = a->liquid[a->c.first + j[k]];
+			wi[k] = row[lj].weight, pl[k] = row[lj].pull, sg[k] = row[lj].sigma, bt[k] = row[lj].beta;
+			wj[k] = f->pairTerms[lj][li].weight;
+		}
+		pull = LoadW( pl ), sigma = LoadW( sg ), beta = LoadW( bt ), mineW = LoadW( wi ), theirsW = LoadW( wj );
+	}
+	else
+	{
+		pull = SplatW( a->one.pull ), sigma = SplatW( a->one.sigma ), beta = SplatW( a->one.beta );
+	}
+
+	int on = ListLanes( left ) & LessW( SplatW( 1e-6f ), l );
+	b2fFloatW q = SubW( one, MulW( l, SplatW( a->inv ) ) ), rl = DivW( one, l );
+	b2fFloatW e = AddW( MulW( AddW( SplatW( si.pressure ), pj ), q ), MulW( MulW( AddW( SplatW( si.nearPressure ), nj ), q ), q ) );
+	e = SubW( e, MulW( MulW( pull, q ), SubW( one, MulW( SplatW( 2.0f ), q ) ) ) );
+	b2fFloatW d = KeepW( MulW( e, rl ), on ), v = zero;
+	if ( viscous )
+	{
+		b2fFloatW u = MulW( AddW( MulW( SubW( SplatW( si.vx ), vxj ), dx ), MulW( SubW( SplatW( si.vy ), vyj ), dy ) ), rl );
+		int approach = on & LessW( zero, u );
+		v = KeepW( MulW( MulW( q, MulW( u, AddW( sigma, MulW( beta, u ) ) ) ), rl ), approach );
+	}
+	b2fFloatW theirs[4], mine[4];
+	if ( liquids )
+	{
+		b2fFloatW dj = MulW( d, theirsW ), vj = MulW( v, theirsW ), di = MulW( d, mineW ), vi = MulW( v, mineW );
+		theirs[0] = MulW( dj, dx ), theirs[1] = MulW( dj, dy ), theirs[2] = MulW( vj, dx ), theirs[3] = MulW( vj, dy );
+		mine[0] = MulW( di, dx ), mine[1] = MulW( di, dy ), mine[2] = MulW( vi, dx ), mine[3] = MulW( vi, dy );
+	}
+	else
+	{
+		theirs[0] = MulW( d, dx ), theirs[1] = MulW( d, dy ), theirs[2] = MulW( v, dx ), theirs[3] = MulW( v, dy );
+	}
+	SpreadMoves( sums, j, theirs, mine, liquids == false, part );
+}
+
+// The move loop for one chunk, with whether there are several liquids and whether any is viscous fixed, so each of the
+// four is compiled without the other's work
+B2_FORCE_INLINE void ChunkMoves( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums, bool liquids, bool viscous )
+{
+	b2fPairMoveArea a = {
+		.c = { chunk->j, chunk->x, chunk->y, chunk->l, chunk->first, chunk->capacity },
+		.state = f->pairState + chunk->first,
+		.liquid = f->liquid,
+		.one = f->pairSettings.one,
+		.inv = f->pairSettings.inv,
+	};
+	int first = chunk->first, last = chunk->last;
+	const int* counts = f->pairCounts;
+	memset( sums, 0, (size_t)( chunk->reach - first ) * sizeof( b2fPairMove ) );
+	int at = 0;
+	for ( int i = first; i < last; ++i )
+	{
+		int m = counts[i];
+		if ( m == 0 )
+		{
+			continue;
+		}
+		b2fPairState si = a.state[i - first];
+		int li = a.liquid[i];
+		float total[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		for ( int p = 0; p < m; p += 8 )
+		{
+			float group[4];
+#if B2F_LANES == 8
+			MoveLanes( f, &a, sums, at + p, m - p, si, li, liquids, viscous, group );
+#else
+			// The group's two halves, added as width 8 adds its two halves
+			float low[4], high[4];
+			MoveLanes( f, &a, sums, at + p, m - p, si, li, liquids, viscous, low );
+			MoveLanes( f, &a, sums, at + p + 4, m - p - 4, si, li, liquids, viscous, high );
+			for ( int k = 0; k < 4; ++k )
+			{
+				group[k] = low[k] + high[k];
+			}
+#endif
+			for ( int k = 0; k < 4; ++k )
+			{
+				total[k] += group[k];
+			}
+		}
+		b2fPairMove* s = sums + ( i - first );
+		s->x -= total[0], s->y -= total[1], s->viscX -= total[2], s->viscY -= total[3];
+		at += m;
+	}
+}
+
+void B2F_WIDE( b2fPairMoves )( const b2fFluid* f, const b2fPairChunk* c, b2fPairMove* sums )
+{
+	bool liquids = f->pairSettings.liquids, viscous = f->pairSettings.viscous;
+	if ( liquids )
+	{
+		viscous ? ChunkMoves( f, c, sums, true, true ) : ChunkMoves( f, c, sums, true, false );
+	}
+	else
+	{
+		viscous ? ChunkMoves( f, c, sums, false, true ) : ChunkMoves( f, c, sums, false, false );
+	}
+}
+
+#if defined( _MSC_VER )
+#pragma warning( pop )
+#endif

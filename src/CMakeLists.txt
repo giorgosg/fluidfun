@@ -91,6 +91,7 @@ set(FLUIDFUN_SOURCE_FILES
 	fluid_density_wide.inl
 	fluid_move_wide.inl
 	fluid_wide.inl
+	fluid_pairs_wide.inl
 	fluid_wide_w4.c
 	fluid_wide_w8.c
 	fluid_grid.c
