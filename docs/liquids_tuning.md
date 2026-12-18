@@ -120,8 +120,9 @@ settles in pools up to about 1 m deep at 4 sub-steps, but not 2 m.
 default 0.08 m take about 180 for each square metre of liquid, and halving the spacing takes four times as
 many. So use the coarsest spacing that looks right, but keep bodies that should float many particles wide.
 
-As a guide, the Tank sample, a dam break with floating crates and about 4000 particles, takes 6.7 ms a step
-with 1 worker and 2.1 ms with 6, on a 2018 desktop processor (Ryzen 5 2600), in December 2026.
+As a guide, the Tank sample, a dam break with floating crates and about 4000 particles, takes 4.3 ms a step
+with 1 worker and 2.1 ms with 6. [Performance](@ref liquids_performance) has more numbers, from 2,000 to 50,000
+particles, and a comparison with LiquidFun.
 
 What the library does to save time, and how to help it:
 

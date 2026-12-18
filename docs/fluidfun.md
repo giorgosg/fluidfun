@@ -5,7 +5,7 @@ world's step, on its worker threads. Bodies float, sink, push the liquid, and ar
 by it.
 
 > [!important]
-> fluidfun is early: there is no release, and the API will still change. It is not part of Box2D and
+> fluidfun is early: its releases are betas, and the API will still change. It is not part of Box2D and
 > is not made by its author.
 
 [Try the demos](https://giorgosg.github.io/fluidfun/) in your browser.
@@ -45,6 +45,8 @@ The pool needs walls and a floor to stand in, made from shapes as for bodies.
 - [Liquids](@ref liquids): spawning, taps and drains, floating bodies, events, and drawing.
 - [Tuning Liquids](@ref liquids_tuning): choosing a liquid, what each setting is for, performance, and
   known limitations.
+- [Performance](@ref liquids_performance): what a step costs, from 2,000 to 50,000 particles, and
+  against LiquidFun.
 - [Reference](@ref fluid): every function and setting.
 
 ## Building it into your project
