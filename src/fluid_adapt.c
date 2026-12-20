@@ -964,6 +964,31 @@ static void LiquidSizes( const b2fFluid* f, b2fLiquidSizes* sizes, float* deepes
 	}
 }
 
+// 0.5 to the power x for x >= 0, from float arithmetic alone so that every platform gets the same bits, which powf
+// does not promise: the C libraries round it differently. 2^-x = 2^-n e^-y with y = (x - n) ln 2 in [0, ln 2), where
+// a degree 8 Taylor series is off by under 1e-7.
+static float HalfPower( float x )
+{
+	float n = floorf( x );
+	float y = ( x - n ) * 0.69314718f;
+	float e = 1.0f;
+	for ( int k = 8; k > 0; --k )
+	{
+		e = 1.0f - e * y / (float)k;
+	}
+	return ldexpf( e, -(int)n );
+}
+
+// Where child c of a ring of the given count goes round its parent, from the parent's id: the ring turns by the golden
+// angle from one id to the next, worked out in fixed point so that the angle stays within a turn however large ids
+// grow. Cosine and sine come from b2ComputeCosSin rather than the C library's, so a split places its children the
+// same on every platform.
+static b2CosSin RingDirection( int id, int c, int count )
+{
+	float turn = (float)( (uint32_t)id * 2654435769u >> 8 ) * ( 1.0f / 16777216.0f ) + (float)c / (float)count;
+	return b2ComputeCosSin( 2.0f * B2_PI * turn );
+}
+
 // The first half of the size pass: depths, the bodies that grade, and each particle's target and class. Reads the
 // particles, the grid and the bodies as the step's last substep leaves them, and changes nothing the step's reports
 // read, so the last substep runs it on the workers (b2fSizeTargets). With no context, on this thread, as when
@@ -1042,7 +1067,7 @@ static void SizeTargets( b2fFluid* f, b2SubStepContext* context, float elapsed, 
 		}
 	}
 
-	float memoryDecay = powf( 0.5f, elapsed / B2F_SPEED_MEMORY );
+	float memoryDecay = HalfPower( elapsed / B2F_SPEED_MEMORY );
 
 	// First the size each particle's depth asks for, and how near a body must come to make it finer: about the depth
 	// itself, so up to the liquid's reach. Particles that keep their sizes get a negative distance.
@@ -1365,8 +1390,8 @@ static void ExchangeMass( b2fFluid* f, float elapsed, bool settle, bool listed )
 		// The children's size, and the same on the solver's lattice, which the distances here go by
 		float child = f->size[i] / sqrtf( (float)children ), latticeChild = b2fLatticeSize( child );
 		int ring = children > 4 ? children - 1 : children;
-		float radius = latticeChild * B2F_SPLIT_SPACING * 0.5f / sinf( 3.14159265f / (float)ring );
-		float phase = 2.3999632f * (float)f->id[i];
+		float radius = latticeChild * B2F_SPLIT_SPACING * 0.5f / b2ComputeCosSin( B2_PI / (float)ring ).sine;
+		int parentId = f->id[i];
 		b2fCoord x = f->pos[i].x, y = f->pos[i].y;
 
 		// A child inside a shape reads as a deep collision and would kick the body, so stay whole until clear
@@ -1383,8 +1408,8 @@ static void ExchangeMass( b2fFluid* f, float elapsed, bool settle, bool listed )
 			const b2fBody* body = f->bodies.data + shape->bodyIndex;
 			for ( int c = 0; c < ring && clear; ++c )
 			{
-				float angle = phase + 6.2831853f * (float)c / (float)ring;
-				b2Pos point = { x + radius * cosf( angle ), y + radius * sinf( angle ) };
+				b2CosSin d = RingDirection( parentId, c, ring );
+				b2Pos point = { x + radius * d.cosine, y + radius * d.sine };
 				b2Vec2 local = b2InvRotateVector( body->motion.rotation, b2SubPos( point, body->origin ) );
 				float distance;
 				b2Vec2 normal;
@@ -1417,9 +1442,9 @@ static void ExchangeMass( b2fFluid* f, float elapsed, bool settle, bool listed )
 				}
 			}
 			bool centre = children > 4 && c == children - 1;
-			float angle = phase + 6.2831853f * (float)c / (float)ring;
-			f->pos[index].x = centre ? x : x + radius * cosf( angle );
-			f->pos[index].y = centre ? y : y + radius * sinf( angle );
+			b2CosSin d = RingDirection( parentId, c, ring );
+			f->pos[index].x = centre ? x : x + radius * d.cosine;
+			f->pos[index].y = centre ? y : y + radius * d.sine;
 			f->size[index] = child;
 		}
 	}
