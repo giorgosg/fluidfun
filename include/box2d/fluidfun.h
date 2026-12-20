@@ -359,6 +359,10 @@ B2_API int b2Fluid_GetLiquidCount( b2FluidId fluidId );
 /// at zero, so liquids keep apart; a value near their own cohesion lets them cling to each other.
 B2_API void b2Liquid_SetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB, float cohesion );
 
+/// Pull between particles of two liquids of one fluid, as b2Liquid_SetCohesionBetween last set it, in either order.
+/// A liquid with itself gives its own b2LiquidDef::cohesion. A new liquid starts at zero with every other.
+B2_API float b2Liquid_GetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB );
+
 /**@}*/
 
 /**
