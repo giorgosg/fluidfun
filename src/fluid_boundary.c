@@ -1904,7 +1904,10 @@ static float AreaShare( const b2fFluid* f, const b2fBody* body, b2Vec2 normal, f
 			float t = ( level - b2Dot( c, normal ) ) / b2Length( normal );
 			t = b2ClampFloat( t, -r, r );
 			whole += area;
-			below += area - ( r * r * acosf( t / r ) - t * sqrtf( r * r - t * t ) );
+			// The segment above is r^2 acos(t / r) - t sqrt(r^2 - t^2), with acos through b2Atan2 rather than the C
+			// library's acosf, which rounds differently from one platform to the next
+			float h = sqrtf( r * r - t * t );
+			below += area - ( r * r * b2Atan2( h, t ) - t * h );
 			continue;
 		}
 		if ( shape->type == b2_polygonShape )
