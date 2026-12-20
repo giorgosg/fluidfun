@@ -1960,7 +1960,10 @@ static int FluidInvalidDefs( void )
 	b2LiquidId oilId = b2CreateLiquid( fluidId, &presets[1] );
 	FLUID_REJECTS( b2Liquid_SetDef( waterId, badLiquid + 0 ) );
 	ENSURE( b2Liquid_GetDef( waterId ).density == water.density );
+	b2Liquid_SetCohesionBetween( waterId, oilId, 0.03f );
 	FLUID_REJECTS( b2Liquid_SetCohesionBetween( waterId, oilId, NAN ) );
+	ENSURE( b2Liquid_GetCohesionBetween( oilId, waterId ) == 0.03f );
+	ENSURE( b2Liquid_GetCohesionBetween( waterId, waterId ) == water.cohesion );
 	FLUID_REJECTS( b2Fluid_SetAdaptiveDepth( fluidId, -1.0f ) );
 	FLUID_REJECTS( b2Fluid_SetAdaptiveFullBox( fluidId, NAN ) );
 	FLUID_REJECTS( b2Fluid_SetMaxCapacity( fluidId, -1 ) );

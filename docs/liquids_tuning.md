@@ -102,7 +102,7 @@ Liquids with different densities sort themselves, the lighter on top, and do not
 through another, see [small drops](#limitations).
 
 `b2Liquid_SetCohesionBetween` lets two liquids pull on each other. It starts at 0. Near their own cohesion,
-nothing keeps them apart, and they mingle.
+nothing keeps them apart, and they mingle. `b2Liquid_GetCohesionBetween` reads it back.
 
 ## Time steps and stability {#stability}
 

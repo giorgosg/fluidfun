@@ -1083,6 +1083,19 @@ void b2Liquid_SetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB, float 
 	}
 }
 
+float b2Liquid_GetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB )
+{
+	b2fFluid *f, *other;
+	int a = b2fGetLiquid( liquidA, &f ), b = b2fGetLiquid( liquidB, &other );
+	B2_ASSERT( f == other );
+	if ( f != other )
+	{
+		return 0.0f;
+	}
+	// The table's diagonal is filled in only as the liquids update, so a liquid's own cohesion comes from its def
+	return a == b ? f->liquids[a].def.cohesion : f->cohesionBetween[a][b];
+}
+
 int b2Fluid_GetParticleCount( b2FluidId fluidId )
 {
 	b2fFluid* f = b2fGetFluid( fluidId );
