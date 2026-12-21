@@ -2385,6 +2385,33 @@ static int FluidInvalidDefs( void )
 	ENSURE( b2Fluid_GetAdaptiveFullBox( fluidId ) == def.adaptiveFullBox );
 	ENSURE( b2Fluid_GetMaxCapacity( fluidId ) == def.maxCapacity );
 
+	// Shapes to fill, each bad in one way, for the spawns and their previews alike
+	b2Pos corner = { 1.0f, 1.0f }, origin = { 0.0f, 0.0f }, badPos = { 0.0f, NAN };
+	b2Vec2 still = b2Vec2_zero, badSpeed = { INFINITY, 0.0f };
+	b2Polygon square = b2MakeSquare( 0.5f ), badSquares[4] = { square, square, square, square };
+	badSquares[0].count = 0;
+	badSquares[1].count = B2_MAX_POLYGON_VERTICES + 1;
+	badSquares[2].radius = -0.1f;
+	badSquares[3].vertices[2].x = NAN;
+	FLUID_REJECTS( b2Liquid_SpawnBox( waterId, corner, origin, still ) );
+	FLUID_REJECTS( b2Liquid_SpawnBox( waterId, origin, badPos, still ) );
+	FLUID_REJECTS( b2Liquid_SpawnBox( waterId, origin, corner, badSpeed ) );
+	FLUID_REJECTS( b2Liquid_PreviewBox( waterId, corner, origin, NULL, 0 ) );
+	for ( int k = 0; k < 3; ++k )
+	{
+		FLUID_REJECTS( b2Liquid_SpawnCircle( waterId, origin, bad[k], still ) );
+		FLUID_REJECTS( b2Liquid_SpawnCapsule( waterId, origin, corner, bad[k], still ) );
+		FLUID_REJECTS( b2Liquid_PreviewCircle( waterId, origin, bad[k], NULL, 0 ) );
+		FLUID_REJECTS( b2Liquid_PreviewCapsule( waterId, origin, corner, bad[k], NULL, 0 ) );
+	}
+	for ( int k = 0; k < 4; ++k )
+	{
+		FLUID_REJECTS( b2Liquid_SpawnPolygon( waterId, origin, b2Rot_identity, badSquares + k, still ) );
+		FLUID_REJECTS( b2Liquid_PreviewPolygon( waterId, origin, b2Rot_identity, badSquares + k, NULL, 0 ) );
+	}
+	FLUID_REJECTS( b2Liquid_SpawnPolygon( waterId, origin, ( b2Rot ){ 0.0f, 0.0f }, &square, still ) );
+	ENSURE( b2Fluid_GetParticleCount( fluidId ) == 0 );
+
 	// Particles with one bad value among them add none, and neither do sizes the liquid cannot have
 	b2Pos points[2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f } }, badPoints[2] = { { 0.0f, 0.0f }, { 0.0f, NAN } };
 	float badFloats[2] = { 0.0f, INFINITY }, spacing = def.particleSpacing;

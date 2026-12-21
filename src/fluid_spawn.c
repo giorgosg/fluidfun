@@ -103,7 +103,8 @@ static bool InsideSpawnShape( const b2fSpawnShape* s, b2Vec2 p )
 	}                                                                                                                          \
 	while ( 0 )
 
-// New liquid wakes what is asleep within the coarsest reach of where it goes; the new particles themselves start awake
+// New liquid wakes what is asleep within the coarsest reach of where it goes; the new particles themselves start awake.
+// A spawn or emitter that adds none, as into a full fluid, wakes nothing.
 static void WakeAround( b2fFluid* f, b2Pos center, float halfWidth, float halfHeight )
 {
 	float w = halfWidth + 2.0f * f->maxRadius, h = halfHeight + 2.0f * f->maxRadius;
@@ -197,11 +198,6 @@ static int WalkLattice( b2LiquidId liquidId, const b2fSpawnShape* s, const b2Vec
 
 	float spacing = SpawnSpacing( f, liquid ), rowSpacing = 0.8660254f * spacing;
 	int rows = (int)( s->halfHeight / rowSpacing ) + 1, columns = (int)( s->halfWidth / spacing ) + 1;
-	if ( velocity != NULL )
-	{
-		CoarsenFromHere( f, liquid );
-	}
-
 	// Points inside a solid shape, or within half a particleSpacing of one, are left out, as the liquid would push
 	// particles there out at once. Liquid already there is not looked at.
 	b2fSpawnLattice lattice = {
@@ -243,6 +239,10 @@ static int WalkLattice( b2LiquidId liquidId, const b2fSpawnShape* s, const b2Vec
 			b2Pos world = b2OffsetPos( s->center, p );
 			if ( velocity != NULL )
 			{
+				if ( count == 0 )
+				{
+					CoarsenFromHere( f, liquid );
+				}
 				AddParticle( f, liquid, world.x, world.y, f->def.particleSpacing, *velocity );
 			}
 			else if ( count < capacity )
@@ -252,7 +252,7 @@ static int WalkLattice( b2LiquidId liquidId, const b2fSpawnShape* s, const b2Vec
 			count += 1;
 		}
 	}
-	if ( velocity != NULL && ( count > 0 || full ) )
+	if ( velocity != NULL && count > 0 )
 	{
 		WakeAround( f, s->center, s->halfWidth, s->halfHeight );
 	}
@@ -268,6 +268,41 @@ static int SpawnLattice( b2LiquidId liquidId, const b2fSpawnShape* s, b2Vec2 vel
 static int PreviewLattice( b2LiquidId liquidId, const b2fSpawnShape* s, b2Pos* positionArray, int capacity )
 {
 	return WalkLattice( liquidId, s, NULL, positionArray, positionArray != NULL ? capacity : 0 );
+}
+
+// What the spawns and previews take: finite places, and sizes under B2_HUGE, which also keeps NaN out
+static bool IsSpawnBox( b2Pos lower, b2Pos upper )
+{
+	float width = (float)( upper.x - lower.x ), height = (float)( upper.y - lower.y );
+	return b2IsValidPos( lower ) && b2IsValidPos( upper ) && 0.0f < width && width < B2_HUGE && 0.0f < height && height < B2_HUGE;
+}
+
+static bool IsSpawnRadius( float radius )
+{
+	return 0.0f <= radius && radius < B2_HUGE;
+}
+
+static bool IsSpawnCapsule( b2Pos center1, b2Pos center2, float radius )
+{
+	return b2IsValidPos( center1 ) && b2IsValidPos( center2 ) && b2Length( b2SubPos( center2, center1 ) ) < B2_HUGE &&
+		   IsSpawnRadius( radius );
+}
+
+static bool IsSpawnPolygon( b2Pos origin, b2Rot rotation, const b2Polygon* polygon )
+{
+	if ( b2IsValidPos( origin ) == false || b2IsValidRot( rotation ) == false || polygon->count < 1 ||
+		 polygon->count > B2_MAX_POLYGON_VERTICES || IsSpawnRadius( polygon->radius ) == false )
+	{
+		return false;
+	}
+	for ( int i = 0; i < polygon->count; ++i )
+	{
+		if ( ( b2Length( polygon->vertices[i] ) < B2_HUGE ) == false )
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 static b2fSpawnShape SpawnBoxShape( b2Pos lower, b2Pos upper )
@@ -320,6 +355,8 @@ static b2fSpawnShape SpawnPolygonShape( b2Pos origin, b2Rot rotation, const b2Po
 
 int b2Liquid_SpawnBox( b2LiquidId liquidId, b2Pos lower, b2Pos upper, b2Vec2 velocity )
 {
+	B2_CHECK_INPUT_RETURN( IsSpawnBox( lower, upper ), 0 );
+	B2_CHECK_INPUT_RETURN( b2IsValidVec2( velocity ), 0 );
 	b2fSpawnShape s = SpawnBoxShape( lower, upper );
 	int added = SpawnLattice( liquidId, &s, velocity );
 	B2_REC_SPAWN( liquidId, LiquidSpawnBox, added, liquidId, lower, upper, velocity );
@@ -328,6 +365,8 @@ int b2Liquid_SpawnBox( b2LiquidId liquidId, b2Pos lower, b2Pos upper, b2Vec2 vel
 
 int b2Liquid_SpawnCircle( b2LiquidId liquidId, b2Pos center, float radius, b2Vec2 velocity )
 {
+	B2_CHECK_INPUT_RETURN( b2IsValidPos( center ) && IsSpawnRadius( radius ), 0 );
+	B2_CHECK_INPUT_RETURN( b2IsValidVec2( velocity ), 0 );
 	b2fSpawnShape s = SpawnCircleShape( center, radius );
 	int added = SpawnLattice( liquidId, &s, velocity );
 	B2_REC_SPAWN( liquidId, LiquidSpawnCircle, added, liquidId, center, radius, velocity );
@@ -336,6 +375,8 @@ int b2Liquid_SpawnCircle( b2LiquidId liquidId, b2Pos center, float radius, b2Vec
 
 int b2Liquid_SpawnCapsule( b2LiquidId liquidId, b2Pos center1, b2Pos center2, float radius, b2Vec2 velocity )
 {
+	B2_CHECK_INPUT_RETURN( IsSpawnCapsule( center1, center2, radius ), 0 );
+	B2_CHECK_INPUT_RETURN( b2IsValidVec2( velocity ), 0 );
 	b2fSpawnShape s = SpawnCapsuleShape( center1, center2, radius );
 	int added = SpawnLattice( liquidId, &s, velocity );
 	B2_REC_SPAWN( liquidId, LiquidSpawnCapsule, added, liquidId, center1, center2, radius, velocity );
@@ -344,6 +385,8 @@ int b2Liquid_SpawnCapsule( b2LiquidId liquidId, b2Pos center1, b2Pos center2, fl
 
 int b2Liquid_SpawnPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, const b2Polygon* polygon, b2Vec2 velocity )
 {
+	B2_CHECK_INPUT_RETURN( IsSpawnPolygon( origin, rotation, polygon ), 0 );
+	B2_CHECK_INPUT_RETURN( b2IsValidVec2( velocity ), 0 );
 	b2fSpawnShape s = SpawnPolygonShape( origin, rotation, polygon );
 	int added = SpawnLattice( liquidId, &s, velocity );
 	B2_REC_SPAWN( liquidId, LiquidSpawnPolygon, added, liquidId, origin, rotation, *polygon, velocity );
@@ -352,12 +395,14 @@ int b2Liquid_SpawnPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, co
 
 int b2Liquid_PreviewBox( b2LiquidId liquidId, b2Pos lower, b2Pos upper, b2Pos* positionArray, int capacity )
 {
+	B2_CHECK_INPUT_RETURN( IsSpawnBox( lower, upper ), 0 );
 	b2fSpawnShape s = SpawnBoxShape( lower, upper );
 	return PreviewLattice( liquidId, &s, positionArray, capacity );
 }
 
 int b2Liquid_PreviewCircle( b2LiquidId liquidId, b2Pos center, float radius, b2Pos* positionArray, int capacity )
 {
+	B2_CHECK_INPUT_RETURN( b2IsValidPos( center ) && IsSpawnRadius( radius ), 0 );
 	b2fSpawnShape s = SpawnCircleShape( center, radius );
 	return PreviewLattice( liquidId, &s, positionArray, capacity );
 }
@@ -365,6 +410,7 @@ int b2Liquid_PreviewCircle( b2LiquidId liquidId, b2Pos center, float radius, b2P
 int b2Liquid_PreviewCapsule( b2LiquidId liquidId, b2Pos center1, b2Pos center2, float radius, b2Pos* positionArray,
 							 int capacity )
 {
+	B2_CHECK_INPUT_RETURN( IsSpawnCapsule( center1, center2, radius ), 0 );
 	b2fSpawnShape s = SpawnCapsuleShape( center1, center2, radius );
 	return PreviewLattice( liquidId, &s, positionArray, capacity );
 }
@@ -372,6 +418,7 @@ int b2Liquid_PreviewCapsule( b2LiquidId liquidId, b2Pos center1, b2Pos center2, 
 int b2Liquid_PreviewPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, const b2Polygon* polygon,
 							 b2Pos* positionArray, int capacity )
 {
+	B2_CHECK_INPUT_RETURN( IsSpawnPolygon( origin, rotation, polygon ), 0 );
 	b2fSpawnShape s = SpawnPolygonShape( origin, rotation, polygon );
 	return PreviewLattice( liquidId, &s, positionArray, capacity );
 }
@@ -913,8 +960,6 @@ void b2fStepEmitters( b2fFluid* f, float timeStep )
 			// Of an odd number of places left out, the spare one changes ends with the shift
 			int first = ( count - filled + ( emitter->rows & 1 ) ) / 2, added = 0;
 			emitter->rows += 1;
-			b2Pos middle = b2OffsetPos( point1, b2MulAdd( ahead, 0.5f, mouth ) );
-			WakeAround( f, middle, 0.5f * b2AbsFloat( mouth.x ), 0.5f * b2AbsFloat( mouth.y ) );
 			for ( int k = first; k < first + filled; ++k )
 			{
 				b2Pos p = b2OffsetPos( point1, b2MulAdd( ahead, ( (float)k + shift ) * step, mouth ) );
@@ -926,6 +971,11 @@ void b2fStepEmitters( b2fFluid* f, float timeStep )
 					break;
 				}
 				added += 1;
+			}
+			if ( added > 0 )
+			{
+				b2Pos middle = b2OffsetPos( point1, b2MulAdd( ahead, 0.5f, mouth ) );
+				WakeAround( f, middle, 0.5f * b2AbsFloat( mouth.x ), 0.5f * b2AbsFloat( mouth.y ) );
 			}
 			emitter->def.area -= (float)added * particleArea;
 		}
