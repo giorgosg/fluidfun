@@ -595,21 +595,12 @@ static void EndEmitter( b2fFluid* f, b2fEmitter* emitter )
 	}
 }
 
+// An emitter whose body is gone counts as gone at once, but is only ended, which frees its slot, by the next
+// b2CreateEmitter or step. A query must not end it: a replay has no record of queries, and would put the next emitter
+// in another slot. Box2D keeps no list of what refers to a body, and a generation check costs nothing.
 static bool IsBodyGone( const b2fEmitter* emitter )
 {
 	return B2_IS_NON_NULL( emitter->def.bodyId ) && b2Body_IsValid( emitter->def.bodyId ) == false;
-}
-
-// An emitter learns that its body is gone the next time anything looks at it, before a step or through its id. Box2D
-// keeps no list of what refers to a body, and a generation check costs nothing.
-static bool EndIfBodyGone( b2fFluid* f, b2fEmitter* emitter )
-{
-	if ( IsBodyGone( emitter ) )
-	{
-		EndEmitter( f, emitter );
-		return true;
-	}
-	return false;
 }
 
 static b2fEmitter* FindEmitter( b2EmitterId emitterId, b2fFluid** fluid )
@@ -628,7 +619,7 @@ static b2fEmitter* FindEmitter( b2EmitterId emitterId, b2fFluid** fluid )
 	}
 
 	b2fEmitter* emitter = f->emitters + index;
-	if ( emitter->alive == false || emitterId.generation != emitter->generation || EndIfBodyGone( f, emitter ) )
+	if ( emitter->alive == false || emitterId.generation != emitter->generation || IsBodyGone( emitter ) )
 	{
 		return NULL;
 	}
@@ -660,7 +651,7 @@ b2EmitterId b2CreateEmitter( b2LiquidId liquidId, const b2EmitterDef* def )
 	}
 
 	int index = 0;
-	while ( index < f->emitterCount && f->emitters[index].alive )
+	while ( index < f->emitterCount && f->emitters[index].alive && IsBodyGone( f->emitters + index ) == false )
 	{
 		index += 1;
 	}
@@ -722,8 +713,6 @@ b2LiquidId b2Emitter_GetLiquid( b2EmitterId emitterId )
 	return emitter != NULL ? b2fMakeLiquidId( f, emitter->liquid ) : b2_nullLiquidId;
 }
 
-// Counting and listing pass over an emitter whose body is gone but do not end it. Ending it frees its slot for the next
-// emitter made, and a replay, which has no record of the query, would put that one in another slot.
 int b2Fluid_GetEmitterCount( b2FluidId fluidId )
 {
 	const b2fFluid* f = b2fGetFluid( fluidId );
@@ -779,8 +768,13 @@ void b2fStepEmitters( b2fFluid* f, float timeStep )
 	for ( int e = 0; e < f->emitterCount; ++e )
 	{
 		b2fEmitter* emitter = f->emitters + e;
-		if ( emitter->alive == false || EndIfBodyGone( f, emitter ) )
+		if ( emitter->alive == false )
 		{
+			continue;
+		}
+		if ( IsBodyGone( emitter ) )
+		{
+			EndEmitter( f, emitter );
 			continue;
 		}
 

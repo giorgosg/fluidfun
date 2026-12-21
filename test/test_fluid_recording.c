@@ -192,6 +192,20 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		given.springCount = 1;
 		b2Liquid_SpawnParticles( s->jelly, &given );
 	}
+	if ( frame == 14 )
+	{
+		// Asking about an emitter whose body went is not recorded, so the slot the next one takes must not hang on it
+		b2BodyDef armDef = b2DefaultBodyDef();
+		b2EmitterDef hose = b2DefaultEmitterDef();
+		hose.bodyId = b2CreateBody( worldId, &armDef );
+		b2EmitterId gone = b2CreateEmitter( s->water, &hose );
+		b2DestroyBody( hose.bodyId );
+		if ( b2Emitter_IsValid( gone ) == false )
+		{
+			hose.bodyId = b2_nullBodyId;
+			b2DestroyEmitter( b2CreateEmitter( s->water, &hose ) );
+		}
+	}
 	if ( frame == SNAPSHOT_FRAME )
 	{
 		b2Liquid_SpawnCapsule( s->water, ( b2Pos ){ -1.2f, 0.8f }, ( b2Pos ){ -0.8f, 0.9f }, 0.1f, b2Vec2_zero );

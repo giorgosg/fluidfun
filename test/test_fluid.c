@@ -2560,8 +2560,12 @@ static int FluidEmitterOnBody( void )
 	ENSURE( b2Fluid_GetEmitterCount( fluidId ) == 1 );
 	ENSURE( b2Fluid_GetEmitters( fluidId, listed, 2 ) == 1 );
 	ENSURE( B2_ID_EQUALS( listed[0], closedId ) && B2_IS_NULL( listed[1] ) );
-	ENSURE( b2World_GetStateHash( worldId ) == hash );
 	ENSURE( b2Emitter_IsValid( emitterId ) == false );
+	ENSURE( b2World_GetStateHash( worldId ) == hash );
+	// Its place is free for the next one at once, so a fluid with every place taken can go on
+	b2EmitterId nextId = b2CreateEmitter( oilId, &closedDef );
+	ENSURE( nextId.index1 == emitterId.index1 && b2Emitter_IsValid( nextId ) && b2Emitter_IsValid( emitterId ) == false );
+	b2DestroyEmitter( nextId );
 	int count = b2Fluid_GetParticleCount( fluidId );
 	b2World_Step( worldId, 1.0f / 60.0f, 4 );
 	ENSURE( b2Fluid_GetParticleCount( fluidId ) == count );
