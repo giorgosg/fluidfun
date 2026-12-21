@@ -611,6 +611,7 @@ typedef struct b2FluidAmount
 /// owed += rate * timeStep;
 /// owed -= b2Fluid_Remove( fluidId, liquidId, region, owed ).area;
 /// @endcode
+/// Liquid near what went wakes. A call that takes nothing wakes none, so an idle pump or drain lets its liquid sleep.
 /// Call between steps.
 B2_API b2FluidAmount b2Fluid_Remove( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRegion region, float maxArea );
 

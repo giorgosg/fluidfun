@@ -129,7 +129,8 @@ What the library does to save time, and how to help it:
 - **Adaptive sizes.** Particles are fine at the surface and around shapes, and grow with depth. Deep, wide
   pools gain the most. Small containers are nearly all surface and gain little.
 - **Sleep.** Still liquid falls asleep and costs almost nothing until something disturbs it. Emitters,
-  drains and fans that you leave running keep the liquid near them awake.
+  drains and fans that you leave running keep the liquid near them awake. A drain
+  or pump that takes nothing does not.
 - **Workers.** Set `b2WorldDef::workerCount`. Scenes of a few thousand particles gain up to about 6 workers.
 - **Compiler optimization.** Build the library in Release. A debug build is many times slower.
 
