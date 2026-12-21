@@ -848,19 +848,27 @@ typedef struct b2FluidBodyEndEvent
 	b2BodyId bodyId;
 } b2FluidBodyEndEvent;
 
-/// A sensor shape went from holding no liquid to holding some in the last step
+/// A sensor shape went from holding none of a liquid to holding some in the last step. Each liquid begins and ends by
+/// itself, as each visitor of a Box2D sensor does, so oil reaching a sensor with water in it begins too. A body begins
+/// once, with the liquid it is mostly in (b2FluidBodyBeginEvent).
 typedef struct b2FluidSensorBeginEvent
 {
-	/// The sensor shape that holds liquid now
+	/// The sensor shape that holds the liquid now
 	b2ShapeId sensorShapeId;
+	/// The liquid that reached it
+	b2LiquidId liquidId;
 } b2FluidSensorBeginEvent;
 
-/// A sensor shape that held liquid holds none after the last step, or it was destroyed since the step before.
-/// @warning the shape may have been destroyed, so confirm it with b2Shape_IsValid
+/// A sensor shape that held a liquid holds none of it after the last step. Destroying the sensor or the liquid, or
+/// changing a filter so that the sensor no longer counts the liquid, ends it at the next step.
+/// @warning the shape and the liquid may have been destroyed, so confirm them with b2Shape_IsValid and
+/// b2Liquid_IsValid
 typedef struct b2FluidSensorEndEvent
 {
-	/// The sensor shape that holds none now. It may have been destroyed.
+	/// The sensor shape that holds none of the liquid now. It may have been destroyed.
 	b2ShapeId sensorShapeId;
+	/// The liquid that left it. It may have been destroyed.
+	b2LiquidId liquidId;
 } b2FluidSensorEndEvent;
 
 /// What changed in the last step, as Box2D gives sensor and contact events: arrays with counts, which belong to the
@@ -868,17 +876,20 @@ typedef struct b2FluidSensorEndEvent
 ///
 /// Sensors count liquid in every sensor shape near the liquid, by whether each particle's centre is inside the
 /// shape's outline, once a step after the substeps. A sensor counts only the liquids it would collide with were it not
-/// a sensor, by b2LiquidDef::categoryBits and maskBits and the sensor shape's filter. Sensor shapes made from segments hold nothing. Sensors have no
-/// delay, unlike bodies: a sensor that one drop passes through begins and ends with it.
+/// a sensor, by b2LiquidDef::categoryBits and maskBits and the sensor shape's filter. Sensor shapes made from segments
+/// hold nothing. A sensor that one drop passes through begins and ends with it.
+///
+/// Sensor events come in the order of their sensors' b2ShapeId::index1, and those of one sensor in the order of their
+/// liquids' b2LiquidId::index1, at any worker count.
 typedef struct b2FluidEvents
 {
 	/// Bodies that liquid came within reach of
 	b2FluidBodyBeginEvent* bodyBeginEvents;
 	/// Bodies that no liquid is within reach of any more
 	b2FluidBodyEndEvent* bodyEndEvents;
-	/// Sensor shapes that liquid reached
+	/// Sensor shapes that a liquid reached, one for each sensor and liquid
 	b2FluidSensorBeginEvent* sensorBeginEvents;
-	/// Sensor shapes that liquid left
+	/// Sensor shapes that a liquid left, one for each sensor and liquid
 	b2FluidSensorEndEvent* sensorEndEvents;
 	/// How many bodyBeginEvents there are
 	int bodyBeginCount;
@@ -893,15 +904,20 @@ typedef struct b2FluidEvents
 /// What began and ended in the last step
 B2_API b2FluidEvents b2Fluid_GetEvents( b2FluidId fluidId );
 
-/// How much liquid a sensor shape held after the last step, as the area it fills at rest, in length units squared:
-/// a particle of size s, as b2FluidParticles::sizes gives it, fills 0.866 s^2. Zero for a shape that is not a sensor
-/// or is far from the liquid. Liquid does not stand exactly at its rest packing, so a sensor under liquid reads near
-/// its own area but not on it. Averaged over a second, with particles 0.08 apart: a band 9.6 by 0.5 in a pool 3 m deep
-/// read 0.93 of its area from just under the surface to 2 m down, and 1.06 along the floor, where the particles are
-/// finest; with uniform sizes (b2LiquidTuning::adaptiveRatio 1) it read 0.98 just under the surface and 1.23 at 2 m, as
-/// depth squeezes the liquid. A box 1 by 0.3 read 0.79 to 1.24, holding a few coarse particles, and a box 0.8 by 0.3
-/// in a pool 0.8 m deep 1.07 to 1.11. Particles crossing its edges make it vary from step to step.
-B2_API float b2Fluid_GetSensorArea( b2FluidId fluidId, b2ShapeId sensorShapeId );
+/// How much of one liquid, or of every liquid if liquidId is null, a sensor shape held after the last step, as the area
+/// it fills at rest, in length units squared: a particle of size s, as b2FluidParticles::sizes gives it, fills
+/// 0.866 s^2. Zero for a shape that is not a sensor or is far from the liquid, and for a liquid that is not in it. The step
+/// has counted it already, so asking costs no loop over the particles. What changes between steps shows after the next
+/// one: until then a liquid made since reads zero, and the amount for every liquid still has in it what was removed
+/// since, a destroyed liquid's too.
+///
+/// Liquid does not stand exactly at its rest packing, so a sensor under liquid reads near its own area but not on it.
+/// Averaged over a second, with particles 0.08 apart: a band 9.6 by 0.5 in a pool 3 m deep read 0.93 of its area from
+/// just under the surface to 2 m down, and 1.06 along the floor, where the particles are finest; with uniform sizes
+/// (b2LiquidTuning::adaptiveRatio 1) it read 0.98 just under the surface and 1.23 at 2 m, as depth squeezes the liquid.
+/// A box 1 by 0.3 read 0.79 to 1.24, holding a few coarse particles, and a box 0.8 by 0.3 in a pool 0.8 m deep 1.07 to
+/// 1.11. Particles crossing its edges make it vary from step to step.
+B2_API float b2Fluid_GetSensorArea( b2FluidId fluidId, b2ShapeId sensorShapeId, b2LiquidId liquidId );
 
 /**@}*/
 

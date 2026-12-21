@@ -244,16 +244,16 @@ void b2fGatherSensor( b2fFluid* f, b2ShapeId shapeId, uint32_t liquids )
 		}
 	}
 
-	b2Array_Push( f->sensors, ( (b2fSensor){ shapeId, 0.0f, true, liquids } ) );
+	b2Array_Push( f->sensors, ( (b2fSensor){ .id = shapeId, .gathered = true, .liquids = liquids } ) );
 }
 
-// A sensor's outline, and the area of liquid in it
+// A sensor's outline, and the area of each liquid in it
 typedef struct b2fSensorShape
 {
 	b2fOutline outline;
-	double area;
 	int sensor;
 	uint32_t liquids;
+	double area[B2F_MAX_LIQUIDS];
 } b2fSensorShape;
 
 static void GrowBounds( b2fOutline* s, b2WorldTransform t, b2Vec2 local, float radius )
@@ -417,23 +417,12 @@ bool b2fInsideShape( const b2fOutline* s, b2Pos p )
 										: b2PointInPolygon( &s->polygon, local );
 }
 
-// The area at rest of the liquid whose particles are inside each sensor near it. A particle is in a sensor when its
-// centre is inside the sensor's outline, tested only for particles inside its bounds, and its liquid collides with the
-// sensor by their filters.
-static void MeasureSensors( b2fFluid* f )
+// Adds up the area at rest of each liquid whose particles are inside each sensor near it, and returns how many sensors
+// it wrote to shapes, in the order the sensors are listed. A particle is in a sensor when its centre is inside the
+// sensor's outline, tested only for particles inside its bounds, and its liquid collides with the sensor by their
+// filters.
+static int MeasureSensors( b2fFluid* f, b2fSensorShape* shapes )
 {
-	int count = 0;
-	for ( int i = 0; i < f->sensors.count; ++i )
-	{
-		f->sensors.data[i].area = 0.0f;
-		count += f->sensors.data[i].gathered ? 1 : 0;
-	}
-	if ( count == 0 || f->count == 0 )
-	{
-		return;
-	}
-
-	b2fSensorShape* shapes = b2StackAlloc( &f->world->stack, count * (int)sizeof( b2fSensorShape ), "sensor shapes" );
 	int shapeCount = 0;
 	b2fCoord minX = FLT_MAX, minY = FLT_MAX, maxX = -FLT_MAX, maxY = -FLT_MAX;
 	for ( int i = 0; i < f->sensors.count; ++i )
@@ -457,6 +446,11 @@ static void MeasureSensors( b2fFluid* f )
 		shapeCount += 1;
 	}
 
+	if ( shapeCount == 0 )
+	{
+		return 0;
+	}
+
 	for ( int i = 0; i < f->count; ++i )
 	{
 		b2Pos p = f->pos[i];
@@ -470,62 +464,75 @@ static void MeasureSensors( b2fFluid* f )
 			b2fSensorShape* s = shapes + k;
 			if ( ( s->liquids >> f->liquid[i] & 1u ) != 0 && b2fInsideOutline( &s->outline, p ) )
 			{
-				s->area += b2fRestArea( f->size[i] );
+				s->area[f->liquid[i]] += b2fRestArea( f->size[i] );
 			}
 		}
 	}
-
-	for ( int k = 0; k < shapeCount; ++k )
-	{
-		f->sensors.data[shapes[k].sensor].area = (float)shapes[k].area;
-	}
-	b2StackFree( &f->world->stack, shapes );
+	return shapeCount;
 }
 
+// By shape index. A destroyed sensor can be listed next to the one that took its index, and goes first.
+static int CompareSensors( const void* a, const void* b )
+{
+	const b2fSensor *p = a, *q = b;
+	if ( p->id.index1 != q->id.index1 )
+	{
+		return p->id.index1 < q->id.index1 ? -1 : 1;
+	}
+	return ( p->gathered ? 1 : 0 ) - ( q->gathered ? 1 : 0 );
+}
+
+// Compares what each sensor holds of each liquid with what it held after the last step. A sensor that was destroyed, or
+// has no liquid near it, was not gathered and holds nothing.
 static void UpdateSensors( b2fFluid* f )
 {
-	// A destroyed sensor that held liquid ends now. What is left held liquid last step or is near it now.
-	bool* held = b2StackAlloc( &f->world->stack, f->sensors.count * (int)sizeof( bool ), "sensors held" );
-	for ( int i = 0; i < f->sensors.count; )
-	{
-		b2fSensor* sensor = f->sensors.data + i;
-		if ( b2Shape_IsValid( sensor->id ) == false )
-		{
-			if ( sensor->area > 0.0f )
-			{
-				b2Array_Push( f->sensorEndEvents, ( (b2FluidSensorEndEvent){ sensor->id } ) );
-			}
-			b2Array_RemoveSwap( f->sensors, i );
-			continue;
-		}
-		held[i] = sensor->area > 0.0f;
-		i += 1;
-	}
+	// The gather finds them in the order of Box2D's trees. By index, the events have an order the caller can rely on.
+	qsort( f->sensors.data, (size_t)f->sensors.count, sizeof( b2fSensor ), CompareSensors );
 
-	MeasureSensors( f );
+	b2fSensorShape* shapes = b2StackAlloc( &f->world->stack, f->sensors.count * (int)sizeof( b2fSensorShape ), "sensor shapes" );
+	int shapeCount = MeasureSensors( f, shapes );
 
-	// Begin and end in the order the sensors are listed, then keep only those holding liquid; the next step's gather
-	// adds the others near it again
-	int kept = 0;
+	// Keep only the sensors that hold liquid; the next step's gather adds the others near it again
+	int kept = 0, next = 0;
 	for ( int i = 0; i < f->sensors.count; ++i )
 	{
 		b2fSensor sensor = f->sensors.data[i];
-		bool holds = sensor.area > 0.0f;
-		if ( holds && held[i] == false )
+		const b2fSensorShape* shape = NULL;
+		if ( next < shapeCount && shapes[next].sensor == i )
 		{
-			b2Array_Push( f->sensorBeginEvents, ( (b2FluidSensorBeginEvent){ sensor.id } ) );
+			shape = shapes + next;
+			next += 1;
 		}
-		else if ( holds == false && held[i] )
+
+		bool holdsAny = false;
+		for ( int l = 0; l < B2F_MAX_LIQUIDS; ++l )
 		{
-			b2Array_Push( f->sensorEndEvents, ( (b2FluidSensorEndEvent){ sensor.id } ) );
+			float area = shape != NULL ? (float)shape->area[l] : 0.0f;
+			uint16_t generation = f->liquids[l].generation;
+			bool held = sensor.area[l] > 0.0f, holds = area > 0.0f;
+			// Another liquid in the slot is another liquid: the one that was there ends and the new one begins
+			bool same = sensor.generation[l] == generation;
+			if ( held && ( holds == false || same == false ) )
+			{
+				b2LiquidId liquidId = { l + 1, f->world->worldId, sensor.generation[l] };
+				b2Array_Push( f->sensorEndEvents, ( (b2FluidSensorEndEvent){ sensor.id, liquidId } ) );
+			}
+			if ( holds && ( held == false || same == false ) )
+			{
+				b2Array_Push( f->sensorBeginEvents, ( (b2FluidSensorBeginEvent){ sensor.id, b2fMakeLiquidId( f, l ) } ) );
+			}
+			sensor.area[l] = area;
+			sensor.generation[l] = holds ? generation : 0;
+			holdsAny = holdsAny || holds;
 		}
-		if ( holds )
+
+		if ( holdsAny )
 		{
 			f->sensors.data[kept++] = sensor;
 		}
 	}
 	f->sensors.count = kept;
-	b2StackFree( &f->world->stack, held );
+	b2StackFree( &f->world->stack, shapes );
 }
 
 void b2fFinishStep( b2fFluid* f )
@@ -586,15 +593,30 @@ b2FluidEvents b2Fluid_GetEvents( b2FluidId fluidId )
 	};
 }
 
-float b2Fluid_GetSensorArea( b2FluidId fluidId, b2ShapeId sensorShapeId )
+float b2Fluid_GetSensorArea( b2FluidId fluidId, b2ShapeId sensorShapeId, b2LiquidId liquidId )
 {
 	b2fFluid* f = b2fGetFluid( fluidId );
+	int liquid = b2fPickLiquid( f, liquidId );
 	for ( int i = 0; i < f->sensors.count; ++i )
 	{
-		if ( B2_ID_EQUALS( f->sensors.data[i].id, sensorShapeId ) )
+		const b2fSensor* sensor = f->sensors.data + i;
+		if ( B2_ID_EQUALS( sensor->id, sensorShapeId ) == false )
 		{
-			return f->sensors.data[i].area;
+			continue;
 		}
+
+		if ( liquid >= 0 )
+		{
+			// What the sensor held of an earlier liquid in the slot is not this one's
+			return sensor->generation[liquid] == liquidId.generation ? sensor->area[liquid] : 0.0f;
+		}
+
+		double area = 0.0;
+		for ( int l = 0; l < B2F_MAX_LIQUIDS; ++l )
+		{
+			area += sensor->area[l];
+		}
+		return (float)area;
 	}
 	return 0.0f;
 }

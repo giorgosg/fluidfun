@@ -545,10 +545,13 @@ b2DeclareArray( b2fBodyRecord );
 typedef struct b2fSensor
 {
 	b2ShapeId id;
-	float area;
 	bool gathered;
 	// A bit for each liquid the sensor counts, by index, from the filters when last gathered
 	uint32_t liquids;
+	// The area of each liquid it held after the last step, by index, zero for one it did not hold, and the generation of
+	// the liquid that was in the slot then, since the slot may have gone to another liquid by the next step
+	float area[B2F_MAX_LIQUIDS];
+	uint16_t generation[B2F_MAX_LIQUIDS];
 } b2fSensor;
 
 b2DeclareArray( b2fSensor );

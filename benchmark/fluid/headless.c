@@ -1041,11 +1041,14 @@ int main( int argc, char** argv )
 				}
 				for ( int e = 0; e < events.sensorBeginCount; ++e )
 				{
-					printf( "EVENT %.2f sensor %d begins\n", (double)( i + 1 ) / 60.0, events.sensorBeginEvents[e].sensorShapeId.index1 );
+					printf( "EVENT %.2f sensor %d begins to hold liquid %d\n", (double)( i + 1 ) / 60.0,
+							events.sensorBeginEvents[e].sensorShapeId.index1, b2Liquid_GetIndex( events.sensorBeginEvents[e].liquidId ) );
 				}
 				for ( int e = 0; e < events.sensorEndCount; ++e )
 				{
-					printf( "EVENT %.2f sensor %d ends\n", (double)( i + 1 ) / 60.0, events.sensorEndEvents[e].sensorShapeId.index1 );
+					// The liquid may be gone, so its number comes from the id itself
+					printf( "EVENT %.2f sensor %d ends holding liquid %d\n", (double)( i + 1 ) / 60.0,
+							events.sensorEndEvents[e].sensorShapeId.index1, events.sensorEndEvents[e].liquidId.index1 - 1 );
 				}
 			}
 

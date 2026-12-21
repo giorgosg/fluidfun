@@ -383,6 +383,7 @@ static int FluidState( void )
 		for ( int i = 0; i < events.sensorBeginCount; ++i )
 		{
 			ENSURE( B2_ID_EQUALS( events.sensorBeginEvents[i].sensorShapeId, sensorId ) );
+			ENSURE( B2_ID_EQUALS( events.sensorBeginEvents[i].liquidId, waterId ) );
 			sensorBegins += 1;
 		}
 		sensorEnds += events.sensorEndCount;
@@ -400,7 +401,7 @@ static int FluidState( void )
 			b2Pos at = b2Body_GetPosition( crateId ), surface = { 0.0f, 0.0f };
 			ENSURE( b2Fluid_GetSurfaceHeight( fluidId, ( b2Pos ){ at.x + 0.3f + 2.0f * def.particleSpacing, at.y }, &surface ) );
 			levelSum += (float)( surface.y - ( at.y - 0.3f ) ) / 0.6f;
-			areaSum += b2Fluid_GetSensorArea( fluidId, sensorId );
+			areaSum += b2Fluid_GetSensorArea( fluidId, sensorId, waterId );
 			settled += 1;
 		}
 	}
@@ -417,7 +418,7 @@ static int FluidState( void )
 	// area in the sensor is about 1 / 0.97^2 of its own; it reads 1.04 of that.
 	float held = areaSum / (float)settled, packed = sensorArea / ( 0.97f * 0.97f );
 	ENSURE( fabsf( held - packed ) < 0.1f * packed );
-	ENSURE( b2Fluid_GetSensorArea( fluidId, floorId ) == 0.0f );
+	ENSURE( b2Fluid_GetSensorArea( fluidId, floorId, b2_nullLiquidId ) == 0.0f );
 
 	// Everything is in the tank, and the surface stands as high as the water's area, and what the crate displaces,
 	// spread over the tank's width
@@ -468,7 +469,8 @@ static int FluidState( void )
 	b2World_Step( worldId, 1.0f / 60.0f, 4 );
 	events = b2Fluid_GetEvents( fluidId );
 	ENSURE( events.sensorEndCount == 1 && B2_ID_EQUALS( events.sensorEndEvents[0].sensorShapeId, sensorId ) );
-	ENSURE( b2Fluid_GetSensorArea( fluidId, sensorId ) == 0.0f );
+	ENSURE( B2_ID_EQUALS( events.sensorEndEvents[0].liquidId, waterId ) );
+	ENSURE( b2Fluid_GetSensorArea( fluidId, sensorId, b2_nullLiquidId ) == 0.0f );
 
 	b2DestroyWorld( worldId );
 	return 0;
@@ -1094,6 +1096,82 @@ static void FreeFilterRun( FilterRun* run )
 	free( run->velocitiesY );
 }
 
+// A sensor holding two liquids counts and reports each by itself, in the order of their ids, through a filter that
+// leaves one out, a liquid made in the slot of one destroyed between steps, and the sensor's own end
+static int SensorOfTwo( b2WorldId worldId, b2FluidId fluidId, b2LiquidId liquids[2] )
+{
+	float dt = 1.0f / 60.0f;
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	b2BodyId bodyId = b2CreateBody( worldId, &bodyDef );
+	b2ShapeDef sensorDef = b2DefaultShapeDef();
+	sensorDef.isSensor = true;
+	b2Polygon box = b2MakeOffsetBox( 0.3f, 0.5f, ( b2Vec2 ){ 0.0f, 0.5f }, b2Rot_identity );
+	b2ShapeId sensorId = b2CreatePolygonShape( bodyId, &sensorDef, &box );
+	b2World_Step( worldId, dt, 4 );
+	b2FluidEvents events = b2Fluid_GetEvents( fluidId );
+	ENSURE( events.sensorBeginCount == 2 && events.sensorEndCount == 0 );
+	float sum = 0.0f;
+	for ( int l = 0; l < 2; ++l )
+	{
+		ENSURE( B2_ID_EQUALS( events.sensorBeginEvents[l].sensorShapeId, sensorId ) );
+		ENSURE( B2_ID_EQUALS( events.sensorBeginEvents[l].liquidId, liquids[l] ) );
+		float area = b2Fluid_Measure( fluidId, liquids[l], b2MakeShapeRegion( sensorId ) ).area;
+		ENSURE( area > 0.0f && b2Fluid_GetSensorArea( fluidId, sensorId, liquids[l] ) == area );
+		sum += area;
+	}
+	float total = b2Fluid_GetSensorArea( fluidId, sensorId, b2_nullLiquidId );
+	ENSURE( fabsf( total - sum ) < 1e-5f * sum );
+
+	// A step of no time changes nothing
+	b2World_Step( worldId, 0.0f, 4 );
+	events = b2Fluid_GetEvents( fluidId );
+	ENSURE( events.sensorBeginCount == 0 && events.sensorEndCount == 0 );
+	ENSURE( b2Fluid_GetSensorArea( fluidId, sensorId, b2_nullLiquidId ) == total );
+
+	// The first liquid, category 2, filtered out and back in
+	b2Filter filter = b2Shape_GetFilter( sensorId ), without = filter;
+	without.maskBits = ~(uint64_t)0x2;
+	b2Shape_SetFilter( sensorId, without );
+	b2World_Step( worldId, dt, 4 );
+	events = b2Fluid_GetEvents( fluidId );
+	ENSURE( events.sensorBeginCount == 0 && events.sensorEndCount == 1 );
+	ENSURE( B2_ID_EQUALS( events.sensorEndEvents[0].liquidId, liquids[0] ) );
+	ENSURE( b2Fluid_GetSensorArea( fluidId, sensorId, liquids[0] ) == 0.0f );
+	ENSURE( b2Fluid_GetSensorArea( fluidId, sensorId, liquids[1] ) > 0.0f );
+	b2Shape_SetFilter( sensorId, filter );
+	b2World_Step( worldId, dt, 4 );
+	events = b2Fluid_GetEvents( fluidId );
+	ENSURE( events.sensorBeginCount == 1 && B2_ID_EQUALS( events.sensorBeginEvents[0].liquidId, liquids[0] ) );
+
+	// Another liquid takes the first one's slot and place: until the step it has nothing in the sensor
+	b2LiquidDef def = b2Liquid_GetDef( liquids[0] );
+	b2LiquidId old = liquids[0];
+	total = b2Fluid_GetSensorArea( fluidId, sensorId, b2_nullLiquidId );
+	b2DestroyLiquid( old );
+	liquids[0] = b2CreateLiquid( fluidId, &def );
+	ENSURE( liquids[0].index1 == old.index1 );
+	b2Liquid_SpawnBox( liquids[0], ( b2Pos ){ -0.3f, 0.05f }, ( b2Pos ){ 0.3f, 0.3f }, b2Vec2_zero );
+	ENSURE( b2Fluid_GetSensorArea( fluidId, sensorId, liquids[0] ) == 0.0f );
+	ENSURE( b2Fluid_GetSensorArea( fluidId, sensorId, b2_nullLiquidId ) == total );
+	b2World_Step( worldId, dt, 4 );
+	events = b2Fluid_GetEvents( fluidId );
+	ENSURE( events.sensorBeginCount == 1 && B2_ID_EQUALS( events.sensorBeginEvents[0].liquidId, liquids[0] ) );
+	ENSURE( events.sensorEndCount == 1 && B2_ID_EQUALS( events.sensorEndEvents[0].liquidId, old ) );
+	ENSURE( b2Fluid_GetSensorArea( fluidId, sensorId, liquids[0] ) > 0.0f );
+
+	// Destroyed, it ends both
+	b2DestroyBody( bodyId );
+	b2World_Step( worldId, dt, 4 );
+	events = b2Fluid_GetEvents( fluidId );
+	ENSURE( events.sensorBeginCount == 0 && events.sensorEndCount == 2 );
+	for ( int l = 0; l < 2; ++l )
+	{
+		ENSURE( B2_ID_EQUALS( events.sensorEndEvents[l].sensorShapeId, sensorId ) );
+		ENSURE( B2_ID_EQUALS( events.sensorEndEvents[l].liquidId, liquids[l] ) );
+	}
+	return 0;
+}
+
 // What the liquid collides with: a grate it falls through, a crate it ignores and then lifts, two liquids that pass
 // through each other, a sensor that counts one of them, and an explosion that throws only one
 static int FluidFilter( void )
@@ -1203,7 +1281,8 @@ static int FluidFilter( void )
 		{
 			area += particles.liquids[i] == 1 ? 0.8660254f * particles.sizes[i] * particles.sizes[i] : 0.0f;
 		}
-		ENSURE( fabsf( b2Fluid_GetSensorArea( fluidId, sensorId ) - area ) < 1e-3f * area );
+		ENSURE( fabsf( b2Fluid_GetSensorArea( fluidId, sensorId, b2_nullLiquidId ) - area ) < 1e-3f * area );
+		ENSURE( b2Fluid_GetSensorArea( fluidId, sensorId, liquids[0] ) == 0.0f );
 
 		// An explosion whose mask leaves out the first liquid throws only the second
 		b2Vec2* before = malloc( (size_t)particles.count * sizeof( b2Vec2 ) );
@@ -1231,6 +1310,10 @@ static int FluidFilter( void )
 		ENSURE( b2Fluid_Explode( fluidId, &blast ) == 0 );
 		free( before );
 		free( after );
+
+		b2DestroyBody( sensorBody );
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		ENSURE( SensorOfTwo( worldId, fluidId, liquids ) == 0 );
 		b2DestroyWorld( worldId );
 	}
 
@@ -1633,7 +1716,7 @@ static int FluidMemory( void )
 		bodyBegins += b2Fluid_GetEvents( fluidId ).bodyBeginCount;
 	}
 	ENSURE( bodyBegins > 0 );
-	ENSURE( b2Fluid_GetSensorArea( fluidId, sensorId ) > 0.0f );
+	ENSURE( b2Fluid_GetSensorArea( fluidId, sensorId, waterId ) > 0.0f );
 	// The fluid's scratch comes from the world's arena and is all given back, also what b2FinishFluid takes after
 	// b2EndStep checks the arena is empty
 	ENSURE( b2GetStackAllocation( &world->stack ) == 0 );
