@@ -168,6 +168,9 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		b2Liquid_SpawnCapsule( s->jelly, ( b2Pos ){ -0.3f, 0.6f }, ( b2Pos ){ 0.1f, 0.7f }, 0.1f, b2Vec2_zero );
 		b2Polygon box = b2MakeBox( 0.2f, 0.1f );
 		b2Liquid_SpawnPolygon( s->water, ( b2Pos ){ -1.0f, 0.9f }, b2MakeRot( 0.4f ), &box, b2Vec2_zero );
+		b2Pos drops[3] = { { -1.7f, 1.0f }, { -1.5f, 1.1f }, { -1.4f, 1.3f } };
+		float speeds[3] = { 0.5f, 0.0f, -0.5f }, sizes[3] = { 0.08f, 0.12f, 0.2f };
+		b2Liquid_SpawnParticles( s->water, 3, drops, speeds, NULL, sizes );
 	}
 	if ( frame == SNAPSHOT_FRAME )
 	{

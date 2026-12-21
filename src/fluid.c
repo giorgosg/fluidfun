@@ -519,6 +519,7 @@ void b2FreeFluid( b2fFluid* f )
 		FreeArray( f->springParent, n * sizeof( int ) );
 		FreeArray( f->springGroup, n * sizeof( unsigned char ) );
 	}
+	b2Array_Destroy( f->coarsenNot );
 	b2Array_Destroy( f->springs );
 	b2Array_Destroy( f->springWork );
 	b2Array_Destroy( f->springStart );

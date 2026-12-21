@@ -66,6 +66,12 @@ typedef struct b2RecReader
 	b2SurfaceMaterial* chainMaterials;
 	int chainMaterialCap;
 
+	// Scratch for the particles of a spawn, the floats three arrays one after the other; kept as the chain's is
+	b2Pos* particlePositions;
+	int particlePositionCap;
+	float* particleFloats;
+	int particleFloatCap;
+
 	// Scratch for recorded query hits; grown on demand, freed with the player
 	b2RecRecordedHit* hits;
 	int hitCap;
@@ -199,6 +205,7 @@ b2FluidDef b2RecR_FLUIDDEF( b2RecReader* rdr );
 b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr );
 b2EmitterDef b2RecR_EMITTERDEF( b2RecReader* rdr );
 b2FluidRegion b2RecR_REGION( b2RecReader* rdr );
+b2RecParticles b2RecR_PARTICLES( b2RecReader* rdr );
 
 // Grow the reader's hit scratch to at least n entries
 void b2RecEnsureHits( b2RecReader* rdr, int n );

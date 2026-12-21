@@ -4,6 +4,7 @@
 
 #include "fluid_internal.h"
 #include "physics_world.h"
+#include "snapshot.h"
 
 #include "box2d/box2d.h"
 #include "box2d/fluidfun.h"
@@ -1853,6 +1854,77 @@ static int FluidFarStray( void )
 	return 0;
 }
 
+// Particles read out and put in again in another world, between two boxes of the same liquid that wait for their sizes:
+// the start of the step grades the boxes and leaves the array's particles as they came, and so does a world made from a
+// snapshot taken while they wait. The fluid's own arrays can be passed as well, and a full fluid takes the first ones.
+static int FluidSpawnParticles( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2FluidDef def = b2DefaultFluidDef();
+	def.capacity = 1;
+	b2LiquidDef water = b2DefaultLiquidDef();
+	b2WorldId firstId = b2CreateWorld( &worldDef );
+	b2FluidId firstFluidId = b2CreateFluid( firstId, &def );
+	b2LiquidId firstWaterId = b2CreateLiquid( firstFluidId, &water );
+	b2Liquid_SpawnCircle( firstWaterId, ( b2Pos ){ 0.0f, 0.0f }, 1.0f, ( b2Vec2 ){ 0.5f, 0.25f } );
+	b2World_Step( firstId, 1.0f / 60.0f, 4 );
+	b2FluidParticles saved = b2Fluid_GetParticles( firstFluidId );
+	int count = saved.count;
+
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	def.maxCapacity = 20000;
+	b2FluidId fluidId = b2CreateFluid( worldId, &def );
+	b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
+	int left = b2Liquid_SpawnBox( waterId, ( b2Pos ){ -4.0f, -1.0f }, ( b2Pos ){ -2.0f, 1.0f }, b2Vec2_zero );
+	ENSURE( b2Liquid_SpawnParticles( waterId, count, saved.positions, saved.velocitiesX, saved.velocitiesY, saved.sizes ) == count );
+	b2Liquid_SpawnBox( waterId, ( b2Pos ){ 2.0f, -1.0f }, ( b2Pos ){ 4.0f, 1.0f }, b2Vec2_zero );
+
+	int size = b2World_GetSnapshot( worldId, NULL, 0 );
+	uint8_t* image = malloc( (size_t)size );
+	b2World_GetSnapshot( worldId, image, size );
+	b2WorldId copyId = b2CreateWorldFromSnapshot( image, size, 1 );
+	free( image );
+
+	b2fFluid* fluids[2] = { b2fGetFluid( fluidId ), b2GetWorldFromId( copyId )->fluid };
+	for ( int w = 0; w < 2; ++w )
+	{
+		b2fFluid* f = fluids[w];
+		int before = f->count, found = 0;
+		b2fCoarsenSpawned( f, NULL, 1.0f / 240.0f );
+		ENSURE( f->count - count < ( before - count ) / 2 );
+		for ( int i = 0; i < f->count; ++i )
+		{
+			int k = f->id[i] - left;
+			if ( 0 <= k && k < count )
+			{
+				ENSURE( f->pos[i].x == saved.positions[k].x && f->pos[i].y == saved.positions[k].y );
+				ENSURE( f->vx[i] == saved.velocitiesX[k] && f->vy[i] == saved.velocitiesY[k] );
+				ENSURE( f->size[i] == saved.sizes[k] );
+				found += 1;
+			}
+		}
+		ENSURE( found == count );
+	}
+	ENSURE( b2HashWorldStateDeep( b2GetWorldFromId( worldId ) ) == b2HashWorldStateDeep( b2GetWorldFromId( copyId ) ) );
+	b2DestroyWorld( copyId );
+	b2DestroyWorld( firstId );
+
+	// Its own arrays, which move as the fluid grows, until it is full
+	int total = b2Fluid_GetParticleCount( fluidId );
+	while ( total < def.maxCapacity )
+	{
+		b2FluidParticles own = b2Fluid_GetParticles( fluidId );
+		b2Pos last = own.positions[def.maxCapacity - total < total ? def.maxCapacity - total - 1 : total - 1];
+		int added = b2Liquid_SpawnParticles( waterId, total, own.positions, NULL, NULL, own.sizes );
+		ENSURE( added == b2MinInt( total, def.maxCapacity - total ) );
+		total += added;
+		own = b2Fluid_GetParticles( fluidId );
+		ENSURE( own.count == total && own.positions[total - 1].x == last.x && own.positions[total - 1].y == last.y );
+	}
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
 // Defs are checked as Box2D checks its own: a value a field does not allow is logged, asserted and turned away, and a
 // def that did not come from its b2Default or b2Make function fails an assert. The asserts are silenced and counted
 // here, since only the log is there in every build.
@@ -1970,6 +2042,21 @@ static int FluidInvalidDefs( void )
 	ENSURE( b2Fluid_GetAdaptiveDepth( fluidId ) == def.adaptiveDepth );
 	ENSURE( b2Fluid_GetAdaptiveFullBox( fluidId ) == def.adaptiveFullBox );
 	ENSURE( b2Fluid_GetMaxCapacity( fluidId ) == def.maxCapacity );
+
+	// Particles with one bad value among them add none, and neither do sizes the liquid cannot have
+	b2Pos points[2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f } }, badPoints[2] = { { 0.0f, 0.0f }, { 0.0f, NAN } };
+	float badFloats[2] = { 0.0f, INFINITY }, spacing = def.particleSpacing;
+	float badSizes[4][2] = { { spacing, 0.0f }, { spacing, 0.4f * spacing }, { spacing, 1.1f * water.tuning.adaptiveRatio * spacing }, { spacing, NAN } };
+	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, -1, points, NULL, NULL, NULL ) );
+	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, 2, NULL, NULL, NULL, NULL ) );
+	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, 2, badPoints, NULL, NULL, NULL ) );
+	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, 2, points, badFloats, NULL, NULL ) );
+	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, 2, points, NULL, badFloats, NULL ) );
+	for ( int k = 0; k < 4; ++k )
+	{
+		FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, 2, points, NULL, NULL, badSizes[k] ) );
+	}
+	ENSURE( b2Fluid_GetParticleCount( fluidId ) == 0 );
 
 	// What a get call returns can be passed back
 	b2LiquidDef got = b2Liquid_GetDef( waterId );
@@ -2355,6 +2442,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidCrowdedSprings );
 	RUN_SUBTEST( FluidAdaptiveGravity );
 	RUN_SUBTEST( FluidCoarsenSpawns );
+	RUN_SUBTEST( FluidSpawnParticles );
 	RUN_SUBTEST( FluidMemory );
 	RUN_SUBTEST( FluidLateAdaptive );
 	RUN_SUBTEST( FluidThinWall );

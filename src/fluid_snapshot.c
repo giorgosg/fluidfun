@@ -19,7 +19,7 @@
 // - The shapes and bodies the last step gathered, as its last substep left them: a spawn's coarsening at the start of
 //   the next step reads them before that step gathers its own (ChangeSizes in fluid_adapt.c).
 // - Body records and sensors, which the next step's begin and end events compare against, and recordOfBody.
-// - nextParticleId, coarsenLiquids and coarsenFrom, capacity, and h and worldGravity, which every step sets before it
+// - nextParticleId, coarsenLiquids, coarsenFrom and coarsenNot, capacity, and h and worldGravity, which every step sets before it
 //   reads them but cost nothing to keep.
 // - The world's fluidSerial, liquidSerial and emitterSerial, which the next fluid, liquid and emitter take as ids.
 // The rest is the working state of a substep or a step, rebuilt before it is read. Events are cleared, as Box2D clears
@@ -31,7 +31,7 @@
 #include "recording.h"
 
 #define B2F_SNAP_MAGIC 0x444C4646u // 'FFLD'
-#define B2F_SNAP_VERSION 9u
+#define B2F_SNAP_VERSION 10u
 
 // The structs written whole. A change to any of them changes this, and an image of another layout is refused.
 static uint32_t FluidLayoutHash( void )
@@ -98,6 +98,8 @@ void b2fSerializeFluid( const b2World* world, b2RecBuffer* buf )
 	W( buf, &f->worldGravity, sizeof( b2Vec2 ) );
 	W( buf, &f->coarsenLiquids, sizeof( uint32_t ) );
 	W( buf, f->coarsenFrom, sizeof( f->coarsenFrom ) );
+	WI( buf, f->coarsenNot.count );
+	W( buf, f->coarsenNot.data, (size_t)f->coarsenNot.count * sizeof( b2fIdRange ) );
 
 	WI( buf, f->liquidCount );
 	W( buf, f->liquids, sizeof( f->liquids ) );
@@ -256,6 +258,9 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 	R( r, &f->worldGravity, sizeof( b2Vec2 ) );
 	R( r, &f->coarsenLiquids, sizeof( uint32_t ) );
 	R( r, f->coarsenFrom, sizeof( f->coarsenFrom ) );
+	int notCount = RCount( r, INT_MAX / (int)sizeof( b2fIdRange ), sizeof( b2fIdRange ) );
+	b2Array_Resize( f->coarsenNot, notCount );
+	R( r, f->coarsenNot.data, (size_t)notCount * sizeof( b2fIdRange ) );
 	f->liquidCount = RCount( r, B2F_MAX_LIQUIDS, 0 );
 	R( r, f->liquids, sizeof( f->liquids ) );
 	R( r, f->cohesionBetween, sizeof( f->cohesionBetween ) );
@@ -466,6 +471,11 @@ uint64_t b2fHashFluid( const b2World* world, uint64_t hash, bool deep )
 		hash = MixBits( hash, &emitter->rows, sizeof( int ) );
 	}
 	hash = MixBits( hash, &f->coarsenLiquids, sizeof( uint32_t ) );
+	for ( int k = 0; k < f->coarsenNot.count; ++k )
+	{
+		hash = MixBits( hash, &f->coarsenNot.data[k].first, sizeof( int ) );
+		hash = MixBits( hash, &f->coarsenNot.data[k].end, sizeof( int ) );
+	}
 	for ( int r = 0; r < f->records.count; ++r )
 	{
 		const b2fBodyRecord* record = f->records.data + r;

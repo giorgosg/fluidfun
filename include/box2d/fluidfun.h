@@ -368,7 +368,7 @@ B2_API float b2Liquid_GetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB
 /**
  * @defgroup fluid_spawn Spawning
  * Spawning fills a shape with new particles of a liquid, all moving at the given velocity, and returns how many it
- * added. Particles go on a triangular lattice 0.97 particleSpacing apart, a little tighter than liquid at rest, so a
+ * added; b2Liquid_SpawnParticles instead puts particles just where you say. In a shape, particles go on a triangular lattice 0.97 particleSpacing apart, a little tighter than liquid at rest, so a
  * pool settles to about the depth it was spawned at. Lattice points inside a shape the liquid collides with, or
  * within half a particleSpacing of one, are left out, so a spawn over a body fills round it; sensors, and shapes the
  * liquid's filter leaves out (b2LiquidDef::categoryBits), do not count, and of a chain segment only its front side
@@ -377,7 +377,7 @@ B2_API float b2Liquid_GetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB
  * (b2FluidDef::capacity); at b2FluidDef::maxCapacity a spawn stops short, and b2Fluid_GetParticleCount then equals
  * it. Call between steps.
  *
- * With adaptive sizes (b2LiquidTuning::adaptiveRatio) a spawn's particles start at the finest size and take the sizes
+ * With adaptive sizes (b2LiquidTuning::adaptiveRatio) the particles a spawn fills a shape with start at the finest size and take the sizes
  * their depth asks for at the start of the next step, before they first move: sizes change pass after pass with
  * nothing moving until they stop, then the particles that merged settle into place under the solver while the rest
  * of the spawn, other liquid and bodies are held where they are. Settling costs about one substep on one thread for
@@ -398,6 +398,32 @@ B2_API int b2Liquid_SpawnCapsule( b2LiquidId liquidId, b2Pos center1, b2Pos cent
 /// Fill a convex polygon, as Box2D makes them, placed at origin with this rotation. Its radius rounds it. Returns how
 /// many particles it added.
 B2_API int b2Liquid_SpawnPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, const b2Polygon* polygon, b2Vec2 velocity );
+
+/// Add count particles at the given positions, such as a settled pool read with b2Fluid_GetParticles and kept, and
+/// return how many it added: the first ones, in the order given, when b2FluidDef::maxCapacity leaves no room for all.
+/// The arrays have count entries each. They may be the ones b2Fluid_GetParticles gave for this same fluid, which are no
+/// longer good after the call. Those hold the particles of every liquid, so with several liquids pick out each one's by
+/// b2FluidParticles::liquids.
+///
+/// Particles go exactly where they are put: none is left out inside a shape or other liquid, though the liquid is pushed
+/// out of both in the next step. They keep their sizes, which the start of the next step does not change or settle as it
+/// does those of the other spawns, not even with such a spawn in the same liquid before that step. From then on they
+/// are sized like any liquid. They start awake and with new ids, and a liquid with springs forms them as after any
+/// spawn, so jelly takes the shape it is given as its rest shape. b2World_GetSnapshot keeps all of that, but only for a
+/// whole world.
+///
+/// Refused, adding nothing: a negative count, positions of null with a count above zero, values that are not finite, and
+/// sizes the liquid's particles cannot have. With adaptive sizes those are from half b2FluidDef::particleSpacing, what is
+/// left of a particle merging away, to b2LiquidTuning::adaptiveRatio times it; with uniform sizes only particleSpacing.
+/// The limits allow 0.01% for rounding. A liquid whose adaptiveRatio was lowered may hold particles over its limit.
+/// @param liquidId the liquid to add to
+/// @param count how many particles, zero or more
+/// @param positions world positions
+/// @param velocitiesX velocities along x, or null for zero
+/// @param velocitiesY velocities along y, or null for zero
+/// @param sizes the spacing of each particle, as b2FluidParticles::sizes, or null for particleSpacing
+B2_API int b2Liquid_SpawnParticles( b2LiquidId liquidId, int count, const b2Pos* positions, const float* velocitiesX,
+									const float* velocitiesY, const float* sizes );
 
 /**@}*/
 

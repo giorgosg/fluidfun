@@ -295,6 +295,116 @@ int b2Liquid_SpawnPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, co
 	return added;
 }
 
+// Particles from the next id on, count of them, that came with sizes of their own: the coarsening at the start of the
+// next step leaves them out, if their liquid has a spawn waiting for it. One made after them starts past their ids.
+static void KeepSizesFromHere( b2fFluid* f, int liquid, int count )
+{
+	if ( ( f->coarsenLiquids >> liquid & 1u ) == 0 )
+	{
+		return;
+	}
+	int first = f->nextParticleId, ranges = f->coarsenNot.count;
+	if ( ranges > 0 && f->coarsenNot.data[ranges - 1].end == first )
+	{
+		f->coarsenNot.data[ranges - 1].end = first + count;
+		return;
+	}
+	b2fIdRange range = { first, first + count };
+	b2Array_Push( f->coarsenNot, range );
+}
+
+// Particles from arrays go in and are recorded in blocks of at most this many, each as a call of its own, since a
+// record holds under 16 MB and a particle takes 28 bytes of it in a build for large worlds
+#define B2F_SPAWN_BLOCK ( 1 << 19 )
+
+int b2Liquid_SpawnParticles( b2LiquidId liquidId, int count, const b2Pos* positions, const float* velocitiesX,
+							 const float* velocitiesY, const float* sizes )
+{
+	b2fFluid* f;
+	int liquid = b2fGetLiquid( liquidId, &f );
+	B2_CHECK_INPUT_RETURN( count >= 0, 0 );
+	B2_CHECK_INPUT_RETURN( count == 0 || positions != NULL, 0 );
+
+	// The sizes the size pass itself gives a liquid's particles, and a little more for rounding. The passes of uniform
+	// sizes read no particle's size, and a grid's cells to search grow with the largest one.
+	float fineSize = f->def.particleSpacing, ratio = f->liquids[liquid].def.tuning.adaptiveRatio;
+	float smallest = 0.9999f * fineSize * ( ratio > 1.0f ? sqrtf( B2F_REMOVE_FLOOR ) : 1.0f );
+	float largest = 1.0001f * fineSize * ratio;
+	for ( int i = 0; i < count; ++i )
+	{
+		B2_CHECK_INPUT_RETURN( b2IsValidPos( positions[i] ), 0 );
+		B2_CHECK_INPUT_RETURN( velocitiesX == NULL || b2IsValidFloat( velocitiesX[i] ), 0 );
+		B2_CHECK_INPUT_RETURN( velocitiesY == NULL || b2IsValidFloat( velocitiesY[i] ), 0 );
+		B2_CHECK_INPUT_RETURN( sizes == NULL || ( smallest <= sizes[i] && sizes[i] <= largest ), 0 );
+	}
+	if ( SpawnCalled( liquidId ) == false )
+	{
+		return 0;
+	}
+
+	int room = f->def.maxCapacity - f->count;
+	int total = count < room ? count : room;
+	if ( total <= 0 )
+	{
+		return 0;
+	}
+
+	// The arrays may be the fluid's own, from b2Fluid_GetParticles, which growing frees, so they are copied first
+	b2Pos* copy = NULL;
+	size_t copyBytes = (size_t)total * ( sizeof( b2Pos ) + 3 * sizeof( float ) );
+	if ( f->count + total > f->capacity )
+	{
+		size_t n = (size_t)total;
+		copy = b2Alloc( copyBytes );
+		float* floats = (float*)( copy + n );
+		const float** arrays[3] = { &velocitiesX, &velocitiesY, &sizes };
+		positions = memcpy( copy, positions, n * sizeof( b2Pos ) );
+		for ( int k = 0; k < 3; ++k )
+		{
+			if ( *arrays[k] != NULL )
+			{
+				*arrays[k] = memcpy( floats + (size_t)k * n, *arrays[k], n * sizeof( float ) );
+			}
+		}
+		b2fGrow( f, f->count + total );
+	}
+
+	for ( int start = 0; start < total; start += B2F_SPAWN_BLOCK )
+	{
+		int n = b2MinInt( total - start, B2F_SPAWN_BLOCK ), first = f->count;
+		KeepSizesFromHere( f, liquid, n );
+		b2Pos lower = positions[start], upper = lower;
+		float coarsest = fineSize;
+		for ( int i = start; i < start + n; ++i )
+		{
+			b2Pos p = positions[i];
+			b2Vec2 velocity = { velocitiesX != NULL ? velocitiesX[i] : 0.0f, velocitiesY != NULL ? velocitiesY[i] : 0.0f };
+			float size = sizes != NULL ? sizes[i] : fineSize;
+			AddParticle( f, liquid, p.x, p.y, size, velocity );
+			lower.x = p.x < lower.x ? p.x : lower.x;
+			lower.y = p.y < lower.y ? p.y : lower.y;
+			upper.x = p.x > upper.x ? p.x : upper.x;
+			upper.y = p.y > upper.y ? p.y : upper.y;
+			coarsest = size > coarsest ? size : coarsest;
+		}
+
+		// The next step gathers shapes within the coarsest reach before a sort works it out again
+		if ( f->adaptive )
+		{
+			f->maxRadius = b2MaxFloat( f->maxRadius, 2.0f * b2fLatticeSize( coarsest ) );
+		}
+		float reach = 2.0f * f->maxRadius;
+		b2fWakeBox( f, lower.x - reach, lower.y - reach, upper.x + reach, upper.y + reach );
+		b2RecParticles added = { n, f->pos + first, f->vx + first, f->vy + first, f->size + first };
+		B2_REC_SPAWN( liquidId, LiquidSpawnParticles, n, liquidId, added );
+	}
+	if ( copy != NULL )
+	{
+		b2Free( copy, copyBytes );
+	}
+	return total;
+}
+
 b2EmitterDef b2DefaultEmitterDef( void )
 {
 	b2EmitterDef def = { 0 };
