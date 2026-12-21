@@ -223,8 +223,9 @@ typedef struct b2fSpringWork
 b2DeclareArray( b2fSpringWork );
 
 // A particle field only springs use, made once some liquid has springs, and then sorted, copied and cleared with the
-// particle fields: whether the particle has had its first substep, set at the end of it. In a liquid without
-// b2LiquidDef::formSpringsAfterSpawn a spring forms only where one end has not.
+// particle fields: whether the particle has had its first substep, set at the end of it, and cleared when its liquid is
+// given springs (b2Liquid_SetDef). In a liquid without b2LiquidDef::formSpringsAfterSpawn a spring forms only where one
+// end has not.
 #define B2F_SPRING_FIELDS( X ) X( bool, springFormed )
 
 // Where a particle id is this substep, for finding spring partners

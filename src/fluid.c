@@ -1047,6 +1047,7 @@ void b2Liquid_SetDef( b2LiquidId liquidId, const b2LiquidDef* def )
 	{
 		return;
 	}
+	bool springsOn = f->liquids[index].def.springStiffness <= 0.0f && def->springStiffness > 0.0f;
 	f->liquids[index].def = *def;
 	// Without adaptive sizes a spawn waiting to coarsen stays as it is
 	if ( def->tuning.adaptiveRatio <= 1.0f )
@@ -1054,6 +1055,16 @@ void b2Liquid_SetDef( b2LiquidId liquidId, const b2LiquidDef* def )
 		f->coarsenLiquids &= ~( 1u << index );
 	}
 	b2fUpdateLiquids( f );
+	// Every particle a fluid with springs steps counts as having formed its own, in liquids without springs too. Given
+	// springs, this one's particles form them in the next substep, as after a spawn: without formSpringsAfterSpawn they
+	// would have none for good.
+	if ( springsOn )
+	{
+		for ( int i = 0; i < f->count; ++i )
+		{
+			f->springFormed[i] = f->springFormed[i] && f->liquid[i] != index;
+		}
+	}
 	b2fWakeAll( f );
 	B2_REC( world, LiquidSetDef, liquidId, *def );
 }
