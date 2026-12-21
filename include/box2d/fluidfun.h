@@ -390,6 +390,18 @@ B2_API float b2Liquid_GetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB
  * while the rest of the spawn, other liquid and bodies are held where they are. Settling costs about one substep on one
  * thread for each of up to 64 iterations, once, in the step after the spawn: a pool 10 m wide took 35 ms when 2 m deep
  * and 190 ms when 20 m deep. Emitted particles start fine and coarsen as they move, since they enter at the surface.
+ *
+ * Each spawn into a shape has a preview, for an editor to show what it would add. It takes the shape as the spawn does,
+ * writes where the particles would go to positionArray, in the order they would be added, and returns how many there
+ * would be. That can be more than capacity, and only the first capacity positions are then written; NULL and 0 ask for
+ * the number alone. A spawn made next, with nothing changed between, adds exactly those particles: round the same
+ * shapes, and stopping short at the same b2FluidDef::maxCapacity. Like the spawn, a preview does not look at liquid
+ * already there. It changes nothing: no liquid wakes, the fluid does not grow, and it is not recorded. Call between
+ * steps. It takes about as long as the spawn call itself, near 0.1 ms for each thousand particles.
+ *
+ * The number times 0.866 particleSpacing^2 is the area the liquid fills at rest, as b2FluidAmount counts it. With
+ * adaptive sizes a preview shows the finest size, as the spawn starts; the next step merges many of those particles into
+ * fewer, larger ones, and keeps that area.
  * @{
  */
 
@@ -405,6 +417,24 @@ B2_API int b2Liquid_SpawnCapsule( b2LiquidId liquidId, b2Pos center1, b2Pos cent
 /// Fill a convex polygon, as Box2D makes them, placed at origin with this rotation. Its radius rounds it. Returns how
 /// many particles it added.
 B2_API int b2Liquid_SpawnPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, const b2Polygon* polygon, b2Vec2 velocity );
+
+/// Where b2Liquid_SpawnBox would put particles, changing nothing
+/// @param liquidId The liquid that would be spawned
+/// @param lowerBound The box's lower corner
+/// @param upperBound The box's upper corner
+/// @param positionArray Gets the first capacity positions, or NULL to only count them
+/// @param capacity How many positions the array has room for
+/// @returns how many particles the spawn would add, which can be more than capacity
+B2_API int b2Liquid_PreviewBox( b2LiquidId liquidId, b2Pos lowerBound, b2Pos upperBound, b2Pos* positionArray, int capacity );
+
+/// Where b2Liquid_SpawnCircle would put particles, as b2Liquid_PreviewBox gives them
+B2_API int b2Liquid_PreviewCircle( b2LiquidId liquidId, b2Pos center, float radius, b2Pos* positionArray, int capacity );
+
+/// Where b2Liquid_SpawnCapsule would put particles, as b2Liquid_PreviewBox gives them
+B2_API int b2Liquid_PreviewCapsule( b2LiquidId liquidId, b2Pos center1, b2Pos center2, float radius, b2Pos* positionArray, int capacity );
+
+/// Where b2Liquid_SpawnPolygon would put particles, as b2Liquid_PreviewBox gives them
+B2_API int b2Liquid_PreviewPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, const b2Polygon* polygon, b2Pos* positionArray, int capacity );
 
 /// A spring between two particles of an elastic liquid (b2LiquidDef::springStiffness). There is one for each pair it
 /// joins.

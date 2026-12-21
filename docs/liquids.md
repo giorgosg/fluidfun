@@ -74,6 +74,23 @@ There are also `b2Liquid_SpawnCapsule` and `b2Liquid_SpawnPolygon`. A few things
 - **A large spawn costs time once**, in the next step, while its particles find their sizes. Spawn big
   pools while loading.
 
+An editor can show what a spawn would add before it happens. Each spawn has a preview that takes the same shape,
+changes nothing, and gives the positions the particles would get, with the gaps round bodies:
+
+```c
+b2Pos lower = { -4.0f, 0.0f }, upper = { 4.0f, 2.0f };
+int count = b2Liquid_PreviewBox( waterId, lower, upper, NULL, 0 );
+b2Pos* positions = malloc( count * sizeof( b2Pos ) );
+b2Liquid_PreviewBox( waterId, lower, upper, positions, count );
+// Draw a dot at each position. If the user agrees:
+b2Liquid_SpawnBox( waterId, lower, upper, b2Vec2_zero );
+```
+
+The others are `b2Liquid_PreviewCircle`, `b2Liquid_PreviewCapsule` and `b2Liquid_PreviewPolygon`. They return how
+many particles the spawn would add, even when the array has room for fewer. That number times
+0.866 particleSpacing² is the area the liquid fills at rest. The next step after a spawn merges particles away from
+the surface into fewer, larger ones, so the liquid soon has fewer particles than the preview showed, but the same area.
+
 To save liquid and make it again, in another world or a level file, read the particles and hand them to
 `b2Liquid_SpawnParticles`:
 

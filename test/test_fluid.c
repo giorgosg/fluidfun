@@ -521,6 +521,129 @@ static bool InsideBox( b2Pos p, const void* shape )
 	return fabsf( local.x ) <= box->half.x + SPAWN_EDGE && fabsf( local.y ) <= box->half.y + SPAWN_EDGE;
 }
 
+// Previews or spawns the test's shape of one kind: a box, a circle, a capsule or a polygon
+static int PreviewKind( b2LiquidId liquidId, int kind, b2Pos* positions, int capacity )
+{
+	b2Polygon tile = b2MakeRoundedBox( 0.7f, 0.5f, 0.1f );
+	switch ( kind )
+	{
+		case 0:
+			return b2Liquid_PreviewBox( liquidId, ( b2Pos ){ -1.03f, -0.61f }, ( b2Pos ){ 0.9f, 0.72f }, positions, capacity );
+		case 1:
+			return b2Liquid_PreviewCircle( liquidId, ( b2Pos ){ 0.13f, 0.07f }, 0.8f, positions, capacity );
+		case 2:
+			return b2Liquid_PreviewCapsule( liquidId, ( b2Pos ){ -0.6f, -0.2f }, ( b2Pos ){ 0.7f, 0.3f }, 0.4f, positions, capacity );
+		default:
+			return b2Liquid_PreviewPolygon( liquidId, ( b2Pos ){ 0.1f, 0.2f }, b2MakeRot( 0.4f ), &tile, positions, capacity );
+	}
+}
+
+static int SpawnKind( b2LiquidId liquidId, int kind )
+{
+	b2Polygon tile = b2MakeRoundedBox( 0.7f, 0.5f, 0.1f );
+	switch ( kind )
+	{
+		case 0:
+			return b2Liquid_SpawnBox( liquidId, ( b2Pos ){ -1.03f, -0.61f }, ( b2Pos ){ 0.9f, 0.72f }, b2Vec2_zero );
+		case 1:
+			return b2Liquid_SpawnCircle( liquidId, ( b2Pos ){ 0.13f, 0.07f }, 0.8f, b2Vec2_zero );
+		case 2:
+			return b2Liquid_SpawnCapsule( liquidId, ( b2Pos ){ -0.6f, -0.2f }, ( b2Pos ){ 0.7f, 0.3f }, 0.4f, b2Vec2_zero );
+		default:
+			return b2Liquid_SpawnPolygon( liquidId, ( b2Pos ){ 0.1f, 0.2f }, b2MakeRot( 0.4f ), &tile, b2Vec2_zero );
+	}
+}
+
+// A preview changes nothing, and gives exactly the particles the spawn after it adds: round a crate, a chain's front
+// and over a sensor and a shape the liquid's filter leaves out, at any spacing, and up to the fluid's limit
+static int FluidSpawnPreview( void )
+{
+	enum { PREVIEW_CAPACITY = 4096 };
+	b2Pos* positions = calloc( PREVIEW_CAPACITY, sizeof( b2Pos ) );
+	for ( int kind = 0; kind < 4; ++kind )
+	{
+		b2WorldDef worldDef = b2DefaultWorldDef();
+		b2WorldId worldId = b2CreateWorld( &worldDef );
+		b2FluidDef def = b2DefaultFluidDef();
+		def.capacity = 64;
+		b2FluidId fluidId = b2CreateFluid( worldId, &def );
+		b2LiquidDef water = b2DefaultLiquidDef();
+		water.categoryBits = 0x2;
+		water.tuning.spawnSpacing = kind & 1 ? 0.97f : 1.09f;
+		b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
+		int open = PreviewKind( waterId, kind, NULL, 0 );
+
+		// Neither of these leaves any particle out
+		b2BodyDef bodyDef = b2DefaultBodyDef();
+		b2BodyId groundId = b2CreateBody( worldId, &bodyDef );
+		b2ShapeDef shapeDef = b2DefaultShapeDef();
+		shapeDef.isSensor = true;
+		b2Circle circle = { { -0.3f, 0.1f }, 0.2f };
+		b2CreateCircleShape( groundId, &shapeDef, &circle );
+		shapeDef = b2DefaultShapeDef();
+		shapeDef.filter.maskBits = ~(uint64_t)0x2;
+		b2CreateCircleShape( groundId, &shapeDef, &circle );
+		ENSURE( PreviewKind( waterId, kind, NULL, 0 ) == open );
+
+		// These do
+		b2Vec2 points[2] = { { 0.5f, -0.3f }, { -0.5f, -0.35f } };
+		b2ChainDef chainDef = b2DefaultChainDef();
+		chainDef.points = points;
+		chainDef.pointCount = 2;
+		chainDef.ghost1 = ( b2Vec2 ){ 2.0f, -0.3f };
+		chainDef.ghost2 = ( b2Vec2 ){ -2.0f, -0.3f };
+		b2CreateChain( groundId, &chainDef );
+		int overChain = PreviewKind( waterId, kind, NULL, 0 );
+		ENSURE( 0 < overChain && overChain < open );
+		bodyDef.type = b2_dynamicBody;
+		bodyDef.position = ( b2Pos ){ 0.2f, 0.2f };
+		bodyDef.rotation = b2MakeRot( 0.3f );
+		b2BodyId crateId = b2CreateBody( worldId, &bodyDef );
+		shapeDef = b2DefaultShapeDef();
+		b2Polygon crate = b2MakeBox( 0.15f, 0.2f );
+		b2CreatePolygonShape( crateId, &shapeDef, &crate );
+
+		uint64_t hash = b2World_GetStateHash( worldId );
+		b2fFluid* f = b2GetWorldFromId( worldId )->fluid;
+		int nextId = f->nextParticleId, count = PreviewKind( waterId, kind, positions, PREVIEW_CAPACITY );
+		ENSURE( 0 < count && count < overChain && count <= PREVIEW_CAPACITY );
+		ENSURE( b2World_GetStateHash( worldId ) == hash && f->nextParticleId == nextId && f->coarsenLiquids == 0 );
+		ENSURE( b2Fluid_GetCapacity( fluidId ) == 64 && b2Fluid_GetParticleCount( fluidId ) == 0 );
+
+		// Room for fewer gets the first of them, and the same count
+		b2Pos few[4];
+		few[3] = ( b2Pos ){ 77.0f, 77.0f };
+		ENSURE( PreviewKind( waterId, kind, few, 3 ) == count );
+		ENSURE( memcmp( few, positions, 3 * sizeof( b2Pos ) ) == 0 && few[3].x == 77.0f );
+
+		ENSURE( SpawnKind( waterId, kind ) == count );
+		b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+		ENSURE( particles.count == count );
+		ENSURE( memcmp( particles.positions, positions, (size_t)count * sizeof( b2Pos ) ) == 0 );
+		float area = b2Fluid_Measure( fluidId, waterId, b2MakeBoxRegion( ( b2Pos ){ -3.0f, -3.0f }, ( b2Pos ){ 3.0f, 3.0f } ) ).area;
+		ENSURE( fabsf( area - (float)count * 0.8660254f * def.particleSpacing * def.particleSpacing ) < 1e-3f * area );
+
+		// With liquid there already, and room for only ten more before the limit
+		b2Fluid_SetMaxCapacity( fluidId, 0 );
+		int limit = b2Fluid_GetMaxCapacity( fluidId ), room = 10, first = limit - room;
+		b2ParticleSpawnDef fill = b2DefaultParticleSpawnDef();
+		fill.count = first - count;
+		fill.positions = positions;
+		ENSURE( 0 < fill.count && fill.count <= PREVIEW_CAPACITY );
+		ENSURE( b2Liquid_SpawnParticles( waterId, &fill ) == fill.count );
+		hash = b2World_GetStateHash( worldId );
+		ENSURE( PreviewKind( waterId, kind, positions, PREVIEW_CAPACITY ) == room );
+		ENSURE( b2World_GetStateHash( worldId ) == hash );
+		ENSURE( SpawnKind( waterId, kind ) == room );
+		particles = b2Fluid_GetParticles( fluidId );
+		ENSURE( memcmp( particles.positions + first, positions, (size_t)room * sizeof( b2Pos ) ) == 0 );
+		ENSURE( PreviewKind( waterId, kind, positions, PREVIEW_CAPACITY ) == 0 && SpawnKind( waterId, kind ) == 0 );
+		b2DestroyWorld( worldId );
+	}
+	free( positions );
+	return 0;
+}
+
 // Spawning in shapes, removing by box, shape and liquid, emitters, and capacity that grows
 static int FluidSpawnAndRemove( void )
 {
@@ -2768,6 +2891,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidParticles );
 	RUN_SUBTEST( FluidState );
 	RUN_SUBTEST( FluidSpawnAndRemove );
+	RUN_SUBTEST( FluidSpawnPreview );
 	RUN_SUBTEST( FluidPush );
 	RUN_SUBTEST( FluidFilter );
 	RUN_SUBTEST( FluidCrowdedSprings );
