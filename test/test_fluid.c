@@ -2165,6 +2165,40 @@ static int FluidSpawnParticles( void )
 	return 0;
 }
 
+// Liquid already stepped that is given springs forms them all, as after a spawn, in a fluid whose other liquid has
+// springs and in one with none. The liquid spreads a little while it has none, so not quite as many form.
+static int FluidSpringsSwitchedOn( void )
+{
+	for ( int other = 0; other < 2; ++other )
+	{
+		b2WorldDef worldDef = b2DefaultWorldDef();
+		worldDef.gravity = b2Vec2_zero;
+		b2WorldId worldId = b2CreateWorld( &worldDef );
+		b2FluidDef def = b2DefaultFluidDef();
+		b2FluidId fluidId = b2CreateFluid( worldId, &def );
+		b2LiquidDef jelly = b2MakeJellyDef(), loose = jelly;
+		loose.springStiffness = 0.0f;
+		b2LiquidId liquidId = b2CreateLiquid( fluidId, &jelly ), otherId = b2CreateLiquid( fluidId, other ? &jelly : &loose );
+		b2Liquid_SpawnBox( liquidId, ( b2Pos ){ -0.5f, -0.5f }, ( b2Pos ){ 0.5f, 0.5f }, b2Vec2_zero );
+		b2Liquid_SpawnBox( otherId, ( b2Pos ){ 2.5f, -0.5f }, ( b2Pos ){ 3.5f, 0.5f }, b2Vec2_zero );
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		int before = b2Fluid_GetSprings( fluidId ).count;
+		ENSURE( before > 0 );
+
+		b2Liquid_SetDef( liquidId, &loose );
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		int without = b2Fluid_GetSprings( fluidId ).count;
+		ENSURE( without == ( other ? before / 2 : 0 ) );
+
+		b2Liquid_SetDef( liquidId, &jelly );
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		int formed = b2Fluid_GetSprings( fluidId ).count - without, had = before - without;
+		ENSURE( 4 * formed > 3 * had );
+		b2DestroyWorld( worldId );
+	}
+	return 0;
+}
+
 // Jelly cut in two, read out with its springs, some of them to particles that went, and put in again in another world
 // moves on bit for bit as it would have and stays cut, and a drop of it not yet stepped still forms its springs. The
 // fluid's own arrays can be passed, springs too, and a full fluid makes none to a particle it had no room for.
@@ -2898,6 +2932,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidAdaptiveGravity );
 	RUN_SUBTEST( FluidCoarsenSpawns );
 	RUN_SUBTEST( FluidSpawnParticles );
+	RUN_SUBTEST( FluidSpringsSwitchedOn );
 	RUN_SUBTEST( FluidSpawnSprings );
 	RUN_SUBTEST( FluidMemory );
 	RUN_SUBTEST( FluidLateAdaptive );

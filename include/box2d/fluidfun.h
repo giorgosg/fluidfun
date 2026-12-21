@@ -345,6 +345,9 @@ B2_API bool b2Liquid_IsValid( b2LiquidId liquidId );
 /// once, and a settled pool bounces for many seconds. Set to one, particles over adaptiveLimit times the finest mass
 /// split into finer ones and the rest keep their sizes. Once any liquid has had adaptive sizes, the fluid steps with
 /// the slower passes that read each particle's size until it is made again. For a clean change, make the liquid again.
+///
+/// Setting springStiffness to zero drops the liquid's springs in the next step. Raised from zero, its particles form
+/// springs in the next step as after a spawn, so jelly takes the shape it has then as its rest shape.
 B2_API void b2Liquid_SetDef( b2LiquidId liquidId, const b2LiquidDef* def );
 
 /// A liquid's settings as they are now
