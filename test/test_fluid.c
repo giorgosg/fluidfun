@@ -2589,6 +2589,37 @@ static int FluidRegions( void )
 	return 0;
 }
 
+// Two drops asleep far apart: a drain that takes nothing, as a full pump's, wakes neither, and one that takes a drop does
+// not wake the other in the same region
+static int FluidIdleDrain( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	worldDef.gravity = b2Vec2_zero;
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidDef def = b2DefaultFluidDef();
+	b2FluidId fluidId = b2CreateFluid( worldId, &def );
+	b2LiquidDef water = b2DefaultLiquidDef();
+	b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
+	b2Pos positions[2] = { { -2.0f, 0.0f }, { 2.0f, 0.0f } };
+	b2ParticleSpawnDef two = b2DefaultParticleSpawnDef();
+	two.count = 2;
+	two.positions = positions;
+	ENSURE( b2Liquid_SpawnParticles( waterId, &two ) == 2 );
+	for ( int step = 0; step < 60; ++step )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	b2FluidRegion everywhere = b2MakeBoxRegion( ( b2Pos ){ -5.0f, -5.0f }, ( b2Pos ){ 5.0f, 5.0f } );
+	ENSURE( b2Fluid_Remove( fluidId, waterId, everywhere, 0.0f ).count == 0 );
+	b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+	ENSURE( particles.count == 2 && particles.asleep[0] != 0 && particles.asleep[1] != 0 );
+	ENSURE( b2Fluid_Remove( fluidId, waterId, everywhere, 1.5f * 0.8660254f * def.particleSpacing * def.particleSpacing ).count == 1 );
+	particles = b2Fluid_GetParticles( fluidId );
+	ENSURE( particles.count == 1 && particles.asleep[0] != 0 );
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
 // Liquid taken and poured by area: a capped removal among mixed sizes, an emitter that stops, and a pump made of both
 static int FluidPump( void )
 {
@@ -2941,6 +2972,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidHashAcrossWorlds );
 	RUN_SUBTEST( FluidInvalidDefs );
 	RUN_SUBTEST( FluidRegions );
+	RUN_SUBTEST( FluidIdleDrain );
 	RUN_SUBTEST( FluidPump );
 	RUN_SUBTEST( FluidEmitterOnBody );
 	RUN_SUBTEST( FluidLengthUnits );
