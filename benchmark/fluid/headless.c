@@ -965,8 +965,11 @@ int main( int argc, char** argv )
 					myy[liquid[k]] += weight * pos[k].y * pos[k].y;
 				}
 				printf( "LQ %d", i );
-				for ( int l = 0; l < b2Fluid_GetLiquidCount( fluid ); ++l )
+				b2LiquidId liquidIds[B2_MAX_LIQUIDS];
+				int liquidCount = b2Fluid_GetLiquids( fluid, liquidIds, B2_MAX_LIQUIDS );
+				for ( int j = 0; j < liquidCount; ++j )
 				{
+					int l = b2Liquid_GetIndex( liquidIds[j] );
 					double mean = area[l] > 0.0 ? my[l] / area[l] : 0.0;
 					double spread = area[l] > 0.0 ? sqrt( fmax( myy[l] / area[l] - mean * mean, 0.0 ) ) : 0.0;
 					printf( " | %d: area %.3f y %.3f spread %.3f", l, area[l] * 0.8660254, mean, spread );

@@ -89,6 +89,9 @@ static int FluidLifetime( void )
 	ENSURE( b2Liquid_IsValid( waterId ) == false );
 	ENSURE( b2Liquid_IsValid( oilId ) );
 	ENSURE( b2Fluid_GetLiquidCount( fluidId ) == 1 );
+	b2LiquidId listed[2] = { 0 };
+	ENSURE( b2Fluid_GetLiquids( fluidId, listed, 2 ) == 1 );
+	ENSURE( B2_ID_EQUALS( listed[0], oilId ) && B2_IS_NULL( listed[1] ) );
 	ENSURE( b2Fluid_GetParticleCount( fluidId ) == oilCount );
 	liquids = b2Fluid_GetParticles( fluidId ).liquids;
 	for ( int i = 0; i < oilCount; ++i )
@@ -102,6 +105,13 @@ static int FluidLifetime( void )
 	ENSURE( b2Liquid_GetIndex( honeyId ) == 0 );
 	ENSURE( b2Liquid_IsValid( waterId ) == false );
 	ENSURE( b2Liquid_GetDef( honeyId ).density == honey.density );
+	// Listed in slot order, not in the order made, and no more than asked for
+	listed[0] = b2_nullLiquidId;
+	ENSURE( b2Fluid_GetLiquids( fluidId, NULL, 0 ) == 0 );
+	ENSURE( b2Fluid_GetLiquids( fluidId, listed, 1 ) == 1 );
+	ENSURE( B2_ID_EQUALS( listed[0], honeyId ) && B2_IS_NULL( listed[1] ) );
+	ENSURE( b2Fluid_GetLiquids( fluidId, listed, 2 ) == 2 );
+	ENSURE( B2_ID_EQUALS( listed[0], honeyId ) && B2_ID_EQUALS( listed[1], oilId ) );
 	b2Liquid_SetCohesionBetween( honeyId, oilId, 0.05f );
 	b2Liquid_SpawnBox( honeyId, ( b2Pos ){ -1.0f, 5.0f }, ( b2Pos ){ 1.0f, 5.5f }, b2Vec2_zero );
 	b2World_Step( worldId, 1.0f / 60.0f, 4 );
@@ -2532,8 +2542,25 @@ static int FluidEmitterOnBody( void )
 	b2SetLogCallback( TestLogFcn );
 	b2DestroyWorld( otherWorldId );
 
-	// The emitter ends with its body, at once for its id and with nothing more emitted
+	// The emitter ends with its body, at once for its id and with nothing more emitted. Another, made after it, is then
+	// the only one listed, and listing changes nothing: a replay would not know of it.
+	b2LiquidDef oil = b2MakeOilDef();
+	b2LiquidId oilId = b2CreateLiquid( fluidId, &oil );
+	b2EmitterDef closedDef = b2DefaultEmitterDef();
+	b2EmitterId closedId = b2CreateEmitter( oilId, &closedDef );
+	ENSURE( B2_ID_EQUALS( b2Emitter_GetLiquid( emitterId ), waterId ) );
+	ENSURE( B2_ID_EQUALS( b2Emitter_GetLiquid( closedId ), oilId ) );
+	b2EmitterId listed[2] = { 0 };
+	ENSURE( b2Fluid_GetEmitterCount( fluidId ) == 2 );
+	ENSURE( b2Fluid_GetEmitters( fluidId, NULL, 0 ) == 0 );
+	ENSURE( b2Fluid_GetEmitters( fluidId, listed, 1 ) == 1 );
+	ENSURE( B2_ID_EQUALS( listed[0], emitterId ) && B2_IS_NULL( listed[1] ) );
 	b2DestroyBody( armId );
+	uint64_t hash = b2World_GetStateHash( worldId );
+	ENSURE( b2Fluid_GetEmitterCount( fluidId ) == 1 );
+	ENSURE( b2Fluid_GetEmitters( fluidId, listed, 2 ) == 1 );
+	ENSURE( B2_ID_EQUALS( listed[0], closedId ) && B2_IS_NULL( listed[1] ) );
+	ENSURE( b2World_GetStateHash( worldId ) == hash );
 	ENSURE( b2Emitter_IsValid( emitterId ) == false );
 	int count = b2Fluid_GetParticleCount( fluidId );
 	b2World_Step( worldId, 1.0f / 60.0f, 4 );

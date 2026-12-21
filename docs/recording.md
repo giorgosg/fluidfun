@@ -96,8 +96,37 @@ scenes in the samples, mostly the state hash and an emitter's or a drain's calls
 `b2Liquid_SpawnParticles` adds 21 bytes for each particle it adds, 29 in a build for large worlds,
 and 12 for each spring it makes.
 
-The replay viewer draws the liquid's particles, coloured by liquid. `b2World_GetFluid` gives the
-fluid of a world that came from a snapshot or a replay.
+The replay viewer draws the liquid's particles, coloured by liquid.
+
+### Finding the liquids and emitters again {#recording-fluid-ids}
+
+A world that came from a snapshot or a replay has new ids, and a snapshot restored in place can bring
+back a liquid or an emitter whose id you no longer hold. Ask the world for them:
+
+```c
+b2WorldId loaded = b2CreateWorldFromSnapshot( image, size, 0 );
+b2FluidId fluidId = b2World_GetFluid( loaded ); // null if the world has no fluid
+
+b2LiquidId liquids[B2_MAX_LIQUIDS];
+int liquidCount = b2Fluid_GetLiquids( fluidId, liquids, B2_MAX_LIQUIDS );
+
+// Turn off every tap that pours the first liquid
+b2EmitterId emitters[B2_MAX_EMITTERS];
+int emitterCount = b2Fluid_GetEmitters( fluidId, emitters, B2_MAX_EMITTERS );
+for ( int i = 0; i < emitterCount; ++i )
+{
+	if ( B2_ID_EQUALS( b2Emitter_GetLiquid( emitters[i] ), liquids[0] ) )
+	{
+		b2EmitterDef def = b2Emitter_GetDef( emitters[i] );
+		def.enabled = false;
+		b2Emitter_SetDef( emitters[i], &def );
+	}
+}
+```
+
+Both lists hold only what exists, in slot order. A new liquid or emitter takes the lowest free slot,
+so the order is that of creation only until one is destroyed. An emitter whose body was destroyed is
+left out.
 
 ### The fork's format
 

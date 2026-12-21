@@ -360,6 +360,39 @@ static int SnapshotContinues( void )
 	b2World_Step( copy, DT, SUBSTEPS );
 	ENSURE( CountAsleep( copyFluid ) == 0 );
 
+	// The copy's own ids, found with none kept: the liquids by slot, the jelly in the one the oil left
+	b2LiquidId liquids[B2_MAX_LIQUIDS];
+	b2LiquidId held[3] = { s.water, s.honey, s.jelly };
+	ENSURE( b2Fluid_GetLiquids( copyFluid, liquids, B2_MAX_LIQUIDS ) == 3 );
+	for ( int i = 0; i < 3; ++i )
+	{
+		ENSURE( b2Liquid_IsValid( liquids[i] ) && liquids[i].world0 == copyFluid.world0 );
+		ENSURE( liquids[i].index1 == held[i].index1 && liquids[i].generation == held[i].generation );
+	}
+	ENSURE( b2Liquid_SpawnCircle( liquids[0], ( b2Pos ){ -1.0f, 2.0f }, 0.2f, b2Vec2_zero ) > 0 );
+
+	// And an emitter the snapshot holds, closed through the id listed
+	b2EmitterDef tap = b2DefaultEmitterDef();
+	tap.velocity = ( b2Vec2 ){ 0.0f, -2.0f };
+	b2CreateEmitter( s.honey, &tap );
+	size = b2World_GetSnapshot( worldId, NULL, 0 );
+	image = realloc( image, (size_t)size );
+	b2World_GetSnapshot( worldId, image, size );
+	b2DestroyWorld( copy );
+	copy = b2CreateWorldFromSnapshot( image, size, 1 );
+	copyFluid = b2World_GetFluid( copy );
+	b2EmitterId emitters[B2_MAX_EMITTERS];
+	ENSURE( b2Fluid_GetEmitterCount( copyFluid ) == 1 );
+	ENSURE( b2Fluid_GetEmitters( copyFluid, emitters, B2_MAX_EMITTERS ) == 1 );
+	ENSURE( b2Fluid_GetLiquids( copyFluid, liquids, B2_MAX_LIQUIDS ) == 3 );
+	ENSURE( B2_ID_EQUALS( b2Emitter_GetLiquid( emitters[0] ), liquids[1] ) );
+	tap = b2Emitter_GetDef( emitters[0] );
+	tap.enabled = false;
+	b2Emitter_SetDef( emitters[0], &tap );
+	ENSURE( b2Emitter_GetDef( emitters[0] ).enabled == false );
+	b2DestroyEmitter( emitters[0] );
+	ENSURE( b2Fluid_GetEmitterCount( copyFluid ) == 0 );
+
 	b2DestroyWorld( copy );
 	free( image );
 	b2DestroyWorld( worldId );

@@ -38,6 +38,10 @@ b2LiquidId oilId = b2CreateLiquid( fluidId, &oil );
 Destroying the world destroys its fluid, with every liquid, particle and emitter in it. You can also use
 `b2DestroyFluid` and `b2DestroyLiquid`.
 
+If you did not keep the ids, `b2World_GetFluid`, `b2Fluid_GetLiquids` and `b2Fluid_GetEmitters` give them
+again, and `b2Emitter_GetLiquid` tells which liquid an emitter pours. You need them after
+[loading a snapshot](@ref recording-fluid-ids).
+
 > [!important]
 > Call the functions that change the fluid between steps, not from a callback during
 > `b2World_Step`.
@@ -333,6 +337,20 @@ for ( int i = 0; i < particles.count; ++i )
 	bool isOil = particles.liquids[i] == b2Liquid_GetIndex( oilId );
 	DrawParticle( center, diameter, isOil );
 }
+```
+
+`liquids[i]` is a number, not an id, and a destroyed liquid leaves a gap in the numbers until another takes
+its place. So the liquids `b2Fluid_GetLiquids` lists are not numbered by their place in the list. To go from
+a particle to its liquid, fill a table:
+
+```c
+b2LiquidId list[B2_MAX_LIQUIDS], byIndex[B2_MAX_LIQUIDS] = { 0 };
+int liquidCount = b2Fluid_GetLiquids( fluidId, list, B2_MAX_LIQUIDS );
+for ( int i = 0; i < liquidCount; ++i )
+{
+	byIndex[b2Liquid_GetIndex( list[i] )] = list[i];
+}
+// Particle i belongs to byIndex[particles.liquids[i]]
 ```
 
 - **Use each particle's size.** Particles deep in a pool are several times larger than those at the
