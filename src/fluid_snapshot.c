@@ -18,7 +18,8 @@
 //   step's gather reads before it sorts.
 // - The shapes and bodies the last step gathered, as its last substep left them: a spawn's coarsening at the start of
 //   the next step reads them before that step gathers its own (ChangeSizes in fluid_adapt.c).
-// - Body records and sensors, which the next step's begin and end events compare against, and recordOfBody.
+// - Body records, and sensors with the liquids each held, which the next step's begin and end events compare against, and
+//   recordOfBody.
 // - nextParticleId, coarsenLiquids, coarsenFrom and coarsenNot, capacity, and h and worldGravity, which every step sets before it
 //   reads them but cost nothing to keep.
 // - The world's fluidSerial, liquidSerial and emitterSerial, which the next fluid, liquid and emitter take as ids.
@@ -31,7 +32,7 @@
 #include "recording.h"
 
 #define B2F_SNAP_MAGIC 0x444C4646u // 'FFLD'
-#define B2F_SNAP_VERSION 11u
+#define B2F_SNAP_VERSION 12u
 
 // The structs written whole. A change to any of them changes this, and an image of another layout is refused.
 static uint32_t FluidLayoutHash( void )
@@ -486,7 +487,7 @@ uint64_t b2fHashFluid( const b2World* world, uint64_t hash, bool deep )
 	for ( int s = 0; s < f->sensors.count; ++s )
 	{
 		hash = MixBits( hash, &f->sensors.data[s].id.index1, sizeof( int ) );
-		hash = MixBits( hash, &f->sensors.data[s].area, sizeof( float ) );
+		hash = MixBits( hash, f->sensors.data[s].area, sizeof( f->sensors.data[s].area ) );
 	}
 	return hash;
 }

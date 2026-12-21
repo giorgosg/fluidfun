@@ -29,7 +29,8 @@ typedef struct Scene
 	b2LiquidId water, oil, honey, jelly;
 	b2EmitterId tap, hose;
 	b2BodyId cart;
-	b2ShapeId drain;
+	// The drain, and a sensor across the wall with water on one side and honey on the other
+	b2ShapeId drain, both;
 	int events, mostAsleep;
 } Scene;
 
@@ -59,6 +60,8 @@ static b2WorldId MakeWorld( int workerCount, Scene* s )
 	sensorDef.enableSensorEvents = true;
 	box = b2MakeOffsetBox( 0.3f, 0.15f, ( b2Vec2 ){ -1.6f, 0.15f }, b2Rot_identity );
 	s->drain = b2CreatePolygonShape( ground, &sensorDef, &box );
+	box = b2MakeOffsetBox( 0.4f, 0.15f, ( b2Vec2 ){ 0.6f, 0.15f }, b2Rot_identity );
+	s->both = b2CreatePolygonShape( ground, &sensorDef, &box );
 
 	bodyDef.type = b2_dynamicBody;
 	box = b2MakeBox( 0.15f, 0.15f );
@@ -315,6 +318,28 @@ static int RecordAndSeek( void )
 	return 0;
 }
 
+// What a sensor holds of two liquids comes with a snapshot under the ids of the world it is in, and the next steps go on
+// from it: no liquid begins again, and one destroyed ends with its id
+static int SensorContinues( b2WorldId worldId, b2ShapeId sensorId, int water, int honey, const float areas[2] )
+{
+	b2FluidId fluidId = b2World_GetFluid( worldId );
+	b2LiquidId liquids[B2_MAX_LIQUIDS];
+	ENSURE( b2Fluid_GetLiquids( fluidId, liquids, B2_MAX_LIQUIDS ) == 3 );
+	sensorId.world0 = fluidId.world0;
+	ENSURE( areas[0] > 0.0f && b2Fluid_GetSensorArea( fluidId, sensorId, liquids[water] ) == areas[0] );
+	ENSURE( areas[1] > 0.0f && b2Fluid_GetSensorArea( fluidId, sensorId, liquids[honey] ) == areas[1] );
+	b2World_Step( worldId, DT, SUBSTEPS );
+	b2FluidEvents events = b2Fluid_GetEvents( fluidId );
+	ENSURE( events.sensorBeginCount == 0 && events.sensorEndCount == 0 );
+
+	b2DestroyLiquid( liquids[honey] );
+	b2World_Step( worldId, DT, SUBSTEPS );
+	events = b2Fluid_GetEvents( fluidId );
+	ENSURE( events.sensorEndCount == 1 && B2_ID_EQUALS( events.sensorEndEvents[0].sensorShapeId, sensorId ) );
+	ENSURE( B2_ID_EQUALS( events.sensorEndEvents[0].liquidId, liquids[honey] ) );
+	return 0;
+}
+
 // A snapshot restored in place, and loaded into a new world, continues as the run does
 static int SnapshotContinues( void )
 {
@@ -325,6 +350,10 @@ static int SnapshotContinues( void )
 	int size = b2World_GetSnapshot( worldId, NULL, 0 );
 	uint8_t* image = malloc( (size_t)size );
 	ENSURE( b2World_GetSnapshot( worldId, image, size ) == size );
+
+	// The three liquids fill the first three slots, so each one's place in b2Fluid_GetLiquids is its number
+	int honeyAt = b2Liquid_GetIndex( s.honey );
+	float areas[2] = { b2Fluid_GetSensorArea( s.fluid, s.both, s.water ), b2Fluid_GetSensorArea( s.fluid, s.both, s.honey ) };
 
 	// The run on, with the script's calls, hashed each frame
 	Scene saved = s;
@@ -343,6 +372,13 @@ static int SnapshotContinues( void )
 		Run( worldId, &s, frame, frame + 1 );
 		ENSURE( b2HashWorldStateDeep( b2GetWorldFromId( worldId ) ) == hashes[frame] );
 	}
+
+	// The sensor with two liquids in it, in place and in a new world
+	ENSURE( b2World_RestoreFromSnapshot( worldId, image, size ) );
+	ENSURE( SensorContinues( worldId, s.both, 0, honeyAt, areas ) == 0 );
+	b2WorldId other = b2CreateWorldFromSnapshot( image, size, 1 );
+	ENSURE( SensorContinues( other, s.both, 0, honeyAt, areas ) == 0 );
+	b2DestroyWorld( other );
 
 	// Into a new world at another worker count, stepped without calls next to the original restored again
 	ENSURE( b2World_RestoreFromSnapshot( worldId, image, size ) );

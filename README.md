@@ -116,7 +116,7 @@ if ( state.inLiquid )
 b2FluidEvents events = b2Fluid_GetEvents( fluid );
 for ( int i = 0; i < events.sensorBeginCount; ++i )
 {
-	// liquid reached events.sensorBeginEvents[i].sensorShapeId; b2Fluid_GetSensorArea says how much
+	// events.sensorBeginEvents[i].liquidId reached .sensorShapeId; b2Fluid_GetSensorArea says how much of it is there
 }
 
 // Destroying the world destroys its fluid too

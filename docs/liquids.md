@@ -272,19 +272,31 @@ for ( int i = 0; i < events.bodyBeginCount; ++i )
 for ( int i = 0; i < events.sensorBeginCount; ++i )
 {
 	b2ShapeId sensorId = events.sensorBeginEvents[i].sensorShapeId;
-	// liquid reached this sensor
+	b2LiquidId liquidId = events.sensorBeginEvents[i].liquidId;
+	// this liquid reached this sensor
 }
 ```
 
-There are end events to match. The body or shape in an end event may have been destroyed, so check it with
-`b2Body_IsValid` or `b2Shape_IsValid`.
+There are end events to match. The body, shape or liquid in an end event may have been destroyed, so check it with
+`b2Body_IsValid`, `b2Shape_IsValid` or `b2Liquid_IsValid`.
 
-A sensor begins with the first drop that enters it. For "the bucket is full", ask how much liquid it holds:
+A sensor begins and ends once for each liquid, so oil reaching a sensor that already holds water is an event too.
+A body begins once, however many liquids it touches, and its event names the one it is mostly in.
+
+A sensor begins with the first drop that enters it. To know when a bucket is full, ask how much it holds. This
+bucket wants water, not oil:
 
 ```c
-// The area the liquid in the sensor fills when still, in square metres
-float held = b2Fluid_GetSensorArea( fluidId, bucketSensorId );
+// The area each liquid in the sensor fills when still, in square metres
+float water = b2Fluid_GetSensorArea( fluidId, bucketSensorId, waterId );
+float oil = b2Fluid_GetSensorArea( fluidId, bucketSensorId, oilId );
+if ( water > 0.9f * bucketArea && oil < 0.05f * water )
+{
+	// filled with water
+}
 ```
+
+The null liquid id gives all of them together. The step has already counted them, so ask as often as you like.
 
 ## Asking where the liquid is
 
