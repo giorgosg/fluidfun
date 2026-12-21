@@ -3,7 +3,7 @@
 
 #include "box2d/math_functions.h"
 
-#include <limits.h>
+#include <float.h>
 #include <math.h>
 
 static b2BodyId Track( LabScene* scene, b2BodyId body )
@@ -75,6 +75,7 @@ static b2BodyId AddWheel( LabScene* scene, b2WorldId worldId, b2BodyId anchorBod
 
 #define LAB_WHEEL_GAP 0.8f
 #define LAB_WHEEL_SINK_END 22.0f
+#define LAB_WHEEL_MOUTH 1.2f
 
 LabDef LabDefaultDef( void )
 {
@@ -96,14 +97,14 @@ static b2FluidId AddLiquid( b2WorldId worldId, LabScene* scene, const LabDef* de
 	return fluid;
 }
 
-// A pump's outlet: an emitter across the mouth from point1 to point2, off until the pump owes liquid
+// A pump's outlet: an emitter across the mouth from point1 to point2, with nothing to pour until the pump takes some
 static void AddPump( LabScene* scene, b2Vec2 point1, b2Vec2 point2, b2Vec2 velocity )
 {
 	b2EmitterDef outlet = b2DefaultEmitterDef();
 	outlet.point1 = b2ToPos( point1 );
 	outlet.point2 = b2ToPos( point2 );
 	outlet.velocity = velocity;
-	outlet.enabled = false;
+	outlet.area = 0.0f;
 	scene->emitter = b2CreateEmitter( scene->liquids[0], &outlet );
 }
 
@@ -113,26 +114,15 @@ static float LiquidArea( b2FluidId fluid )
 	return b2Fluid_Measure( fluid, b2_nullLiquidId, b2MakeBoxRegion( (b2Pos){ -1e6f, -1e6f }, (b2Pos){ 1e6f, 1e6f } ) ).area;
 }
 
-// The outlet runs while the scene holds less liquid than it started with, so the scene keeps its liquid whatever the
-// outlet's rows hold
-static void RunOutlet( LabScene* scene, b2FluidId fluid )
+// Fills the pump's pipe from the sump, so that the outlet runs at its own speed while the sump can feed it. The pipe is
+// the area it holds, which has to be more than a step's flow and the coarsest particle in the sump. Returns what it took.
+static b2FluidAmount Pump( LabScene* scene, b2FluidId fluid, b2AABB sump, float pipe )
 {
+	b2FluidRegion region = b2MakeBoxRegion( b2ToPos( sump.lowerBound ), b2ToPos( sump.upperBound ) );
 	b2EmitterDef outlet = b2Emitter_GetDef( scene->emitter );
-	outlet.enabled = LiquidArea( fluid ) < scene->startArea;
+	b2FluidAmount taken = b2Fluid_Remove( fluid, b2_nullLiquidId, region, pipe - outlet.area );
+	outlet.area += taken.area;
 	b2Emitter_SetDef( scene->emitter, &outlet );
-}
-
-// Takes up to maxCount particles a step out of the sump, for the outlet to put back, but only once the outlet has put
-// back what it took before. With adaptive sizes a count says little about how much liquid that is, and the outlet's
-// particles are all fine; without the wait the Water Wheel ran a third short. Returns how many it took.
-static int Pump( LabScene* scene, b2FluidId fluid, b2AABB sump, int maxCount )
-{
-	int taken = 0;
-	if ( LiquidArea( fluid ) >= scene->startArea )
-	{
-		taken = b2Fluid_Remove( fluid, b2_nullLiquidId, b2MakeBoxRegion( b2ToPos( sump.lowerBound ), b2ToPos( sump.upperBound ) ), maxCount );
-	}
-	RunOutlet( scene, fluid );
 	return taken;
 }
 
@@ -188,10 +178,10 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.name = "Water Wheel";
 			s.viewCenter = (b2Vec2){ 6.0f, 4.7f };
 			s.viewHalfWidth = 13.0f;
-			s.controlLabel = "Flow per frame";
-			s.control = 15.0f;
+			s.controlLabel = "Flow (m^2/s)";
+			s.control = 5.3f;
 			s.controlMin = 0.0f;
-			s.controlMax = 120.0f;
+			s.controlMax = 10.0f;
 			break;
 
 		case lab_waves:
@@ -643,7 +633,7 @@ static b2FluidId CreateWheel( b2WorldId worldId, LabScene* scene, const LabDef* 
 
 	// A shallow layer over the whole sink, since a deep one would surge over the far wall
 	b2FluidId fluid = AddLiquid( worldId, scene, def, (b2Vec2){ -9.4f, -6.7f }, (b2Vec2){ LAB_WHEEL_SINK_END - 0.7f, -4.2f } );
-	AddPump( scene, (b2Vec2){ 1.0f, 13.3f }, (b2Vec2){ 2.2f, 13.3f }, (b2Vec2){ 0.0f, -4.4f } );
+	AddPump( scene, (b2Vec2){ 1.6f - 0.5f * LAB_WHEEL_MOUTH, 13.3f }, (b2Vec2){ 1.6f + 0.5f * LAB_WHEEL_MOUTH, 13.3f }, b2Vec2_zero );
 	return fluid;
 }
 
@@ -854,19 +844,9 @@ static b2FluidId CreateChain( b2WorldId worldId, LabScene* scene, const LabDef* 
 // breaks off. Whatever the basin gains over its first fill goes back into the tank.
 #define LAB_TAP_BASIN 1.2f
 
-// Particles merge and split, so liquid is counted by area
 static float BasinArea( b2FluidId fluid )
 {
-	b2FluidParticles particles = b2Fluid_GetParticles( fluid );
-	int n = particles.count;
-	const b2Pos* pos = particles.positions;
-	const float* size = particles.sizes;
-	float area = 0.0f;
-	for ( int i = 0; i < n; ++i )
-	{
-		area += pos[i].y < LAB_TAP_BASIN + 1.0f ? size[i] * size[i] : 0.0f;
-	}
-	return area;
+	return b2Fluid_Measure( fluid, b2_nullLiquidId, b2MakeBoxRegion( (b2Pos){ -4.5f, -1.0f }, (b2Pos){ 4.5f, LAB_TAP_BASIN + 1.0f } ) ).area;
 }
 
 static b2FluidId CreateTap( b2WorldId worldId, LabScene* scene, const LabDef* def )
@@ -891,7 +871,8 @@ static b2FluidId CreateTap( b2WorldId worldId, LabScene* scene, const LabDef* de
 	b2FluidId fluid = AddLiquid( worldId, scene, def, (b2Vec2){ -3.9f, 0.05f }, (b2Vec2){ 3.9f, LAB_TAP_BASIN } );
 	scene->keep = BasinArea( fluid );
 	b2Liquid_SpawnBox( scene->liquids[0], (b2Pos){ -1.9f, floor + 0.15f }, (b2Pos){ 1.9f, floor + 1.5f }, b2Vec2_zero );
-	AddPump( scene, (b2Vec2){ -0.5f, 8.7f }, (b2Vec2){ 0.5f, 8.7f }, (b2Vec2){ 0.0f, -1.0f } );
+	// Beside the hole, since a steady stream over it would fall straight through and leave the tank to run dry
+	AddPump( scene, (b2Vec2){ -1.75f, 8.7f }, (b2Vec2){ -0.91f, 8.7f }, (b2Vec2){ 0.0f, -1.0f } );
 	return fluid;
 }
 
@@ -1137,7 +1118,7 @@ static b2FluidId CreateBasin( b2WorldId worldId, LabScene* scene, const LabDef* 
 	sensorDef.isSensor = true;
 	b2Polygon drain = b2MakeOffsetBox( 1.4f, 0.3f, (b2Vec2){ 2.6f, 0.3f }, b2Rot_identity );
 	scene->drain = b2CreatePolygonShape( ground, &sensorDef, &drain );
-	scene->drained = 0;
+	scene->drained = 0.0f;
 	b2Polygon fan = b2MakeOffsetBox( 0.5f, 0.5f, (b2Vec2){ -0.5f, 3.5f }, b2Rot_identity );
 	scene->fan = b2CreatePolygonShape( ground, &sensorDef, &fan );
 
@@ -1396,15 +1377,15 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 		case lab_hole:
 		{
 			// Only the bottom of the sump, so the liquid is seen falling through the slot first
-			Pump( scene, fluid, (b2AABB){ { 3.8f, -3.4f }, { 9.2f, -2.4f } }, 60 );
+			Pump( scene, fluid, (b2AABB){ { 3.8f, -3.4f }, { 9.2f, -2.4f } }, 0.5f );
 		}
 		break;
 
 		case lab_drain:
 		{
-			int moved = Pump( scene, fluid, (b2AABB){ { -3.8f, -4.1f }, { 3.8f, -0.8f } }, 80 );
-			scene->pumped += moved;
-			scene->stall = moved > 0 ? 0 : scene->stall + 1;
+			b2FluidAmount moved = Pump( scene, fluid, (b2AABB){ { -3.8f, -4.1f }, { 3.8f, -0.8f } }, 0.5f );
+			scene->pumped += moved.area;
+			scene->stall = moved.count > 0 ? 0 : scene->stall + 1;
 			scene->longestStall = scene->stall > scene->longestStall && t > 5.0f ? scene->stall : scene->longestStall;
 		}
 		break;
@@ -1420,12 +1401,10 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 
 		case lab_wheel:
 		{
-			// The outlet runs at 4 m/s, about 15 particles a frame across its 1.2 m, and faster for more, a little
-			// ahead of the sump
 			b2EmitterDef outlet = b2Emitter_GetDef( scene->emitter );
-			outlet.velocity = (b2Vec2){ 0.0f, -4.4f * b2MaxFloat( 1.0f, scene->control / 15.0f ) };
+			outlet.velocity = (b2Vec2){ 0.0f, -scene->control / LAB_WHEEL_MOUTH };
 			b2Emitter_SetDef( scene->emitter, &outlet );
-			Pump( scene, fluid, (b2AABB){ { -9.5f, -6.8f }, { LAB_WHEEL_SINK_END - 0.6f, -4.0f } }, (int)scene->control );
+			Pump( scene, fluid, (b2AABB){ { -9.5f, -6.8f }, { LAB_WHEEL_SINK_END - 0.6f, -4.0f } }, 0.5f );
 		}
 		break;
 
@@ -1445,10 +1424,11 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 
 		case lab_tap:
 		{
-			// What the basin holds over what it started with is pumped back into the tank from its floor, 10 particles
-			// every fourth frame so that what was put in the tank last time has fallen clear
-			bool over = BasinArea( fluid ) > scene->keep && (int)( t / timeStep + 0.5f ) % 4 == 0;
-			Pump( scene, fluid, (b2AABB){ { -4.0f, 0.0f }, { 4.0f, 0.3f } }, over ? 10 : 0 );
+			// What the basin holds over what it started with is pumped back into the tank from its floor
+			if ( BasinArea( fluid ) > scene->keep )
+			{
+				Pump( scene, fluid, (b2AABB){ { -4.0f, 0.0f }, { 4.0f, 0.3f } }, 0.1f );
+			}
 		}
 		break;
 
@@ -1491,7 +1471,7 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 				float over = LiquidArea( fluid ) - scene->startArea, width = 9.8f;
 				if ( over > 0.0f )
 				{
-					b2Fluid_Remove( fluid, scene->liquids[0], b2MakeBoxRegion( (b2Pos){ -0.5f * width, 0.0f }, (b2Pos){ 0.5f * width, over / width } ), INT_MAX );
+					b2Fluid_Remove( fluid, scene->liquids[0], b2MakeBoxRegion( (b2Pos){ -0.5f * width, 0.0f }, (b2Pos){ 0.5f * width, over / width } ), FLT_MAX );
 				}
 			}
 			break;
@@ -1505,7 +1485,7 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 			b2EmitterDef tap = b2Emitter_GetDef( scene->emitter );
 			tap.velocity = (b2Vec2){ 0.0f, -scene->control };
 			b2Emitter_SetDef( scene->emitter, &tap );
-			scene->drained += b2Fluid_Remove( fluid, b2_nullLiquidId, b2MakeShapeRegion( scene->drain ), INT_MAX );
+			scene->drained += b2Fluid_Remove( fluid, b2_nullLiquidId, b2MakeShapeRegion( scene->drain ), FLT_MAX ).area;
 			b2Fluid_Accelerate( fluid, b2_nullLiquidId, b2MakeShapeRegion( scene->fan ), (b2Vec2){ LAB_BASIN_FAN * timeStep, 0.0f } );
 		}
 		break;
@@ -1516,7 +1496,7 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 			float over = LiquidArea( fluid ) - scene->startArea, width = 2.0f * LAB_SPRINKLER_HALF;
 			if ( over > 0.0f )
 			{
-				b2Fluid_Remove( fluid, scene->liquids[0], b2MakeBoxRegion( (b2Pos){ -0.5f * width, 0.0f }, (b2Pos){ 0.5f * width, over / width } ), INT_MAX );
+				b2Fluid_Remove( fluid, scene->liquids[0], b2MakeBoxRegion( (b2Pos){ -0.5f * width, 0.0f }, (b2Pos){ 0.5f * width, over / width } ), FLT_MAX );
 			}
 		}
 		break;
@@ -1535,5 +1515,5 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 	}
 
 	// Anything that gets out of a scene is taken away and counted, so that a leak shows up as a number
-	scene->leaked += b2Fluid_Remove( fluid, b2_nullLiquidId, b2MakeBoxRegion( (b2Pos){ -1e6f, -1e6f }, (b2Pos){ 1e6f, -30.0f } ), INT_MAX );
+	scene->leaked += b2Fluid_Remove( fluid, b2_nullLiquidId, b2MakeBoxRegion( (b2Pos){ -1e6f, -1e6f }, (b2Pos){ 1e6f, -30.0f } ), FLT_MAX ).count;
 }

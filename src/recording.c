@@ -595,7 +595,15 @@ void b2RecW_EMITTERDEF( b2RecBuffer* buf, b2EmitterDef v )
 	b2RecW_POSITION( buf, v.point2 );
 	b2RecW_VEC2( buf, v.velocity );
 	b2RecW_BOOL( buf, v.enabled );
+	b2RecW_F32( buf, v.area );
 	// internalValue omitted
+}
+
+void b2RecW_AMOUNT( b2RecBuffer* buf, b2FluidAmount v )
+{
+	b2RecW_I32( buf, v.count );
+	b2RecW_F32( buf, v.area );
+	b2RecW_F32( buf, v.mass );
 }
 
 // Every field of every kind, so a region reads back whole whatever its type
@@ -840,7 +848,7 @@ void b2RecEndRecord( b2Recording* rec )
 #undef B2_REC_RETWRITE_RET_JOINTID
 #undef B2_REC_RETWRITE
 
-// fluidfun: the same for the fluid's creates, and for its calls that return how many particles they touched
+// fluidfun: the same for the fluid's creates, and for its calls that return how much they touched
 #define B2_REC_FLUID_RETWRITE( op, Name, idType, idW )                                                                           \
 	void b2RecWriteRet_##Name( b2Recording* rec, const b2RecArgs_##Name* a, idType id )                                          \
 	{                                                                                                                            \
@@ -857,6 +865,7 @@ void b2RecEndRecord( b2Recording* rec )
 #define B2_REC_FLUID_RETWRITE_RET_LIQUIDID( op, Name ) B2_REC_FLUID_RETWRITE( op, Name, b2LiquidId, b2RecW_LIQUIDID )
 #define B2_REC_FLUID_RETWRITE_RET_EMITTERID( op, Name ) B2_REC_FLUID_RETWRITE( op, Name, b2EmitterId, b2RecW_EMITTERID )
 #define B2_REC_FLUID_RETWRITE_RET_I32( op, Name ) B2_REC_FLUID_RETWRITE( op, Name, int32_t, b2RecW_I32 )
+#define B2_REC_FLUID_RETWRITE_RET_AMOUNT( op, Name ) B2_REC_FLUID_RETWRITE( op, Name, b2FluidAmount, b2RecW_AMOUNT )
 #define B2_REC_FLUID_OP( op, Name, RET, ... ) B2_REC_FLUID_RETWRITE_##RET( op, Name )
 #include "recording_fluid_ops.inl"
 #undef B2_REC_FLUID_OP
@@ -865,6 +874,7 @@ void b2RecEndRecord( b2Recording* rec )
 #undef B2_REC_FLUID_RETWRITE_RET_LIQUIDID
 #undef B2_REC_FLUID_RETWRITE_RET_EMITTERID
 #undef B2_REC_FLUID_RETWRITE_RET_I32
+#undef B2_REC_FLUID_RETWRITE_RET_AMOUNT
 #undef B2_REC_FLUID_RETWRITE
 
 // Lifecycle

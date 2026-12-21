@@ -31,7 +31,7 @@
 #include "recording.h"
 
 #define B2F_SNAP_MAGIC 0x444C4646u // 'FFLD'
-#define B2F_SNAP_VERSION 10u
+#define B2F_SNAP_VERSION 11u
 
 // The structs written whole. A change to any of them changes this, and an image of another layout is refused.
 static uint32_t FluidLayoutHash( void )
@@ -469,6 +469,7 @@ uint64_t b2fHashFluid( const b2World* world, uint64_t hash, bool deep )
 		hash = ( hash ^ (uint64_t)emitter->alive ) * B2_SNAP_FNV_PRIME;
 		hash = MixBits( hash, &emitter->travel, sizeof( float ) );
 		hash = MixBits( hash, &emitter->rows, sizeof( int ) );
+		hash = MixBits( hash, &emitter->def.area, sizeof( float ) );
 	}
 	hash = MixBits( hash, &f->coarsenLiquids, sizeof( uint32_t ) );
 	for ( int k = 0; k < f->coarsenNot.count; ++k )

@@ -3,11 +3,12 @@
 // Include with B2_REC_FLUID_OP and ARG defined. No commas between ARG tokens.
 //
 // B2_REC_FLUID_OP( subop, Name, RET, ARGS )
-//   RET in { RET_NONE, RET_FLUIDID, RET_LIQUIDID, RET_EMITTERID, RET_I32 }
+//   RET in { RET_NONE, RET_FLUIDID, RET_LIQUIDID, RET_EMITTERID, RET_I32, RET_AMOUNT }
 //
 // Every fluid record goes out under the one opcode B2_REC_OP_FLUID, with this subop as the first byte of its payload,
 // so the fork takes a single opcode of Box2D's space and the fluid's calls can grow without meeting Box2D's own. A
-// RET_I32 op appends what the call returned, how many particles it added or changed, which replay compares.
+// RET_I32 op appends what the call returned, how many particles it added or changed, and a RET_AMOUNT op the
+// b2FluidAmount it returned, which replay compares.
 //
 // Subop ranges:
 //   0x01-0x0F  fluid lifecycle and settings
@@ -41,7 +42,8 @@ B2_REC_FLUID_OP( 0x24, LiquidSpawnParticles, RET_I32, ARG( LIQUIDID, liquid ) AR
 // The springs of the particles above, after them
 B2_REC_FLUID_OP( 0x25, LiquidSpawnSprings, RET_NONE, ARG( LIQUIDID, liquid ) ARG( SPRINGS, springs ) )
 
-B2_REC_FLUID_OP( 0x30, FluidRemove, RET_I32, ARG( FLUIDID, fluid ) ARG( LIQUIDID, liquid ) ARG( REGION, region ) ARG( I32, maxCount ) )
+B2_REC_FLUID_OP( 0x30, FluidRemove, RET_AMOUNT,
+				 ARG( FLUIDID, fluid ) ARG( LIQUIDID, liquid ) ARG( REGION, region ) ARG( F32, maxArea ) )
 B2_REC_FLUID_OP( 0x31, FluidAccelerate, RET_I32,
 				 ARG( FLUIDID, fluid ) ARG( LIQUIDID, liquid ) ARG( REGION, region ) ARG( VEC2, velocityChange ) )
 B2_REC_FLUID_OP( 0x32, FluidBlendVelocity, RET_I32,

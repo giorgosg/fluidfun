@@ -532,6 +532,17 @@ B2_API b2FluidRegion b2MakeProxyRegion( b2Pos origin, const b2ShapeProxy* proxy 
 
 /**@}*/
 
+/// An amount of liquid
+typedef struct b2FluidAmount
+{
+	/// Particles
+	int count;
+	/// The area they fill at rest, 0.866 s^2 for a particle of size s, in length units squared
+	float area;
+	/// That area times each particle's liquid's density
+	float mass;
+} b2FluidAmount;
+
 /**
  * @defgroup fluid_push Removing and Pushing
  * Removing liquid and changing its velocity, from code rather than by bodies.
@@ -545,12 +556,23 @@ B2_API b2FluidRegion b2MakeProxyRegion( b2Pos origin, const b2ShapeProxy* proxy 
  */
 
 /// Remove the particles inside a region, of one liquid, or of every liquid if liquidId is null, but no more than
-/// maxCount of them, INT_MAX for all. When there are more, the first in the fluid's own order go: row by row up the
-/// world's y axis, then any added since the last substep, by splits at the end of the step and by spawns after it. A
-/// capped drain feeding an emitter is a pump with a steady flow. A drain is a sensor shape the caller empties each
-/// step. Returns how many went. The others keep their ids, and springs to a particle that went are dropped. Call
-/// between steps.
-B2_API int b2Fluid_Remove( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRegion region, int maxCount );
+/// maxArea of liquid: FLT_MAX for all, and none at zero or below, as when a pump's pipe is made smaller than what is in
+/// it. The area is that at rest, as b2Fluid_Measure gives it. Returns what went. The others keep their ids, and springs
+/// to a particle that went are dropped. A drain is a sensor shape the caller empties before each step. For a pump,
+/// which puts back what it takes, see b2EmitterDef::area.
+///
+/// When there is more, the first in the fluid's own order go: row by row up the world's y axis, then any added since the
+/// last substep, by splits at the end of the step and by spawns after it. It stops at the first particle that would
+/// take it past maxArea, so it never takes more, and usually a little less. It does not look for a smaller one instead,
+/// which would leave the coarse particles behind. So a maxArea under the area of the next particle in line takes nothing,
+/// however often it is asked. Particles get coarser with depth: at the default spacing the finest hold 0.0055 m^2 and
+/// those under 2.5 m of water up to 0.09. To drain at a rate, carry what was not taken over to the next step:
+/// @code
+/// owed += rate * timeStep;
+/// owed -= b2Fluid_Remove( fluidId, liquidId, region, owed ).area;
+/// @endcode
+/// Call between steps.
+B2_API b2FluidAmount b2Fluid_Remove( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRegion region, float maxArea );
 
 /// Add a velocity to every particle in a region. Called once it is an impulse; called every step with an acceleration
 /// times the step's time it is a steady force, such as wind.
@@ -613,6 +635,26 @@ typedef struct b2EmitterDef
 	b2Vec2 velocity;
 	/// An emitter that is not enabled adds nothing and keeps its place in the stream
 	bool enabled;
+	/// The liquid it has left to pour, as area at rest, in length units squared. It falls by 0.866 particleSpacing^2 for
+	/// each particle the emitter adds, and b2Emitter_GetDef gives what is left. FLT_MAX, the default, never runs out. Set
+	/// to 2, it pours 2 m^2, short by less than one particle, and stops, and what is left stays under that. Add to it to
+	/// pour more.
+	///
+	/// A pump is a drain that fills what an emitter pours from. Before each step, top the emitter up from the sump:
+	/// @code
+	/// b2EmitterDef outlet = b2Emitter_GetDef( outletId );
+	/// outlet.area += b2Fluid_Remove( fluidId, liquidId, sump, pipe - outlet.area ).area;
+	/// b2Emitter_SetDef( outletId, &outlet );
+	/// @endcode
+	/// where pipe is how much the pump holds, and the outlet's area starts at zero. The mouth and velocity set the flow
+	/// while the sump can feed it. No liquid is made or lost: what is out of the liquid is in outlet.area. The pipe must
+	/// hold more than the coarsest particle in the sump (see b2Fluid_Remove) and what the mouth pours in a step together,
+	/// or the pump falls behind or stops.
+	///
+	/// A row across the mouth that there is not enough left for is made shorter, in the middle of the mouth, so the
+	/// stream of a pump whose sump runs low gets thinner. With less than a particle left the stream stops, and with more
+	/// it starts again at the mouth: no liquid is owed for the time between.
+	float area;
 
 	/// Used internally to detect a valid definition. DO NOT SET.
 	int internalValue;
@@ -625,8 +667,8 @@ B2_API b2EmitterDef b2DefaultEmitterDef( void );
 /// liquid has travelled since the last row, each where it would have got to by then, so the stream is as dense as a
 /// spawn whatever the step time and speed. A mouth narrower than the spacing gets one particle a row. Particles start
 /// at the finest size with the emitter's velocity. It stops quietly while the fluid is full at
-/// b2FluidDef::maxCapacity, and ends when its liquid or its body is destroyed. Returns b2_nullEmitterId if the fluid
-/// already has B2_MAX_EMITTERS. Call between steps.
+/// b2FluidDef::maxCapacity or it has no b2EmitterDef::area left, and ends when its liquid or its body is destroyed.
+/// Returns b2_nullEmitterId if the fluid already has B2_MAX_EMITTERS. Call between steps.
 B2_API b2EmitterId b2CreateEmitter( b2LiquidId liquidId, const b2EmitterDef* def );
 
 /// Remove an emitter. The liquid it has given stays. Call between steps.
@@ -635,7 +677,8 @@ B2_API void b2DestroyEmitter( b2EmitterId emitterId );
 /// Whether the id names an emitter that still exists. Destroying its liquid, its fluid or its body ends it.
 B2_API bool b2Emitter_IsValid( b2EmitterId emitterId );
 
-/// Change an emitter between steps, its body included. It keeps how far the liquid has gone since its last row.
+/// Change an emitter between steps, its body included. It keeps how far the liquid has gone since its last row. Start
+/// from b2Emitter_GetDef: b2EmitterDef::area falls as the emitter pours, and an older def would put it back.
 B2_API void b2Emitter_SetDef( b2EmitterId emitterId, const b2EmitterDef* def );
 
 /// An emitter's settings as they are now
@@ -849,17 +892,6 @@ B2_API float b2Fluid_GetSensorArea( b2FluidId fluidId, b2ShapeId sensorShapeId )
  * How much liquid there is in a place, and where its surface is.
  * @{
  */
-
-/// An amount of liquid
-typedef struct b2FluidAmount
-{
-	/// Particles
-	int count;
-	/// The area they fill at rest, 0.866 s^2 for a particle of size s, in length units squared
-	float area;
-	/// That area times each particle's liquid's density
-	float mass;
-} b2FluidAmount;
 
 /// The liquid inside a region, of one liquid, or of every liquid if liquidId is null, counted now with a loop over every
 /// particle. Call it between steps.

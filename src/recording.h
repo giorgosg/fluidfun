@@ -55,7 +55,7 @@ typedef struct b2World b2World;
 // Box2D may give a format of its own. 'FF' and the fork's format number, which counts changes to the fluid's records
 // and snapshot section. A file with zero here was written by Box2D itself, has no fluid records, and loads as before;
 // any other value refuses to load. Box2D's own reader ignores the field, and skips the fluid's records as unknown.
-#define B2_REC_FORK_FLUIDFUN 0x4646000Cu
+#define B2_REC_FORK_FLUIDFUN 0x4646000Du
 // The one opcode the fluid's records go out under, each with a subop from recording_fluid_ops.inl first
 #define B2_REC_OP_FLUID 0xFE
 
@@ -266,6 +266,7 @@ void b2RecW_EMITTERID( b2RecBuffer* buf, b2EmitterId v );
 void b2RecW_FLUIDDEF( b2RecBuffer* buf, b2FluidDef v );
 void b2RecW_LIQUIDDEF( b2RecBuffer* buf, b2LiquidDef v );
 void b2RecW_EMITTERDEF( b2RecBuffer* buf, b2EmitterDef v );
+void b2RecW_AMOUNT( b2RecBuffer* buf, b2FluidAmount v );
 void b2RecW_REGION( b2RecBuffer* buf, b2FluidRegion v );
 void b2RecW_PARTICLES( b2RecBuffer* buf, b2RecParticles v );
 void b2RecW_SPRINGS( b2RecBuffer* buf, b2RecSprings v );
@@ -298,6 +299,7 @@ void b2RecEndRecord( b2Recording* rec );
 #define B2_REC_RETDECL_RET_LIQUIDID( Name ) void b2RecWriteRet_##Name( b2Recording* rec, const b2RecArgs_##Name* a, b2LiquidId id );
 #define B2_REC_RETDECL_RET_EMITTERID( Name ) void b2RecWriteRet_##Name( b2Recording* rec, const b2RecArgs_##Name* a, b2EmitterId id );
 #define B2_REC_RETDECL_RET_I32( Name ) void b2RecWriteRet_##Name( b2Recording* rec, const b2RecArgs_##Name* a, int32_t result );
+#define B2_REC_RETDECL_RET_AMOUNT( Name ) void b2RecWriteRet_##Name( b2Recording* rec, const b2RecArgs_##Name* a, b2FluidAmount result );
 #define B2_REC_OP( op, Name, RET, ... ) B2_REC_RETDECL_##RET( Name )
 #include "recording_ops.inl"
 #define B2_REC_FLUID_OP B2_REC_OP
@@ -308,6 +310,7 @@ void b2RecEndRecord( b2Recording* rec );
 #undef B2_REC_RETDECL_RET_LIQUIDID
 #undef B2_REC_RETDECL_RET_EMITTERID
 #undef B2_REC_RETDECL_RET_I32
+#undef B2_REC_RETDECL_RET_AMOUNT
 #undef B2_REC_RETDECL_RET_NONE
 #undef B2_REC_RETDECL_RET_BODYID
 #undef B2_REC_RETDECL_RET_SHAPEID

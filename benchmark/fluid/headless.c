@@ -1142,11 +1142,11 @@ int main( int argc, char** argv )
 		}
 		if ( scene.type == lab_drain )
 		{
-			printf( "  pumped %d stall %.1fs\n", scene.pumped, (double)scene.longestStall / 60.0 );
+			printf( "  pumped %.1f m^2, longest stall %.1fs\n", (double)scene.pumped, (double)scene.longestStall / 60.0 );
 		}
 		if ( scene.type == lab_basin )
 		{
-			printf( "  drained %d\n", scene.drained );
+			printf( "  drained %.1f m^2\n", (double)scene.drained );
 		}
 		{
 			const float* size = particles.sizes;

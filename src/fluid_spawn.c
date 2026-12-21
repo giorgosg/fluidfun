@@ -9,6 +9,7 @@
 #include "recording.h"
 #include "shape.h"
 
+#include <float.h>
 #include <string.h>
 
 // Liquid spawns its spawnSpacing of the solver's spacings apart, 1.09 by default, which is 0.97 of particleSpacing. A
@@ -569,6 +570,7 @@ b2EmitterDef b2DefaultEmitterDef( void )
 	b2EmitterDef def = { 0 };
 	def.point2 = (b2Pos){ b2_lengthUnitsPerMeter, 0.0f };
 	def.enabled = true;
+	def.area = FLT_MAX;
 	def.internalValue = B2_SECRET_COOKIE;
 	return def;
 }
@@ -580,6 +582,7 @@ static bool IsValidEmitterDef( const b2EmitterDef* def, uint16_t world0 )
 	B2_CHECK_INPUT_RETURN( B2_IS_NULL( def->bodyId ) || ( def->bodyId.world0 == world0 && b2Body_IsValid( def->bodyId ) ), false );
 	B2_CHECK_INPUT_RETURN( b2IsValidPos( def->point1 ) && b2IsValidPos( def->point2 ), false );
 	B2_CHECK_INPUT_RETURN( b2IsValidVec2( def->velocity ), false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->area ) && def->area >= 0.0f, false );
 	return true;
 }
 
@@ -722,6 +725,9 @@ void b2fDestroyEmitters( b2fFluid* f, int liquid )
 // is summed, a row is owed each time it passes the row spacing, and what is left over is how far that row has gone
 // since: it is put that far along the emitter's velocity, which is also where it would be by now.
 //
+// Each particle is paid for out of the def's area. A row that the area left cannot fill gets the particles it can, side
+// by side in the middle of the mouth, so that a pump short of liquid pours a thinner stream rather than a lopsided one.
+//
 // A mouth on a body is placed where the body is at the start of the step, and its velocity turned with the body. A row
 // that left a moving mouth some time ago has moved with the liquid's velocity over the ground, the mouth with the
 // body's, so it is now ahead of the mouth by the velocity relative to the mouth: the same offset as for a fixed mouth.
@@ -766,16 +772,34 @@ void b2fStepEmitters( b2fFluid* f, float timeStep )
 		int count = (int)( length / spacing + 0.5f );
 		count = count > 1 ? count : 1;
 		float step = 1.0f / (float)count;
+		float particleArea = (float)b2fRestArea( f->def.particleSpacing );
 		emitter->travel += speed * timeStep;
 		while ( emitter->travel >= rowSpacing )
 		{
+			int filled = count;
+			if ( def->area < (float)count * particleArea )
+			{
+				// The quotient can round up past what is left
+				filled = (int)( def->area / particleArea );
+				filled -= (float)filled * particleArea > def->area ? 1 : 0;
+			}
+			if ( filled == 0 )
+			{
+				// Empty: nothing is owed for the time it stays empty, and the next row starts at the mouth, a whole row
+				// behind the last at least
+				emitter->travel = 0.0f;
+				break;
+			}
+
 			emitter->travel -= rowSpacing;
 			b2Vec2 ahead = b2MulSV( emitter->travel / speed, v );
 			float shift = emitter->rows & 1 ? 0.75f : 0.25f;
+			// Of an odd number of places left out, the spare one changes ends with the shift
+			int first = ( count - filled + ( emitter->rows & 1 ) ) / 2, added = 0;
 			emitter->rows += 1;
 			b2Pos middle = b2OffsetPos( point1, b2MulAdd( ahead, 0.5f, mouth ) );
 			WakeAround( f, middle, 0.5f * b2AbsFloat( mouth.x ), 0.5f * b2AbsFloat( mouth.y ) );
-			for ( int k = 0; k < count; ++k )
+			for ( int k = first; k < first + filled; ++k )
 			{
 				b2Pos p = b2OffsetPos( point1, b2MulAdd( ahead, ( (float)k + shift ) * step, mouth ) );
 				b2Vec2 velocity = riding ? b2Add( v, b2Body_GetWorldPointVelocity( def->bodyId, p ) ) : v;
@@ -785,7 +809,9 @@ void b2fStepEmitters( b2fFluid* f, float timeStep )
 					emitter->travel = 0.0f;
 					break;
 				}
+				added += 1;
 			}
+			emitter->def.area -= (float)added * particleArea;
 		}
 	}
 }

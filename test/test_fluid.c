@@ -10,7 +10,6 @@
 #include "box2d/fluidfun.h"
 
 #include <float.h>
-#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -578,7 +577,7 @@ static int FluidSpawnAndRemove( void )
 		outside[particles.ids[i]] = in == false;
 	}
 	ENSURE( inBox > 0 );
-	ENSURE( b2Fluid_Remove( fluidId, b2_nullLiquidId, b2MakeBoxRegion( lower, upper ), INT_MAX ) == inBox );
+	ENSURE( b2Fluid_Remove( fluidId, b2_nullLiquidId, b2MakeBoxRegion( lower, upper ), FLT_MAX ).count == inBox );
 	particles = b2Fluid_GetParticles( fluidId );
 	ENSURE( particles.count == total - inBox && b2Fluid_GetParticleCount( fluidId ) == particles.count );
 	ENSURE( IdsAreUnique( particles ) );
@@ -610,7 +609,12 @@ static int FluidSpawnAndRemove( void )
 			heightOf[particles.ids[i]] = (float)particles.positions[i].y;
 			gone[particles.ids[i]] = true;
 		}
-		ENSURE( b2Fluid_Remove( fluidId, b2_nullLiquidId, b2MakeBoxRegion( boxLower, boxUpper ), 10 ) == 10 );
+		// Half a particle over ten, which all have the finest size
+		float each = 0.8660254f * def.particleSpacing * def.particleSpacing;
+		b2FluidAmount capped = b2Fluid_Remove( fluidId, b2_nullLiquidId, b2MakeBoxRegion( boxLower, boxUpper ), 10.5f * each );
+		ENSURE( capped.count == 10 );
+		ENSURE( fabsf( capped.area - 10.0f * each ) < 0.001f * each );
+		ENSURE( fabsf( capped.mass - water.density * capped.area ) < 0.001f * capped.mass );
 		particles = b2Fluid_GetParticles( fluidId );
 		ENSURE( particles.count == startCount - 10 );
 		for ( int i = 0; i < particles.count; ++i )
@@ -627,7 +631,7 @@ static int FluidSpawnAndRemove( void )
 			}
 		}
 		ENSURE( goneCount == 10 );
-		ENSURE( b2Fluid_Remove( fluidId, b2_nullLiquidId, b2MakeBoxRegion( boxLower, boxUpper ), 0 ) == 0 );
+		ENSURE( b2Fluid_Remove( fluidId, b2_nullLiquidId, b2MakeBoxRegion( boxLower, boxUpper ), 0.0f ).count == 0 );
 		free( heightOf );
 		free( gone );
 	}
@@ -638,7 +642,7 @@ static int FluidSpawnAndRemove( void )
 	b2LiquidId oilId = b2CreateLiquid( fluidId, &oil );
 	int oilCount = b2Liquid_SpawnCircle( oilId, ( b2Pos ){ -0.3f, 0.0f }, 0.3f, b2Vec2_zero );
 	int before = b2Fluid_GetParticleCount( fluidId );
-	ENSURE( b2Fluid_Remove( fluidId, oilId, b2MakeBoxRegion( ( b2Pos ){ -1.0f, -1.0f }, ( b2Pos ){ 0.0f, 1.0f } ), INT_MAX ) == oilCount );
+	ENSURE( b2Fluid_Remove( fluidId, oilId, b2MakeBoxRegion( ( b2Pos ){ -1.0f, -1.0f }, ( b2Pos ){ 0.0f, 1.0f } ), FLT_MAX ).count == oilCount );
 	ENSURE( b2Fluid_GetParticleCount( fluidId ) == before - oilCount );
 	ENSURE( b2Fluid_Measure( fluidId, b2_nullLiquidId, b2MakeBoxRegion( ( b2Pos ){ -0.5f, -0.5f }, ( b2Pos ){ -0.1f, 0.5f } ) ).count > 0 );
 
@@ -648,8 +652,8 @@ static int FluidSpawnAndRemove( void )
 	sensorDef.isSensor = true;
 	b2Circle drain = { { -3.0f, 2.0f }, 0.5f };
 	b2ShapeId drainId = b2CreateCircleShape( groundId, &sensorDef, &drain );
-	ENSURE( b2Fluid_Remove( fluidId, oilId, b2MakeShapeRegion( drainId ), INT_MAX ) == 0 );
-	ENSURE( b2Fluid_Remove( fluidId, waterId, b2MakeShapeRegion( drainId ), INT_MAX ) > 0 );
+	ENSURE( b2Fluid_Remove( fluidId, oilId, b2MakeShapeRegion( drainId ), FLT_MAX ).count == 0 );
+	ENSURE( b2Fluid_Remove( fluidId, waterId, b2MakeShapeRegion( drainId ), FLT_MAX ).count > 0 );
 	particles = b2Fluid_GetParticles( fluidId );
 	for ( int i = 0; i < particles.count; ++i )
 	{
@@ -1967,7 +1971,7 @@ static int FluidSpawnSprings( void )
 	b2Liquid_SpawnCircle( liquids[0], ( b2Pos ){ 0.0f, 0.0f }, 0.5f, ( b2Vec2 ){ 0.5f, 0.25f } );
 	b2World_Step( worlds[0], 1.0f / 60.0f, 4 );
 	b2FluidRegion slice = b2MakeBoxRegion( ( b2Pos ){ -0.05f, -1.0f }, ( b2Pos ){ 0.05f, 1.0f } );
-	ENSURE( b2Fluid_Remove( fluids[0], liquids[0], slice, INT_MAX ) > 0 );
+	ENSURE( b2Fluid_Remove( fluids[0], liquids[0], slice, FLT_MAX ).count > 0 );
 	b2Liquid_SpawnCircle( liquids[0], ( b2Pos ){ 0.0f, 2.0f }, 0.2f, b2Vec2_zero );
 
 	b2ParticleSpawnDef given = SavedParticles( fluids[0] );
@@ -2217,6 +2221,12 @@ static int FluidInvalidDefs( void )
 	badVelocity.velocity = ( b2Vec2 ){ 0.0f, INFINITY };
 	FLUID_REJECTS( b2Emitter_SetDef( emitterId, &badVelocity ) );
 	ENSURE( b2Emitter_GetDef( emitterId ).velocity.y == -1.0f );
+	b2EmitterDef badArea = b2Emitter_GetDef( emitterId );
+	badArea.area = -1.0f;
+	FLUID_REJECTS( b2Emitter_SetDef( emitterId, &badArea ) );
+	ENSURE( b2Emitter_GetDef( emitterId ).area == FLT_MAX );
+	b2FluidRegion place = b2MakeBoxRegion( ( b2Pos ){ -1.0f, -1.0f }, ( b2Pos ){ 1.0f, 1.0f } );
+	FLUID_REJECTS( b2Fluid_Remove( fluidId, waterId, place, NAN ) );
 
 	// A def that skipped its default function fails the cookie assert, where asserts are built in
 #if !defined( NDEBUG ) || defined( B2_ENABLE_ASSERT )
@@ -2319,10 +2329,79 @@ static int FluidRegions( void )
 	int inCircle = b2Fluid_Measure( fluidId, b2_nullLiquidId, circleRegion ).count;
 	ENSURE( b2Fluid_Accelerate( fluidId, b2_nullLiquidId, circleRegion, ( b2Vec2 ){ 1.0f, 0.0f } ) == inCircle );
 	ENSURE( b2Fluid_BlendVelocity( fluidId, waterId, circleRegion, b2Vec2_zero, 1.0f ) == inCircle );
-	ENSURE( b2Fluid_Remove( fluidId, waterId, circleRegion, 5 ) == 5 );
-	ENSURE( b2Fluid_Remove( fluidId, b2_nullLiquidId, circleRegion, INT_MAX ) == inCircle - 5 );
+	ENSURE( b2Fluid_Remove( fluidId, waterId, circleRegion, 0.0f ).count == 0 );
+	ENSURE( b2Fluid_Remove( fluidId, waterId, circleRegion, -1.0f ).count == 0 );
+	ENSURE( b2Fluid_Remove( fluidId, b2_nullLiquidId, circleRegion, FLT_MAX ).count == inCircle );
 	ENSURE( b2Fluid_GetParticleCount( fluidId ) == count - inCircle );
 	ENSURE( b2Fluid_Measure( fluidId, waterId, circleRegion ).count == 0 );
+
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
+// Liquid taken and poured by area: a capped removal among mixed sizes, an emitter that stops, and a pump made of both
+static int FluidPump( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	worldDef.gravity = b2Vec2_zero;
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidDef def = b2DefaultFluidDef();
+	b2FluidId fluidId = b2CreateFluid( worldId, &def );
+	b2LiquidDef water = b2DefaultLiquidDef();
+	b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
+	b2FluidRegion everywhere = b2MakeBoxRegion( ( b2Pos ){ -50.0f, -50.0f }, ( b2Pos ){ 50.0f, 50.0f } );
+	float fine = 0.8660254f * def.particleSpacing * def.particleSpacing;
+
+	// Room for two fine particles, but the second in line is coarse: it stops there, and does not skip to the third
+	b2Pos positions[3] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 2.0f, 0.0f } };
+	float sizes[3] = { def.particleSpacing, 3.0f * def.particleSpacing, def.particleSpacing };
+	b2ParticleSpawnDef three = b2DefaultParticleSpawnDef();
+	three.count = 3;
+	three.positions = positions;
+	three.sizes = sizes;
+	ENSURE( b2Liquid_SpawnParticles( waterId, &three ) == 3 );
+	ENSURE( b2Fluid_Remove( fluidId, waterId, everywhere, 2.5f * fine ).count == 1 );
+	ENSURE( b2Fluid_Remove( fluidId, waterId, everywhere, 2.5f * fine ).count == 0 );
+	// What was measured is enough to take it all
+	b2FluidAmount left = b2Fluid_Measure( fluidId, waterId, everywhere );
+	b2FluidAmount taken = b2Fluid_Remove( fluidId, waterId, everywhere, left.area );
+	ENSURE( left.count == 2 && taken.count == 2 && taken.area == left.area && taken.mass == left.mass );
+
+	// An emitter pours its area, short by less than a particle
+	float pour = 0.3f;
+	b2EmitterDef outlet = b2DefaultEmitterDef();
+	outlet.point1 = ( b2Pos ){ -0.25f, 0.0f };
+	outlet.point2 = ( b2Pos ){ 0.25f, 0.0f };
+	outlet.velocity = ( b2Vec2 ){ 0.0f, -2.0f };
+	outlet.area = pour;
+	b2EmitterId outletId = b2CreateEmitter( waterId, &outlet );
+	for ( int i = 0; i < 40; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	float poured = b2Fluid_Measure( fluidId, waterId, everywhere ).area;
+	outlet = b2Emitter_GetDef( outletId );
+	ENSURE( 0.0f <= outlet.area && outlet.area < fine );
+	ENSURE( fabsf( poured + outlet.area - pour ) < 1e-4f );
+
+	// A pump keeps the liquid between what is out and what is in its pipe, here one too small to fill every row
+	for ( int i = 0; i < 120; ++i )
+	{
+		outlet = b2Emitter_GetDef( outletId );
+		outlet.area += b2Fluid_Remove( fluidId, waterId, everywhere, 3.5f * fine - outlet.area ).area;
+		ENSURE( outlet.area <= 3.5f * fine );
+		b2Emitter_SetDef( outletId, &outlet );
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+	int newest = 0;
+	for ( int i = 0; i < particles.count; ++i )
+	{
+		newest = particles.ids[i] > newest ? particles.ids[i] : newest;
+	}
+	ENSURE( newest > 100 );
+	outlet = b2Emitter_GetDef( outletId );
+	ENSURE( fabsf( b2Fluid_Measure( fluidId, waterId, everywhere ).area + outlet.area - pour ) < 1e-4f );
 
 	b2DestroyWorld( worldId );
 	return 0;
@@ -2589,6 +2668,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidHashAcrossWorlds );
 	RUN_SUBTEST( FluidInvalidDefs );
 	RUN_SUBTEST( FluidRegions );
+	RUN_SUBTEST( FluidPump );
 	RUN_SUBTEST( FluidEmitterOnBody );
 	RUN_SUBTEST( FluidLengthUnits );
 	return 0;

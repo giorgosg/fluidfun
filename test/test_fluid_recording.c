@@ -129,13 +129,15 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		hose.point1 = ( b2Pos ){ -0.1f, -0.06f };
 		hose.point2 = ( b2Pos ){ 0.1f, -0.06f };
 		hose.velocity = ( b2Vec2 ){ 0.0f, -1.5f };
+		// Runs out before its liquid goes
+		hose.area = 0.03f;
 		s->hose = b2CreateEmitter( s->oil, &hose );
 	}
 	if ( 4 <= frame && frame < 10 )
 	{
 		b2Fluid_Accelerate( s->fluid, s->water, b2MakeBoxRegion( ( b2Pos ){ -2.0f, 0.0f }, ( b2Pos ){ -1.0f, 1.0f } ),
 							( b2Vec2 ){ 0.05f, 0.0f } );
-		b2Fluid_Remove( s->fluid, b2_nullLiquidId, b2MakeShapeRegion( s->drain ), 10 );
+		b2Fluid_Remove( s->fluid, b2_nullLiquidId, b2MakeShapeRegion( s->drain ), 0.06f );
 	}
 	if ( frame == 6 )
 	{
