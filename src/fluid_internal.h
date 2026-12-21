@@ -98,6 +98,10 @@ static inline float b2fLatticeSize( float size )
 	return ( 1.0f / B2F_REST_PITCH ) * size;
 }
 
+// A merging particle is removed once it is down to this fraction of the finest mass, or one step's exchange
+// (fluid_adapt.c), so no particle is smaller than its square root, half, of particleSpacing
+#define B2F_REMOVE_FLOOR 0.25f
+
 #define B2F_WALL_TABLE_SIZE 128
 
 // A page of the L1 data cache's indexing: its sets are picked by address bits 6-11, the offset in 4 KB
@@ -233,6 +237,14 @@ typedef struct b2fIdSlot
 {
 	int id, index;
 } b2fIdSlot;
+
+// The particle ids from first up to but not including end
+typedef struct b2fIdRange
+{
+	int first, end;
+} b2fIdRange;
+
+b2DeclareArray( b2fIdRange );
 
 // Bounds of particle centres
 typedef struct b2fBox
@@ -840,9 +852,12 @@ struct b2fFluid
 	float maxRadius;
 	int nextParticleId;
 	// Particles spawned since the last step that take their sizes at the start of the next one, before they move: those
-	// of each liquid with a bit in coarsenLiquids and an id from coarsenFrom of that liquid on
+	// of each liquid with a bit in coarsenLiquids and an id from coarsenFrom of that liquid on, but for those in
+	// coarsenNot, which came with sizes of their own (b2Liquid_SpawnParticles). coarsenNot is in order of id, and empty
+	// unless such a spawn followed one that waits, in the same liquid (b2fWaitsForSize).
 	uint32_t coarsenLiquids;
 	int coarsenFrom[B2F_MAX_LIQUIDS];
+	b2Array( b2fIdRange ) coarsenNot;
 	float wallTable[B2F_WALL_TABLE_SIZE + 1][4];
 
 	// The grid over the awake particles, sorted every substep
@@ -1301,6 +1316,30 @@ void b2fFreeState( b2fFluid* f );
 // toward at the end of the step
 void b2fSizeTargets( b2fFluid* f, b2SubStepContext* context );
 bool b2fAdaptSizes( b2fFluid* f );
+// Whether particle i is one of those that take their sizes at the start of the next step
+static inline bool b2fWaitsForSize( const b2fFluid* f, int i )
+{
+	int l = f->liquid[i], id = f->id[i];
+	if ( ( f->coarsenLiquids >> l & 1u ) == 0 || id < f->coarsenFrom[l] )
+	{
+		return false;
+	}
+	// The first range that ends past the id
+	int low = 0, high = f->coarsenNot.count;
+	while ( low < high )
+	{
+		int middle = ( low + high ) / 2;
+		if ( f->coarsenNot.data[middle].end <= id )
+		{
+			low = middle + 1;
+		}
+		else
+		{
+			high = middle;
+		}
+	}
+	return low == f->coarsenNot.count || id < f->coarsenNot.data[low].first;
+}
 // Whether particles wait since their spawn for their sizes before a step of h a substep; forgets them if none can change
 bool b2fSpawnsWaiting( b2fFluid* f, float h );
 // Gives them the sizes their depth asks for, with no movement, and settles them, on the workers of the context

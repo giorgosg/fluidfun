@@ -37,6 +37,7 @@ B2_REC_FLUID_OP( 0x22, LiquidSpawnCapsule, RET_I32,
 				 ARG( LIQUIDID, liquid ) ARG( POSITION, center1 ) ARG( POSITION, center2 ) ARG( F32, radius ) ARG( VEC2, velocity ) )
 B2_REC_FLUID_OP( 0x23, LiquidSpawnPolygon, RET_I32,
 				 ARG( LIQUIDID, liquid ) ARG( POSITION, origin ) ARG( ROT, rotation ) ARG( POLYGON, polygon ) ARG( VEC2, velocity ) )
+B2_REC_FLUID_OP( 0x24, LiquidSpawnParticles, RET_I32, ARG( LIQUIDID, liquid ) ARG( PARTICLES, particles ) )
 
 B2_REC_FLUID_OP( 0x30, FluidRemove, RET_I32, ARG( FLUIDID, fluid ) ARG( LIQUIDID, liquid ) ARG( REGION, region ) ARG( I32, maxCount ) )
 B2_REC_FLUID_OP( 0x31, FluidAccelerate, RET_I32,

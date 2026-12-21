@@ -71,8 +71,8 @@ are also available directly, without recording, for save states and rollback. Se
 This fork's fluid (`box2d/fluidfun.h`) is recorded and snapshotted with the world. Every call that
 changes the fluid is recorded: `b2CreateFluid`, `b2DestroyFluid`, the `b2Fluid_Set*` setters and
 `b2Fluid_EnableSleep`,
-`b2CreateLiquid`, `b2DestroyLiquid`, `b2Liquid_SetDef`, `b2Liquid_SetCohesionBetween`, the four
-`b2Liquid_Spawn*`, `b2Fluid_Remove`, `b2Fluid_Accelerate`, `b2Fluid_BlendVelocity`,
+`b2CreateLiquid`, `b2DestroyLiquid`, `b2Liquid_SetDef`, `b2Liquid_SetCohesionBetween`, the
+`b2Liquid_Spawn*` calls, `b2Fluid_Remove`, `b2Fluid_Accelerate`, `b2Fluid_BlendVelocity`,
 `b2Fluid_Explode`, `b2CreateEmitter`, `b2DestroyEmitter` and `b2Emitter_SetDef`. `b2World_Explode`
 throws the liquid itself, so its record covers both. Queries and events (`b2Fluid_GetParticles`,
 `b2Fluid_Measure`, `b2Fluid_GetSurfaceHeight`, `b2Fluid_GetEvents` and the rest) are not recorded,
@@ -92,7 +92,8 @@ particle with its springs and its sleep, the bodies and sensors it reports on, a
 so a recording can start with liquid already running, a backward scrub lands on the exact liquid of
 that frame, and `b2World_RestoreFromSnapshot` brings back the liquid and its ids. The fluid adds
 about 40 bytes a particle to a snapshot. A recording adds about 100 to 200 bytes a frame for the
-scenes in the samples, mostly the state hash and an emitter's or a drain's calls.
+scenes in the samples, mostly the state hash and an emitter's or a drain's calls. `b2Liquid_SpawnParticles` adds 20 bytes for each
+particle it is given, 28 in a build for large worlds.
 
 The replay viewer draws the liquid's particles, coloured by liquid. `b2World_GetFluid` gives the
 fluid of a world that came from a snapshot or a replay.

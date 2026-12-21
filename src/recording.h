@@ -55,7 +55,7 @@ typedef struct b2World b2World;
 // Box2D may give a format of its own. 'FF' and the fork's format number, which counts changes to the fluid's records
 // and snapshot section. A file with zero here was written by Box2D itself, has no fluid records, and loads as before;
 // any other value refuses to load. Box2D's own reader ignores the field, and skips the fluid's records as unknown.
-#define B2_REC_FORK_FLUIDFUN 0x4646000Au
+#define B2_REC_FORK_FLUIDFUN 0x4646000Bu
 // The one opcode the fluid's records go out under, each with a subop from recording_fluid_ops.inl first
 #define B2_REC_OP_FLUID 0xFE
 
@@ -152,6 +152,16 @@ typedef b2FluidDef b2RecCType_FLUIDDEF;
 typedef b2LiquidDef b2RecCType_LIQUIDDEF;
 typedef b2EmitterDef b2RecCType_EMITTERDEF;
 typedef b2FluidRegion b2RecCType_REGION;
+// The particles of a b2Liquid_SpawnParticles call, or of a block of them: arrays of count values each
+typedef struct b2RecParticles
+{
+	int count;
+	const b2Pos* positions;
+	const float* velocitiesX;
+	const float* velocitiesY;
+	const float* sizes;
+} b2RecParticles;
+typedef b2RecParticles b2RecCType_PARTICLES;
 
 // Codegen pass 1a: arg structs, generated in recording.c, declared here for call sites.
 // These are typedef'd in recording.c before the write helpers, but must be visible
@@ -248,6 +258,7 @@ void b2RecW_FLUIDDEF( b2RecBuffer* buf, b2FluidDef v );
 void b2RecW_LIQUIDDEF( b2RecBuffer* buf, b2LiquidDef v );
 void b2RecW_EMITTERDEF( b2RecBuffer* buf, b2EmitterDef v );
 void b2RecW_REGION( b2RecBuffer* buf, b2FluidRegion v );
+void b2RecW_PARTICLES( b2RecBuffer* buf, b2RecParticles v );
 
 // Record framing
 void b2RecBeginRecord( b2Recording* rec, uint8_t opcode );

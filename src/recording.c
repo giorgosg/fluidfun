@@ -609,6 +609,18 @@ void b2RecW_REGION( b2RecBuffer* buf, b2FluidRegion v )
 	b2RecW_SHAPEPROXY( buf, v.proxy );
 }
 
+void b2RecW_PARTICLES( b2RecBuffer* buf, b2RecParticles v )
+{
+	b2RecW_I32( buf, v.count );
+	for ( int i = 0; i < v.count; ++i )
+	{
+		b2RecW_POSITION( buf, v.positions[i] );
+		b2RecW_F32( buf, v.velocitiesX[i] );
+		b2RecW_F32( buf, v.velocitiesY[i] );
+		b2RecW_F32( buf, v.sizes[i] );
+	}
+}
+
 // Patch helpers for query hit-count backfill
 
 int b2RecReserveU32( b2RecBuffer* buf )

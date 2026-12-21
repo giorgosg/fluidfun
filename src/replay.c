@@ -772,6 +772,34 @@ static bool b2RecReserveScratch( b2RecReader* rdr, void** data, int* cap, int ne
 	return true;
 }
 
+// The particles and the count the call returned fill the rest of their record, which the reader ends at
+// (b2RecDispatchFluid), so any other count is refused before anything is read or spawned
+b2RecParticles b2RecR_PARTICLES( b2RecReader* rdr )
+{
+	b2RecParticles v = { 0 };
+	int count = b2RecR_I32( rdr );
+	int64_t bytes = (int64_t)count * (int64_t)( sizeof( b2Pos ) + 3 * sizeof( float ) ) + 4;
+	if ( rdr->ok == false || count < 0 || bytes != rdr->size - rdr->cursor )
+	{
+		rdr->ok = false;
+		return v;
+	}
+	if ( b2RecReserveScratch( rdr, (void**)&rdr->particlePositions, &rdr->particlePositionCap, count, (int)sizeof( b2Pos ) ) == false ||
+		 b2RecReserveScratch( rdr, (void**)&rdr->particleFloats, &rdr->particleFloatCap, 3 * count, (int)sizeof( float ) ) == false )
+	{
+		return v;
+	}
+	float *vx = rdr->particleFloats, *vy = vx + count, *sizes = vy + count;
+	for ( int i = 0; i < count; ++i )
+	{
+		rdr->particlePositions[i] = b2RecR_POSITION( rdr );
+		vx[i] = b2RecR_F32( rdr );
+		vy[i] = b2RecR_F32( rdr );
+		sizes[i] = b2RecR_F32( rdr );
+	}
+	return ( b2RecParticles ){ count, rdr->particlePositions, vx, vy, sizes };
+}
+
 // Overflow-safe growth for the player's accumulating draw arrays. Counts come from the replay
 // itself, not the file, so this only guards the byte-size multiply. Preserves keep elements.
 static void b2RecGrow( void** data, int* capacity, int need, int keep, int elemSize )
@@ -2320,6 +2348,17 @@ static void b2RecDispatch_LiquidSpawnPolygon( const b2RecArgs_LiquidSpawnPolygon
 	}
 }
 
+static void b2RecDispatch_LiquidSpawnParticles( const b2RecArgs_LiquidSpawnParticles* a, b2RecReader* rdr )
+{
+	b2LiquidId id = b2RecMakeLiquidId( rdr, a->liquid );
+	if ( b2RecLiquidOk( rdr, id ) )
+	{
+		const b2RecParticles* p = &a->particles;
+		b2RecCheckCount( rdr, "spawn",
+						 b2Liquid_SpawnParticles( id, p->count, p->positions, p->velocitiesX, p->velocitiesY, p->sizes ) );
+	}
+}
+
 static void b2RecDispatch_FluidRemove( const b2RecArgs_FluidRemove* a, b2RecReader* rdr )
 {
 	b2FluidId id = b2RecMakeFluidId( rdr, a->fluid );
@@ -2392,12 +2431,16 @@ static void b2RecDispatch_EmitterSetDef( const b2RecArgs_EmitterSetDef* a, b2Rec
 	}
 }
 
-// One fluid record: the subop, then the args, as the manifest reads them
+// One fluid record: the subop, then the args, as the manifest reads them. The reader ends where the record does, so a bad
+// count in it cannot read into the next one.
 static void b2RecDispatchFluid( b2RecReader* rdr, int payloadStart, uint32_t payloadSize )
 {
+	int size = rdr->size;
+	rdr->size = payloadStart + (int)payloadSize;
 	uint8_t subop = b2RecR_U8( rdr );
 	if ( rdr->ok == false )
 	{
+		rdr->size = size;
 		return;
 	}
 
@@ -2424,6 +2467,7 @@ static void b2RecDispatchFluid( b2RecReader* rdr, int payloadStart, uint32_t pay
 			rdr->cursor = payloadStart + (int)payloadSize;
 			break;
 	}
+	rdr->size = size;
 }
 
 static void b2RecDispatch_StateHash( const b2RecArgs_StateHash* a, b2RecReader* rdr )
@@ -2643,6 +2687,10 @@ b2Replay* b2CreateReplay( const void* data, int size, int workerCount )
 	player->rdr.chainPointCap = 0;
 	player->rdr.chainMaterials = NULL;
 	player->rdr.chainMaterialCap = 0;
+	player->rdr.particlePositions = NULL;
+	player->rdr.particlePositionCap = 0;
+	player->rdr.particleFloats = NULL;
+	player->rdr.particleFloatCap = 0;
 	player->rdr.hits = NULL;
 	player->rdr.hitCap = 0;
 	player->rdr.owner = player;
@@ -3055,6 +3103,14 @@ void b2DestroyReplay( b2Replay* player )
 	if ( player->rdr.chainMaterials != NULL )
 	{
 		b2Free( player->rdr.chainMaterials, player->rdr.chainMaterialCap * (int)sizeof( b2SurfaceMaterial ) );
+	}
+	if ( player->rdr.particlePositions != NULL )
+	{
+		b2Free( player->rdr.particlePositions, player->rdr.particlePositionCap * (int)sizeof( b2Pos ) );
+	}
+	if ( player->rdr.particleFloats != NULL )
+	{
+		b2Free( player->rdr.particleFloats, player->rdr.particleFloatCap * (int)sizeof( float ) );
 	}
 	if ( player->rdr.hits != NULL )
 	{

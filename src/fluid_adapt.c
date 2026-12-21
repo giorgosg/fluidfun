@@ -36,8 +36,6 @@ enum
 #define B2F_SPEED_MEMORY 0.5f
 #define B2F_MAX_CHILDREN 7
 
-// A merging particle is removed once it is down to this fraction of the finest mass, or one step's exchange
-#define B2F_REMOVE_FLOOR 0.25f
 
 // Boxes asked per cell when measuring depth by fill, each this much smaller than the last
 #define B2F_BOX_LEVELS 8
@@ -492,7 +490,7 @@ static bool BoxMeasure( b2fFluid* f, b2SubStepContext* context, float* depth, fl
 		int cx = (int)( (float)( p.x - originX ) / cell ), cy = (int)( (float)( p.y - originY ) / cell );
 		int c = ( rankY[cy] + 1 ) * stride + rankX[cx] + 1;
 		int l = f->liquid[i];
-		bool spawned = settle && ( f->coarsenLiquids >> l & 1u ) != 0 && f->id[i] >= f->coarsenFrom[l];
+		bool spawned = settle && b2fWaitsForSize( f, i );
 		double m = f->fineArea * f->size[i] * f->size[i] * ( spawned ? spawnInverse[l] : inverse[l] );
 		f->boxMass[c] += m;
 		f->boxPx[c] += m * f->vx[i];
@@ -1078,7 +1076,7 @@ static void SizeTargets( b2fFluid* f, b2SubStepContext* context, float elapsed, 
 	for ( int i = 0; i < n; ++i )
 	{
 		const b2fLiquidSizes* liquid = sizes + f->liquid[i];
-		bool stays = settle ? ( f->coarsenLiquids >> f->liquid[i] & 1u ) == 0 || f->id[i] < f->coarsenFrom[f->liquid[i]] : Evaluated( f, i, false ) == false;
+		bool stays = settle ? b2fWaitsForSize( f, i ) == false : Evaluated( f, i, false ) == false;
 		if ( stays )
 		{
 			float s = f->size[i] / fineSize;
@@ -1495,8 +1493,7 @@ bool b2fAdaptSizes( b2fFluid* f )
 // and all other liquid, stay where they are while the merged ones settle.
 static bool IsMerged( const b2fFluid* f, int i )
 {
-	int l = f->liquid[i];
-	return ( f->coarsenLiquids >> l & 1u ) != 0 && f->id[i] >= f->coarsenFrom[l] && f->size[i] > 1.0001f * f->def.particleSpacing;
+	return f->size[i] > 1.0001f * f->def.particleSpacing && b2fWaitsForSize( f, i );
 }
 
 // Settling stops once no merged particle moves more than this share of its lattice size in an iteration, or after this
@@ -1649,6 +1646,7 @@ bool b2fSpawnsWaiting( b2fFluid* f, float h )
 	if ( f->coarsenLiquids == 0 || f->adaptive == false || f->count == 0 || h <= 0.0f )
 	{
 		f->coarsenLiquids = 0;
+		b2Array_Clear( f->coarsenNot );
 		return false;
 	}
 	return true;
@@ -1677,4 +1675,5 @@ void b2fCoarsenSpawned( b2fFluid* f, b2SubStepContext* context, float h )
 
 	SettleMerged( f, context );
 	f->coarsenLiquids = 0;
+	b2Array_Clear( f->coarsenNot );
 }
