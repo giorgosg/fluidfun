@@ -170,7 +170,25 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		b2Liquid_SpawnPolygon( s->water, ( b2Pos ){ -1.0f, 0.9f }, b2MakeRot( 0.4f ), &box, b2Vec2_zero );
 		b2Pos drops[3] = { { -1.7f, 1.0f }, { -1.5f, 1.1f }, { -1.4f, 1.3f } };
 		float speeds[3] = { 0.5f, 0.0f, -0.5f }, sizes[3] = { 0.08f, 0.12f, 0.2f };
-		b2Liquid_SpawnParticles( s->water, 3, drops, speeds, NULL, sizes );
+		// Joined by springs, which water leaves out
+		int ids[3] = { 7, 9, 8 };
+		b2FluidSpring springs[2] = { { 7, 8, 0.1f }, { 8, 9, 0.12f } };
+		b2ParticleSpawnDef given = b2DefaultParticleSpawnDef();
+		given.count = 3;
+		given.positions = drops;
+		given.velocitiesX = speeds;
+		given.sizes = sizes;
+		given.ids = ids;
+		given.springs = springs;
+		given.springCount = 2;
+		b2Liquid_SpawnParticles( s->water, &given );
+		// The jelly takes them, and the third drop, which has yet to form its own, does so
+		float same[3] = { 0.08f, 0.08f, 0.08f };
+		bool formed[3] = { true, false, true };
+		given.springsFormed = formed;
+		given.sizes = same;
+		given.springCount = 1;
+		b2Liquid_SpawnParticles( s->jelly, &given );
 	}
 	if ( frame == SNAPSHOT_FRAME )
 	{

@@ -343,11 +343,11 @@ void b2fSpringGroups( b2fFluid* f, bool settle )
 	}
 	// Every spring once, for its pair. A spring whose end has gone, or is of another liquid, joins nothing: the next
 	// spring pass removes it without working it out.
-	const b2fSpring* springs = f->springs.data;
+	const b2FluidSpring* springs = f->springs.data;
 	for ( int s = 0; s < f->springs.count; ++s )
 	{
-		int i = springs[s].rest >= 0.0f ? b2fFindParticle( f, springs[s].a ) : -1;
-		int j = i >= 0 ? b2fFindParticle( f, springs[s].b ) : -1;
+		int i = springs[s].restLength >= 0.0f ? b2fFindParticle( f, springs[s].idA ) : -1;
+		int j = i >= 0 ? b2fFindParticle( f, springs[s].idB ) : -1;
 		if ( j < 0 || f->liquid[i] != f->liquid[j] )
 		{
 			continue;

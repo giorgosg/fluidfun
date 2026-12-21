@@ -71,6 +71,10 @@ typedef struct b2RecReader
 	int particlePositionCap;
 	float* particleFloats;
 	int particleFloatCap;
+	bool* particleFormed;
+	int particleFormedCap;
+	b2FluidSpring* springs;
+	int springCap;
 
 	// Scratch for recorded query hits; grown on demand, freed with the player
 	b2RecRecordedHit* hits;
@@ -206,6 +210,7 @@ b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr );
 b2EmitterDef b2RecR_EMITTERDEF( b2RecReader* rdr );
 b2FluidRegion b2RecR_REGION( b2RecReader* rdr );
 b2RecParticles b2RecR_PARTICLES( b2RecReader* rdr );
+b2RecSprings b2RecR_SPRINGS( b2RecReader* rdr );
 
 // Grow the reader's hit scratch to at least n entries
 void b2RecEnsureHits( b2RecReader* rdr, int n );

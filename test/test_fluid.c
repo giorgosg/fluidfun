@@ -1259,8 +1259,8 @@ static int FluidCrowdedSprings( void )
 	int* springsOfId = calloc( (size_t)f->nextParticleId, sizeof( int ) );
 	for ( int s = 0; s < f->springs.count; ++s )
 	{
-		springsOfId[f->springs.data[s].a] += 1;
-		springsOfId[f->springs.data[s].b] += 1;
+		springsOfId[f->springs.data[s].idA] += 1;
+		springsOfId[f->springs.data[s].idB] += 1;
 	}
 	int* neighbours = calloc( (size_t)f->count, sizeof( int ) );
 	for ( int c = 0; c < f->pairChunkCount; ++c )
@@ -1854,6 +1854,24 @@ static int FluidFarStray( void )
 	return 0;
 }
 
+// Everything a fluid gives of its particles and springs, to spawn them again
+static b2ParticleSpawnDef SavedParticles( b2FluidId fluidId )
+{
+	b2FluidParticles p = b2Fluid_GetParticles( fluidId );
+	b2FluidSprings s = b2Fluid_GetSprings( fluidId );
+	b2ParticleSpawnDef def = b2DefaultParticleSpawnDef();
+	def.count = p.count;
+	def.positions = p.positions;
+	def.velocitiesX = p.velocitiesX;
+	def.velocitiesY = p.velocitiesY;
+	def.sizes = p.sizes;
+	def.ids = p.ids;
+	def.springsFormed = p.springsFormed;
+	def.springs = s.springs;
+	def.springCount = s.count;
+	return def;
+}
+
 // Particles read out and put in again in another world, between two boxes of the same liquid that wait for their sizes:
 // the start of the step grades the boxes and leaves the array's particles as they came, and so does a world made from a
 // snapshot taken while they wait. The fluid's own arrays can be passed as well, and a full fluid takes the first ones.
@@ -1876,7 +1894,8 @@ static int FluidSpawnParticles( void )
 	b2FluidId fluidId = b2CreateFluid( worldId, &def );
 	b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
 	int left = b2Liquid_SpawnBox( waterId, ( b2Pos ){ -4.0f, -1.0f }, ( b2Pos ){ -2.0f, 1.0f }, b2Vec2_zero );
-	ENSURE( b2Liquid_SpawnParticles( waterId, count, saved.positions, saved.velocitiesX, saved.velocitiesY, saved.sizes ) == count );
+	b2ParticleSpawnDef given = SavedParticles( firstFluidId );
+	ENSURE( b2Liquid_SpawnParticles( waterId, &given ) == count );
 	b2Liquid_SpawnBox( waterId, ( b2Pos ){ 2.0f, -1.0f }, ( b2Pos ){ 4.0f, 1.0f }, b2Vec2_zero );
 
 	int size = b2World_GetSnapshot( worldId, NULL, 0 );
@@ -1915,13 +1934,82 @@ static int FluidSpawnParticles( void )
 	{
 		b2FluidParticles own = b2Fluid_GetParticles( fluidId );
 		b2Pos last = own.positions[def.maxCapacity - total < total ? def.maxCapacity - total - 1 : total - 1];
-		int added = b2Liquid_SpawnParticles( waterId, total, own.positions, NULL, NULL, own.sizes );
+		given = SavedParticles( fluidId );
+		int added = b2Liquid_SpawnParticles( waterId, &given );
 		ENSURE( added == b2MinInt( total, def.maxCapacity - total ) );
 		total += added;
 		own = b2Fluid_GetParticles( fluidId );
 		ENSURE( own.count == total && own.positions[total - 1].x == last.x && own.positions[total - 1].y == last.y );
 	}
 	b2DestroyWorld( worldId );
+	return 0;
+}
+
+// Jelly cut in two, read out with its springs, some of them to particles that went, and put in again in another world
+// moves on bit for bit as it would have and stays cut, and a drop of it not yet stepped still forms its springs. The
+// fluid's own arrays can be passed, springs too, and a full fluid makes none to a particle it had no room for.
+static int FluidSpawnSprings( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2FluidDef def = b2DefaultFluidDef();
+	b2LiquidDef jelly = b2MakeJellyDef();
+	b2WorldId worlds[2];
+	b2FluidId fluids[2];
+	b2LiquidId liquids[2];
+	for ( int w = 0; w < 2; ++w )
+	{
+		worlds[w] = b2CreateWorld( &worldDef );
+		fluids[w] = b2CreateFluid( worlds[w], &def );
+		liquids[w] = b2CreateLiquid( fluids[w], &jelly );
+		def.capacity = 1;
+		def.maxCapacity = 400;
+	}
+	b2Liquid_SpawnCircle( liquids[0], ( b2Pos ){ 0.0f, 0.0f }, 0.5f, ( b2Vec2 ){ 0.5f, 0.25f } );
+	b2World_Step( worlds[0], 1.0f / 60.0f, 4 );
+	b2FluidRegion slice = b2MakeBoxRegion( ( b2Pos ){ -0.05f, -1.0f }, ( b2Pos ){ 0.05f, 1.0f } );
+	ENSURE( b2Fluid_Remove( fluids[0], liquids[0], slice, INT_MAX ) > 0 );
+	b2Liquid_SpawnCircle( liquids[0], ( b2Pos ){ 0.0f, 2.0f }, 0.2f, b2Vec2_zero );
+
+	b2ParticleSpawnDef given = SavedParticles( fluids[0] );
+	b2FluidSprings saved = b2Fluid_GetSprings( fluids[0] );
+	int count = given.count;
+	ENSURE( b2Liquid_SpawnParticles( liquids[1], &given ) == count );
+	ENSURE( 0 < b2Fluid_GetSprings( fluids[1] ).count && b2Fluid_GetSprings( fluids[1] ).count < saved.count );
+	for ( int step = 0; step < 10; ++step )
+	{
+		b2World_Step( worlds[0], 1.0f / 60.0f, 4 );
+		b2World_Step( worlds[1], 1.0f / 60.0f, 4 );
+	}
+	b2FluidParticles a = b2Fluid_GetParticles( fluids[0] ), b = b2Fluid_GetParticles( fluids[1] );
+	ENSURE( a.count == count && b.count == count );
+	ENSURE( memcmp( a.positions, b.positions, (size_t)count * sizeof( b2Pos ) ) == 0 );
+	saved = b2Fluid_GetSprings( fluids[1] );
+	ENSURE( saved.count == b2Fluid_GetSprings( fluids[0] ).count );
+
+	// Its own arrays, both of which move, until it is full
+	int total = count, springs = saved.count, newest = 0;
+	for ( int i = 0; i < count; ++i )
+	{
+		newest = b2MaxInt( newest, b.ids[i] );
+	}
+	while ( total < def.maxCapacity )
+	{
+		given = SavedParticles( fluids[1] );
+		int added = b2Liquid_SpawnParticles( liquids[1], &given );
+		ENSURE( added == b2MinInt( total, def.maxCapacity - total ) );
+		saved = b2Fluid_GetSprings( fluids[1] );
+		ENSURE( added == total ? saved.count == 2 * springs : saved.count < 2 * springs );
+		for ( int s = springs; s < saved.count; ++s )
+		{
+			ENSURE( newest < b2MinInt( saved.springs[s].idA, saved.springs[s].idB ) );
+			ENSURE( b2MaxInt( saved.springs[s].idA, saved.springs[s].idB ) <= newest + added );
+		}
+		total += added;
+		newest += added;
+		springs = saved.count;
+	}
+	b2DestroyWorld( worlds[0] );
+	b2DestroyWorld( worlds[1] );
 	return 0;
 }
 
@@ -2047,14 +2135,64 @@ static int FluidInvalidDefs( void )
 	b2Pos points[2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f } }, badPoints[2] = { { 0.0f, 0.0f }, { 0.0f, NAN } };
 	float badFloats[2] = { 0.0f, INFINITY }, spacing = def.particleSpacing;
 	float badSizes[4][2] = { { spacing, 0.0f }, { spacing, 0.4f * spacing }, { spacing, 1.1f * water.tuning.adaptiveRatio * spacing }, { spacing, NAN } };
-	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, -1, points, NULL, NULL, NULL ) );
-	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, 2, NULL, NULL, NULL, NULL ) );
-	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, 2, badPoints, NULL, NULL, NULL ) );
-	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, 2, points, badFloats, NULL, NULL ) );
-	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, 2, points, NULL, badFloats, NULL ) );
+	b2ParticleSpawnDef good = b2DefaultParticleSpawnDef(), badSpawns[9];
+	good.count = 2;
+	good.positions = points;
+	for ( int k = 0; k < 9; ++k )
+	{
+		badSpawns[k] = good;
+	}
+	badSpawns[0].count = -1;
+	badSpawns[1].positions = NULL;
+	badSpawns[2].positions = badPoints;
+	badSpawns[3].velocitiesX = badFloats;
+	badSpawns[4].velocitiesY = badFloats;
 	for ( int k = 0; k < 4; ++k )
 	{
-		FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, 2, points, NULL, NULL, badSizes[k] ) );
+		badSpawns[5 + k].sizes = badSizes[k];
+	}
+	for ( int k = 0; k < 9; ++k )
+	{
+		FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, badSpawns + k ) );
+	}
+
+	// Nor do bad springs: without ids, two particles of one id, a pair twice, a particle to itself, bad rest lengths,
+	// and more at a particle than a fluid gives it
+	b2Pos row[18] = { 0 };
+	int ids[18], sameIds[18] = { 0 };
+	b2FluidSpring star[17];
+	for ( int i = 0; i < 18; ++i )
+	{
+		ids[i] = 50 - 3 * i;
+	}
+	for ( int i = 0; i < 17; ++i )
+	{
+		star[i] = ( b2FluidSpring ){ ids[i + 1], ids[0], spacing };
+	}
+	good.count = 18;
+	good.positions = row;
+	good.ids = ids;
+	good.springs = star;
+	good.springCount = 17;
+	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, &good ) );
+	good.springCount = 16;
+	good.ids = NULL;
+	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, &good ) );
+	good.ids = sameIds;
+	FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, &good ) );
+	good.ids = ids;
+	b2FluidSpring badSprings[4] = {
+		{ ids[0], ids[1], spacing },
+		{ ids[5], ids[5], spacing },
+		{ ids[5], ids[6], -spacing },
+		{ ids[5], ids[6], NAN },
+	};
+	for ( int k = 0; k < 4; ++k )
+	{
+		b2FluidSpring was = star[15];
+		star[15] = badSprings[k];
+		FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, &good ) );
+		star[15] = was;
 	}
 	ENSURE( b2Fluid_GetParticleCount( fluidId ) == 0 );
 
@@ -2443,6 +2581,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidAdaptiveGravity );
 	RUN_SUBTEST( FluidCoarsenSpawns );
 	RUN_SUBTEST( FluidSpawnParticles );
+	RUN_SUBTEST( FluidSpawnSprings );
 	RUN_SUBTEST( FluidMemory );
 	RUN_SUBTEST( FluidLateAdaptive );
 	RUN_SUBTEST( FluidThinWall );

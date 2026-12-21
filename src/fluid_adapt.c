@@ -36,7 +36,6 @@ enum
 #define B2F_SPEED_MEMORY 0.5f
 #define B2F_MAX_CHILDREN 7
 
-
 // Boxes asked per cell when measuring depth by fill, each this much smaller than the last
 #define B2F_BOX_LEVELS 8
 #define B2F_BOX_STEP 1.5f

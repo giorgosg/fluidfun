@@ -45,7 +45,7 @@ static uint32_t FluidLayoutHash( void )
 	MIX( sizeof( b2EmitterDef ) )
 	MIX( sizeof( b2fLiquid ) )
 	MIX( sizeof( b2fEmitter ) )
-	MIX( sizeof( b2fSpring ) )
+	MIX( sizeof( b2FluidSpring ) )
 	MIX( sizeof( b2fShape ) )
 	MIX( sizeof( b2fBody ) )
 	MIX( sizeof( b2fBodyRecord ) )
@@ -131,7 +131,7 @@ void b2fSerializeFluid( const b2World* world, b2RecBuffer* buf )
 	{
 		W( buf, f->springFormed, n * sizeof( bool ) );
 		WI( buf, f->springs.count );
-		W( buf, f->springs.data, (size_t)f->springs.count * sizeof( b2fSpring ) );
+		W( buf, f->springs.data, (size_t)f->springs.count * sizeof( b2FluidSpring ) );
 	}
 
 	// Gathered by the last step, read by the next step's coarsening before it gathers. The body state pointer is only
@@ -327,9 +327,9 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 		{
 			r->ok = r->ok && ( (const unsigned char*)f->springFormed )[i] <= 1u;
 		}
-		int springCount = RCount( r, INT_MAX / (int)sizeof( b2fSpring ), sizeof( b2fSpring ) );
+		int springCount = RCount( r, INT_MAX / (int)sizeof( b2FluidSpring ), sizeof( b2FluidSpring ) );
 		b2Array_Resize( f->springs, springCount );
-		R( r, f->springs.data, (size_t)springCount * sizeof( b2fSpring ) );
+		R( r, f->springs.data, (size_t)springCount * sizeof( b2FluidSpring ) );
 	}
 
 	int shapeCount = RCount( r, INT_MAX / (int)sizeof( b2fShape ), sizeof( b2fShape ) );
@@ -454,7 +454,7 @@ uint64_t b2fHashFluid( const b2World* world, uint64_t hash, bool deep )
 	{
 		hash = MixBits( hash, f->springFormed, (size_t)f->count * sizeof( bool ) );
 		hash = MixBits( hash, &f->springs.count, sizeof( int ) );
-		hash = MixBits( hash, f->springs.data, (size_t)f->springs.count * sizeof( b2fSpring ) );
+		hash = MixBits( hash, f->springs.data, (size_t)f->springs.count * sizeof( b2FluidSpring ) );
 	}
 	// A liquid's generation is left out: it only tells its ids from those of the slot's earlier liquids, and it comes
 	// from the world slot's liquidSerial, which outlives the world, so the same world built again in the slot would hash

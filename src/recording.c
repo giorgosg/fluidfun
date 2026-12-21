@@ -618,6 +618,18 @@ void b2RecW_PARTICLES( b2RecBuffer* buf, b2RecParticles v )
 		b2RecW_F32( buf, v.velocitiesX[i] );
 		b2RecW_F32( buf, v.velocitiesY[i] );
 		b2RecW_F32( buf, v.sizes[i] );
+		b2RecW_BOOL( buf, v.springsFormed != NULL && v.springsFormed[i] );
+	}
+}
+
+void b2RecW_SPRINGS( b2RecBuffer* buf, b2RecSprings v )
+{
+	b2RecW_I32( buf, v.count );
+	for ( int i = 0; i < v.count; ++i )
+	{
+		b2RecW_I32( buf, v.springs[i].idA );
+		b2RecW_I32( buf, v.springs[i].idB );
+		b2RecW_F32( buf, v.springs[i].restLength );
 	}
 }
 
