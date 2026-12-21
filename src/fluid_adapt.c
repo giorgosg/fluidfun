@@ -1642,7 +1642,12 @@ static void SettleMerged( b2fFluid* f, b2SubStepContext* context )
 // again, since merges and splits change the particles and their sizes.
 bool b2fSpawnsWaiting( b2fFluid* f, float h )
 {
-	if ( f->coarsenLiquids == 0 || f->adaptive == false || f->count == 0 || h <= 0.0f )
+	// A step of no time, as an app takes while it is paused, moves nothing, so the spawns go on waiting
+	if ( h <= 0.0f )
+	{
+		return false;
+	}
+	if ( f->coarsenLiquids == 0 || f->adaptive == false || f->count == 0 )
 	{
 		f->coarsenLiquids = 0;
 		b2Array_Clear( f->coarsenNot );
