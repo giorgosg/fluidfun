@@ -41,6 +41,10 @@ object. Callbacks and the worker count are kept. User data onbodies, shapes, and
 `b2CreateWorldFromSnapshot` allocates a new world, so use it only when there is no existing world to
 restore into.
 
+In this fork a snapshot holds the world's liquid too. See
+[Finding the liquids and emitters again](@ref recording-fluid-ids) for getting its ids from a loaded
+world.
+
 ## Validation
 
 You can validate your snapshot workflow using `b2World_GetStateHash()`. This function also might be

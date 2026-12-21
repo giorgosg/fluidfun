@@ -276,7 +276,8 @@ B2_API b2LiquidDef b2MakeDoughDef( void );
 /// records none of its own; a replay gives them again from the state.
 B2_API b2FluidId b2CreateFluid( b2WorldId worldId, const b2FluidDef* def );
 
-/// The world's fluid, or b2_nullFluidId if it has none: for a world loaded from a snapshot or stood up by a replay
+/// The world's fluid, or b2_nullFluidId if it has none: for a world loaded from a snapshot or stood up by a replay.
+/// b2Fluid_GetLiquids and b2Fluid_GetEmitters then give what is in it.
 B2_API b2FluidId b2World_GetFluid( b2WorldId worldId );
 
 /// Remove a world's fluid and every particle in it. Destroying the world does this too. Call between steps.
@@ -354,6 +355,12 @@ B2_API int b2Liquid_GetIndex( b2LiquidId liquidId );
 
 /// How many liquids the fluid holds
 B2_API int b2Fluid_GetLiquidCount( b2FluidId fluidId );
+
+/// Get the ids of the fluid's liquids, up to the provided capacity: the same ids their creation returned, or ids for
+/// this world if it came from a snapshot. B2_MAX_LIQUIDS is always room enough. A destroyed liquid leaves a gap in the
+/// numbers b2FluidParticles::liquids uses, so an id's place in this array is not its number: ask b2Liquid_GetIndex.
+/// @returns the number of liquid ids stored in the user array
+B2_API int b2Fluid_GetLiquids( b2FluidId fluidId, b2LiquidId* liquidArray, int capacity );
 
 /// Pull between particles of two different liquids of one fluid, in the units of b2LiquidDef::cohesion. It starts
 /// at zero, so liquids keep apart; a value near their own cohesion lets them cling to each other.
@@ -683,6 +690,17 @@ B2_API void b2Emitter_SetDef( b2EmitterId emitterId, const b2EmitterDef* def );
 
 /// An emitter's settings as they are now
 B2_API b2EmitterDef b2Emitter_GetDef( b2EmitterId emitterId );
+
+/// The liquid an emitter pours
+B2_API b2LiquidId b2Emitter_GetLiquid( b2EmitterId emitterId );
+
+/// How many emitters the fluid has, over all its liquids. One whose body was destroyed is not counted.
+B2_API int b2Fluid_GetEmitterCount( b2FluidId fluidId );
+
+/// Get the ids of the fluid's emitters, those b2Fluid_GetEmitterCount counts, up to the provided capacity: the same ids
+/// their creation returned, or ids for this world if it came from a snapshot. B2_MAX_EMITTERS is always room enough.
+/// @returns the number of emitter ids stored in the user array
+B2_API int b2Fluid_GetEmitters( b2FluidId fluidId, b2EmitterId* emitterArray, int capacity );
 
 /**@}*/
 

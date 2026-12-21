@@ -1082,6 +1082,21 @@ int b2Fluid_GetLiquidCount( b2FluidId fluidId )
 	return count;
 }
 
+int b2Fluid_GetLiquids( b2FluidId fluidId, b2LiquidId* liquidArray, int capacity )
+{
+	b2fFluid* f = b2fGetFluid( fluidId );
+	int count = 0;
+	for ( int i = 0; i < f->liquidCount && count < capacity; ++i )
+	{
+		if ( f->liquids[i].alive )
+		{
+			liquidArray[count] = b2fMakeLiquidId( f, i );
+			count += 1;
+		}
+	}
+	return count;
+}
+
 void b2Liquid_SetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB, float cohesion )
 {
 	b2fFluid *f, *other;

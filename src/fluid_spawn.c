@@ -595,11 +595,16 @@ static void EndEmitter( b2fFluid* f, b2fEmitter* emitter )
 	}
 }
 
+static bool IsBodyGone( const b2fEmitter* emitter )
+{
+	return B2_IS_NON_NULL( emitter->def.bodyId ) && b2Body_IsValid( emitter->def.bodyId ) == false;
+}
+
 // An emitter learns that its body is gone the next time anything looks at it, before a step or through its id. Box2D
 // keeps no list of what refers to a body, and a generation check costs nothing.
 static bool EndIfBodyGone( b2fFluid* f, b2fEmitter* emitter )
 {
-	if ( B2_IS_NON_NULL( emitter->def.bodyId ) && b2Body_IsValid( emitter->def.bodyId ) == false )
+	if ( IsBodyGone( emitter ) )
 	{
 		EndEmitter( f, emitter );
 		return true;
@@ -707,6 +712,43 @@ b2EmitterDef b2Emitter_GetDef( b2EmitterId emitterId )
 {
 	b2fEmitter* emitter = GetEmitter( emitterId );
 	return emitter != NULL ? emitter->def : b2DefaultEmitterDef();
+}
+
+b2LiquidId b2Emitter_GetLiquid( b2EmitterId emitterId )
+{
+	b2fFluid* f;
+	b2fEmitter* emitter = FindEmitter( emitterId, &f );
+	B2_ASSERT( emitter != NULL );
+	return emitter != NULL ? b2fMakeLiquidId( f, emitter->liquid ) : b2_nullLiquidId;
+}
+
+// Counting and listing pass over an emitter whose body is gone but do not end it. Ending it frees its slot for the next
+// emitter made, and a replay, which has no record of the query, would put that one in another slot.
+int b2Fluid_GetEmitterCount( b2FluidId fluidId )
+{
+	const b2fFluid* f = b2fGetFluid( fluidId );
+	int count = 0;
+	for ( int i = 0; i < f->emitterCount; ++i )
+	{
+		count += f->emitters[i].alive && IsBodyGone( f->emitters + i ) == false ? 1 : 0;
+	}
+	return count;
+}
+
+int b2Fluid_GetEmitters( b2FluidId fluidId, b2EmitterId* emitterArray, int capacity )
+{
+	const b2fFluid* f = b2fGetFluid( fluidId );
+	int count = 0;
+	for ( int i = 0; i < f->emitterCount && count < capacity; ++i )
+	{
+		const b2fEmitter* emitter = f->emitters + i;
+		if ( emitter->alive && IsBodyGone( emitter ) == false )
+		{
+			emitterArray[count] = ( b2EmitterId ){ i + 1, fluidId.world0, emitter->generation };
+			count += 1;
+		}
+	}
+	return count;
 }
 
 void b2fDestroyEmitters( b2fFluid* f, int liquid )
