@@ -127,6 +127,9 @@ closed.enabled = false;
 b2Emitter_SetDef( tapId, &closed );
 ```
 
+An emitter runs until you stop it. To pour a fixed amount, set `area`, in square metres: with 2 it pours 2 m²
+and stops, short by less than one particle. `b2Emitter_GetDef` tells how much is left.
+
 ### Removing liquid
 
 `b2Fluid_Remove` takes away the liquid inside a *region*: a box, a shape or a shape proxy. A drain is a
@@ -140,11 +143,48 @@ b2Polygon drainBox = b2MakeOffsetBox( 0.5f, 0.25f, (b2Vec2){ 3.5f, 0.25f }, b2Ro
 b2ShapeId drainId = b2CreatePolygonShape( groundId, &drainDef, &drainBox );
 
 // Each frame, before b2World_Step. The null liquid id means every liquid.
-b2Fluid_Remove( fluidId, b2_nullLiquidId, b2MakeShapeRegion( drainId ), INT_MAX );
+b2Fluid_Remove( fluidId, b2_nullLiquidId, b2MakeShapeRegion( drainId ), FLT_MAX );
 ```
 
-It returns how many particles went. The last argument is the most to remove, so a limited drain that feeds
-an emitter makes a pump.
+The last argument is the most to remove, as area, and it returns what went: particles, area and mass. Count
+liquid by area, not by particles, since one deep in a pool can hold ten times as much as one at the surface.
+
+It never takes more than you ask for, and it stops at the first particle too big for what is left. So to
+drain slowly, carry what was not taken over to the next step, or a coarse particle can stop the drain for
+good:
+
+```c
+owed += 0.5f * timeStep; // half a square metre a second
+owed -= b2Fluid_Remove( fluidId, waterId, b2MakeShapeRegion( drainId ), owed ).area;
+```
+
+### Pumps
+
+A pump is a drain that fills what an emitter pours from. Make the outlet with nothing in it:
+
+```c
+b2EmitterDef outlet = b2DefaultEmitterDef();
+outlet.point1 = (b2Pos){ -4.0f, 8.0f };
+outlet.point2 = (b2Pos){ -3.0f, 8.0f };
+outlet.velocity = (b2Vec2){ 0.0f, -2.0f };
+outlet.area = 0.0f;
+b2EmitterId outletId = b2CreateEmitter( waterId, &outlet );
+```
+
+Then top it up from the sump before each step:
+
+```c
+const float pipe = 0.5f; // the most the pump holds, in square metres
+b2EmitterDef outlet = b2Emitter_GetDef( outletId );
+outlet.area += b2Fluid_Remove( fluidId, waterId, b2MakeShapeRegion( sumpId ), pipe - outlet.area ).area;
+b2Emitter_SetDef( outletId, &outlet );
+```
+
+The outlet's length and velocity set the flow, 2 m² a second here. If the sump cannot keep up the stream
+gets thinner, and stops when the sump is empty. No liquid is made or lost: what is missing from the world is
+in the pipe. Make the pipe bigger than what the outlet pours in one step plus the coarsest particle in the
+sump, or the pump falls behind or stops. The coarsest in the samples' sumps, up to 2.5 m deep, hold 0.09 m²
+at the default spacing.
 
 ## Liquids and bodies
 

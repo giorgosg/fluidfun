@@ -99,7 +99,8 @@ typedef struct LabScene
 	b2JointId joint;
 	float time;
 	int leaked;
-	int pumped;
+	// By the Deep Drain's pump, as area
+	float pumped;
 	int stall, longestStall;
 
 	// The scene's liquids: its first, then any it adds
@@ -108,17 +109,16 @@ typedef struct LabScene
 	// A second liquid's settings, for scenes whose slider changes it
 	b2LiquidDef second;
 
-	// Liquid a scene keeps where it put it, such as a basin's water, as area in particle sizes squared, so that it
-	// can move the rest back
+	// Liquid a scene keeps where it put it, such as a basin's water, as area at rest, so that it can move the rest back
 	float keep;
 
-	// All the liquid the scene started with, as area at rest, which a pump keeps it at
+	// All the liquid the scene started with, as area at rest, for scenes that add liquid and take as much away
 	float startArea;
 
-	// A scene's emitter, or a pump's outlet, and a sensor it empties each step with what it removed so far
+	// A scene's emitter, or a pump's outlet, and a sensor it empties each step with the area it removed so far
 	b2EmitterId emitter;
 	b2ShapeId drain;
-	int drained;
+	float drained;
 
 	// A sensor the scene blows the liquid along in each step, as a fan would
 	b2ShapeId fan;

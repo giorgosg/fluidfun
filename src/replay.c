@@ -730,6 +730,7 @@ b2EmitterDef b2RecR_EMITTERDEF( b2RecReader* rdr )
 	def.point2 = b2RecR_POSITION( rdr );
 	def.velocity = b2RecR_VEC2( rdr );
 	def.enabled = b2RecR_BOOL( rdr );
+	def.area = b2RecR_F32( rdr );
 	return def;
 }
 
@@ -2223,6 +2224,20 @@ static void b2RecCheckCount( b2RecReader* rdr, const char* kind, int got )
 	}
 }
 
+static void b2RecCheckAmount( b2RecReader* rdr, const char* kind, b2FluidAmount got )
+{
+	b2FluidAmount recorded;
+	recorded.count = b2RecR_I32( rdr );
+	recorded.area = b2RecR_F32( rdr );
+	recorded.mass = b2RecR_F32( rdr );
+	if ( rdr->ok && ( got.count != recorded.count || got.area != recorded.area || got.mass != recorded.mass ) )
+	{
+		printf( "b2ReplayFile: %s took %d particles, area %.9g, mass %.9g, recorded %d, %.9g, %.9g\n", kind, got.count, got.area,
+				got.mass, recorded.count, recorded.area, recorded.mass );
+		rdr->diverged = true;
+	}
+}
+
 static b2FluidRegion b2RecMakeRegion( b2RecReader* rdr, b2FluidRegion region )
 {
 	if ( region.type == b2_shapeRegion )
@@ -2408,7 +2423,7 @@ static void b2RecDispatch_FluidRemove( const b2RecArgs_FluidRemove* a, b2RecRead
 	b2LiquidId liquid = b2RecMakeLiquidId( rdr, a->liquid );
 	if ( b2RecFluidOk( rdr, id ) && b2RecLiquidOk( rdr, liquid ) )
 	{
-		b2RecCheckCount( rdr, "remove", b2Fluid_Remove( id, liquid, b2RecMakeRegion( rdr, a->region ), a->maxCount ) );
+		b2RecCheckAmount( rdr, "remove", b2Fluid_Remove( id, liquid, b2RecMakeRegion( rdr, a->region ), a->maxArea ) );
 	}
 }
 

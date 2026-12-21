@@ -470,7 +470,7 @@ static void MeasureSensors( b2fFluid* f )
 			b2fSensorShape* s = shapes + k;
 			if ( ( s->liquids >> f->liquid[i] & 1u ) != 0 && b2fInsideOutline( &s->outline, p ) )
 			{
-				s->area += 0.8660254 * f->size[i] * f->size[i];
+				s->area += b2fRestArea( f->size[i] );
 			}
 		}
 	}
@@ -618,7 +618,7 @@ b2FluidAmount b2Fluid_Measure( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRe
 			continue;
 		}
 
-		double a = 0.8660254 * f->size[i] * f->size[i];
+		double a = b2fRestArea( f->size[i] );
 		count += 1;
 		area += a;
 		mass += a * f->liquids[f->liquid[i]].def.density;

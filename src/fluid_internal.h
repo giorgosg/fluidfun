@@ -1294,6 +1294,13 @@ static inline bool b2fInsideOutline( const b2fOutline* s, b2Pos p )
 	}
 	return s->type == b2_shapeTypeCount || b2fInsideShape( s, p );
 }
+
+// The area a particle of this size fills at rest, which b2FluidAmount counts and an emitter pays with
+static inline double b2fRestArea( float size )
+{
+	return 0.8660254 * size * size;
+}
+
 // Whether a call that picks particles in a region takes particle i: one of that liquid, or of any for -1, whose centre
 // is inside the outline. The outline is a region, so filters play no part.
 static inline bool b2fPicks( const b2fFluid* f, int liquid, const b2fOutline* outline, int i )
