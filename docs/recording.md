@@ -92,8 +92,9 @@ particle with its springs and its sleep, the bodies and sensors it reports on, a
 so a recording can start with liquid already running, a backward scrub lands on the exact liquid of
 that frame, and `b2World_RestoreFromSnapshot` brings back the liquid and its ids. The fluid adds
 about 40 bytes a particle to a snapshot. A recording adds about 100 to 200 bytes a frame for the
-scenes in the samples, mostly the state hash and an emitter's or a drain's calls. `b2Liquid_SpawnParticles` adds 20 bytes for each
-particle it is given, 28 in a build for large worlds.
+scenes in the samples, mostly the state hash and an emitter's or a drain's calls.
+`b2Liquid_SpawnParticles` adds 21 bytes for each particle it adds, 29 in a build for large worlds,
+and 12 for each spring it makes.
 
 The replay viewer draws the liquid's particles, coloured by liquid. `b2World_GetFluid` gives the
 fluid of a world that came from a snapshot or a replay.

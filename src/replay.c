@@ -8,6 +8,7 @@
 #include "replay.h"
 
 #include "body.h"
+#include "fluid.h"
 #include "physics_world.h"
 #include "snapshot.h"
 
@@ -778,14 +779,15 @@ b2RecParticles b2RecR_PARTICLES( b2RecReader* rdr )
 {
 	b2RecParticles v = { 0 };
 	int count = b2RecR_I32( rdr );
-	int64_t bytes = (int64_t)count * (int64_t)( sizeof( b2Pos ) + 3 * sizeof( float ) ) + 4;
+	int64_t bytes = (int64_t)count * (int64_t)( sizeof( b2Pos ) + 3 * sizeof( float ) + 1 ) + 4;
 	if ( rdr->ok == false || count < 0 || bytes != rdr->size - rdr->cursor )
 	{
 		rdr->ok = false;
 		return v;
 	}
 	if ( b2RecReserveScratch( rdr, (void**)&rdr->particlePositions, &rdr->particlePositionCap, count, (int)sizeof( b2Pos ) ) == false ||
-		 b2RecReserveScratch( rdr, (void**)&rdr->particleFloats, &rdr->particleFloatCap, 3 * count, (int)sizeof( float ) ) == false )
+		 b2RecReserveScratch( rdr, (void**)&rdr->particleFloats, &rdr->particleFloatCap, 3 * count, (int)sizeof( float ) ) == false ||
+		 b2RecReserveScratch( rdr, (void**)&rdr->particleFormed, &rdr->particleFormedCap, count, (int)sizeof( bool ) ) == false )
 	{
 		return v;
 	}
@@ -796,8 +798,34 @@ b2RecParticles b2RecR_PARTICLES( b2RecReader* rdr )
 		vx[i] = b2RecR_F32( rdr );
 		vy[i] = b2RecR_F32( rdr );
 		sizes[i] = b2RecR_F32( rdr );
+		rdr->particleFormed[i] = b2RecR_BOOL( rdr );
 	}
-	return ( b2RecParticles ){ count, rdr->particlePositions, vx, vy, sizes };
+	return ( b2RecParticles ){ count, rdr->particlePositions, vx, vy, sizes, rdr->particleFormed };
+}
+
+// The springs fill the rest of their record too. One the call would have refused fails the read.
+b2RecSprings b2RecR_SPRINGS( b2RecReader* rdr )
+{
+	b2RecSprings v = { 0 };
+	int count = b2RecR_I32( rdr );
+	if ( rdr->ok == false || count < 0 || (int64_t)count * (int64_t)sizeof( b2FluidSpring ) != rdr->size - rdr->cursor )
+	{
+		rdr->ok = false;
+		return v;
+	}
+	if ( b2RecReserveScratch( rdr, (void**)&rdr->springs, &rdr->springCap, count, (int)sizeof( b2FluidSpring ) ) == false )
+	{
+		return v;
+	}
+	for ( int i = 0; i < count; ++i )
+	{
+		b2FluidSpring* spring = rdr->springs + i;
+		spring->idA = b2RecR_I32( rdr );
+		spring->idB = b2RecR_I32( rdr );
+		spring->restLength = b2RecR_F32( rdr );
+		rdr->ok = rdr->ok && spring->idA != spring->idB && b2IsValidFloat( spring->restLength ) && spring->restLength >= 0.0f;
+	}
+	return ( b2RecSprings ){ count, rdr->springs };
 }
 
 // Overflow-safe growth for the player's accumulating draw arrays. Counts come from the replay
@@ -2354,8 +2382,23 @@ static void b2RecDispatch_LiquidSpawnParticles( const b2RecArgs_LiquidSpawnParti
 	if ( b2RecLiquidOk( rdr, id ) )
 	{
 		const b2RecParticles* p = &a->particles;
-		b2RecCheckCount( rdr, "spawn",
-						 b2Liquid_SpawnParticles( id, p->count, p->positions, p->velocitiesX, p->velocitiesY, p->sizes ) );
+		b2ParticleSpawnDef def = b2DefaultParticleSpawnDef();
+		def.count = p->count;
+		def.positions = p->positions;
+		def.velocitiesX = p->velocitiesX;
+		def.velocitiesY = p->velocitiesY;
+		def.sizes = p->sizes;
+		def.springsFormed = p->springsFormed;
+		b2RecCheckCount( rdr, "spawn", b2Liquid_SpawnParticles( id, &def ) );
+	}
+}
+
+static void b2RecDispatch_LiquidSpawnSprings( const b2RecArgs_LiquidSpawnSprings* a, b2RecReader* rdr )
+{
+	b2LiquidId id = b2RecMakeLiquidId( rdr, a->liquid );
+	if ( b2RecLiquidOk( rdr, id ) )
+	{
+		b2fSpawnSprings( id, a->springs.springs, a->springs.count );
 	}
 }
 
@@ -2691,6 +2734,10 @@ b2Replay* b2CreateReplay( const void* data, int size, int workerCount )
 	player->rdr.particlePositionCap = 0;
 	player->rdr.particleFloats = NULL;
 	player->rdr.particleFloatCap = 0;
+	player->rdr.particleFormed = NULL;
+	player->rdr.particleFormedCap = 0;
+	player->rdr.springs = NULL;
+	player->rdr.springCap = 0;
 	player->rdr.hits = NULL;
 	player->rdr.hitCap = 0;
 	player->rdr.owner = player;
@@ -3111,6 +3158,14 @@ void b2DestroyReplay( b2Replay* player )
 	if ( player->rdr.particleFloats != NULL )
 	{
 		b2Free( player->rdr.particleFloats, player->rdr.particleFloatCap * (int)sizeof( float ) );
+	}
+	if ( player->rdr.particleFormed != NULL )
+	{
+		b2Free( player->rdr.particleFormed, player->rdr.particleFormedCap * (int)sizeof( bool ) );
+	}
+	if ( player->rdr.springs != NULL )
+	{
+		b2Free( player->rdr.springs, player->rdr.springCap * (int)sizeof( b2FluidSpring ) );
 	}
 	if ( player->rdr.hits != NULL )
 	{

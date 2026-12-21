@@ -75,16 +75,32 @@ To save liquid and make it again, in another world or a level file, read the par
 
 ```c
 b2FluidParticles p = b2Fluid_GetParticles( fluidId );
-// Copy or save p.positions, p.velocitiesX, p.velocitiesY and p.sizes, then later:
-b2Liquid_SpawnParticles( newWaterId, count, positions, velocitiesX, velocitiesY, sizes );
+b2FluidSprings s = b2Fluid_GetSprings( fluidId );
+// Copy or save the arrays, then later:
+b2ParticleSpawnDef def = b2DefaultParticleSpawnDef();
+def.count = p.count;
+def.positions = p.positions;
+def.velocitiesX = p.velocitiesX;
+def.velocitiesY = p.velocitiesY;
+def.sizes = p.sizes;
+// For jelly, dough and other elastic liquids
+def.ids = p.ids;
+def.springsFormed = p.springsFormed;
+def.springCount = s.count;
+def.springs = s.springs;
+b2Liquid_SpawnParticles( newJellyId, &def );
 ```
 
 It puts the particles exactly where you say, inside shapes too, and keeps their sizes, so a settled pool comes
 back settled. Pass null for the velocities to start at rest, and null for the sizes to use the particle
 spacing. Give the new fluid the same particle spacing and the liquid the same settings: sizes the liquid
 cannot have are refused. With several liquids, `p.liquids` says which particle belongs to which, and each
-liquid takes its own call. Springs are not saved, so jelly takes the shape it is given as its rest shape. To
-save a whole world, with bodies, springs and ids, take a [snapshot](@ref snapshots) instead.
+liquid takes its own call. Give each call all the springs: those between other particles are left out.
+
+With their ids and springs, squeezed jelly still pulls back to the shape it had, dough keeps its own, and what
+was cut stays cut. Leave the ids out and the particles are fresh liquid: they tie new springs where they are,
+so jelly takes the shape it is given as its rest shape. To save a whole world, with bodies and ids, take a
+[snapshot](@ref snapshots) instead.
 
 ### Emitters
 

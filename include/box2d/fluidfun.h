@@ -368,21 +368,21 @@ B2_API float b2Liquid_GetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB
 /**
  * @defgroup fluid_spawn Spawning
  * Spawning fills a shape with new particles of a liquid, all moving at the given velocity, and returns how many it
- * added; b2Liquid_SpawnParticles instead puts particles just where you say. In a shape, particles go on a triangular lattice 0.97 particleSpacing apart, a little tighter than liquid at rest, so a
- * pool settles to about the depth it was spawned at. Lattice points inside a shape the liquid collides with, or
- * within half a particleSpacing of one, are left out, so a spawn over a body fills round it; sensors, and shapes the
- * liquid's filter leaves out (b2LiquidDef::categoryBits), do not count, and of a chain segment only its front side
- * does. A spawn does not look at liquid already there: particles put inside other liquid are pushed out hard on the
- * next step, so keeping them clear of it is the caller's business. When the fluid is full it grows
- * (b2FluidDef::capacity); at b2FluidDef::maxCapacity a spawn stops short, and b2Fluid_GetParticleCount then equals
- * it. Call between steps.
+ * added; b2Liquid_SpawnParticles instead puts particles just where you say. In a shape, particles go on a triangular
+ * lattice 0.97 particleSpacing apart, a little tighter than liquid at rest, so a pool settles to about the depth it was
+ * spawned at. Lattice points inside a shape the liquid collides with, or within half a particleSpacing of one, are left
+ * out, so a spawn over a body fills round it; sensors, and shapes the liquid's filter leaves out
+ * (b2LiquidDef::categoryBits), do not count, and of a chain segment only its front side does. A spawn does not look at
+ * liquid already there: particles put inside other liquid are pushed out hard on the next step, so keeping them clear
+ * of it is the caller's business. When the fluid is full it grows (b2FluidDef::capacity); at b2FluidDef::maxCapacity a
+ * spawn stops short, and b2Fluid_GetParticleCount then equals it. Call between steps.
  *
- * With adaptive sizes (b2LiquidTuning::adaptiveRatio) the particles a spawn fills a shape with start at the finest size and take the sizes
- * their depth asks for at the start of the next step, before they first move: sizes change pass after pass with
- * nothing moving until they stop, then the particles that merged settle into place under the solver while the rest
- * of the spawn, other liquid and bodies are held where they are. Settling costs about one substep on one thread for
- * each of up to 64 iterations, once, in the step after the spawn: a pool 10 m wide took 35 ms when 2 m deep and
- * 190 ms when 20 m deep. Emitted particles start fine and coarsen as they move, since they enter at the surface.
+ * With adaptive sizes (b2LiquidTuning::adaptiveRatio) the particles a spawn fills a shape with start at the finest size
+ * and take the sizes their depth asks for at the start of the next step, before they first move: sizes change pass
+ * after pass with nothing moving until they stop, then the particles that merged settle into place under the solver
+ * while the rest of the spawn, other liquid and bodies are held where they are. Settling costs about one substep on one
+ * thread for each of up to 64 iterations, once, in the step after the spawn: a pool 10 m wide took 35 ms when 2 m deep
+ * and 190 ms when 20 m deep. Emitted particles start fine and coarsen as they move, since they enter at the surface.
  * @{
  */
 
@@ -399,31 +399,85 @@ B2_API int b2Liquid_SpawnCapsule( b2LiquidId liquidId, b2Pos center1, b2Pos cent
 /// many particles it added.
 B2_API int b2Liquid_SpawnPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, const b2Polygon* polygon, b2Vec2 velocity );
 
-/// Add count particles at the given positions, such as a settled pool read with b2Fluid_GetParticles and kept, and
+/// A spring between two particles of an elastic liquid (b2LiquidDef::springStiffness). There is one for each pair it
+/// joins.
+typedef struct b2FluidSpring
+{
+	/// The particle at one end, by its id (b2FluidParticles::ids)
+	int idA;
+	/// The particle at the other end. Which end comes first means nothing.
+	int idB;
+	/// The length the spring pulls its ends back to, in length units
+	float restLength;
+} b2FluidSpring;
+
+/// Particles to add with b2Liquid_SpawnParticles. The arrays are laid out as b2Fluid_GetParticles and b2Fluid_GetSprings
+/// give them, under the same names. Only positions is needed. Make one with b2DefaultParticleSpawnDef.
+typedef struct b2ParticleSpawnDef
+{
+	/// How many particles, zero or more, and entries in each array below but springs
+	int count;
+	/// World positions
+	const b2Pos* positions;
+	/// Velocities along x, or null for zero
+	const float* velocitiesX;
+	/// Velocities along y, or null for zero
+	const float* velocitiesY;
+	/// The spacing of each particle, as b2FluidParticles::sizes, or null for b2FluidDef::particleSpacing. With adaptive
+	/// sizes it is from half particleSpacing, what is left of a particle merging away, to b2LiquidTuning::adaptiveRatio
+	/// times it; with uniform sizes only particleSpacing. Both limits allow 0.01% for rounding. A liquid whose
+	/// adaptiveRatio was lowered may hold particles over its limit.
+	const float* sizes;
+	/// The ids the particles had when they were read, which springs names them by, or null for fresh liquid. They need
+	/// only differ from each other; the new particles get ids of their own.
+	///
+	/// With ids, the particles have the given springs and no others, so in a liquid with
+	/// b2LiquidDef::formSpringsAfterSpawn off, such as jelly, those with no spring left stay loose, and one that was cut
+	/// stays cut. Without, they form springs in their first substep, as after any spawn, and jelly takes the shape it is
+	/// given as its rest shape. With formSpringsAfterSpawn on, they go on to form new springs either way.
+	const int* ids;
+	/// Whether each particle has formed its springs, as b2FluidParticles::springsFormed, or null if all have when there
+	/// are ids and none has when there are not. Pass it on with ids: without it, jelly read before its first step has no
+	/// springs and forms none.
+	const bool* springsFormed;
+	/// How many springs, zero or more. Springs need ids.
+	int springCount;
+	/// The springs, or null with a springCount of zero. The whole of b2FluidSprings::springs will do for a part of the
+	/// particles or for one liquid of several: a spring is made only if both its ends are among ids, and the others are
+	/// left out. None is made in a liquid with no springStiffness.
+	const b2FluidSpring* springs;
+
+	/// Used internally to detect a valid definition. DO NOT SET.
+	int internalValue;
+} b2ParticleSpawnDef;
+
+/// No particles
+B2_API b2ParticleSpawnDef b2DefaultParticleSpawnDef( void );
+
+/// Add particles exactly where given, such as liquid read with b2Fluid_GetParticles and b2Fluid_GetSprings and kept, and
 /// return how many it added: the first ones, in the order given, when b2FluidDef::maxCapacity leaves no room for all.
-/// The arrays have count entries each. They may be the ones b2Fluid_GetParticles gave for this same fluid, which are no
-/// longer good after the call. Those hold the particles of every liquid, so with several liquids pick out each one's by
-/// b2FluidParticles::liquids.
+/// Springs to those left out are not made. The arrays may be the ones this same fluid gave, which are no longer good
+/// after the call. Those hold the particles of every liquid, so with several liquids pick out each one's by
+/// b2FluidParticles::liquids, and give each call all the springs.
 ///
-/// Particles go exactly where they are put: none is left out inside a shape or other liquid, though the liquid is pushed
-/// out of both in the next step. They keep their sizes, which the start of the next step does not change or settle as it
-/// does those of the other spawns, not even with such a spawn in the same liquid before that step. From then on they
-/// are sized like any liquid. They start awake and with new ids, and a liquid with springs forms them as after any
-/// spawn, so jelly takes the shape it is given as its rest shape. b2World_GetSnapshot keeps all of that, but only for a
-/// whole world.
+/// No particle is left out inside a shape or other liquid, though the liquid is pushed out of both in the next step.
+/// They keep their sizes, which the start of the next step does not change or settle as it does those of the other
+/// spawns, not even with such a spawn in the same liquid before that step. From then on they are sized like any liquid.
+/// So liquid with adaptive sizes is best read after a step: read before its first one, it still has the finest size
+/// throughout, and comes back that way. They start awake and with new ids.
 ///
-/// Refused, adding nothing: a negative count, positions of null with a count above zero, values that are not finite, and
-/// sizes the liquid's particles cannot have. With adaptive sizes those are from half b2FluidDef::particleSpacing, what is
-/// left of a particle merging away, to b2LiquidTuning::adaptiveRatio times it; with uniform sizes only particleSpacing.
-/// The limits allow 0.01% for rounding. A liquid whose adaptiveRatio was lowered may hold particles over its limit.
-/// @param liquidId the liquid to add to
-/// @param count how many particles, zero or more
-/// @param positions world positions
-/// @param velocitiesX velocities along x, or null for zero
-/// @param velocitiesY velocities along y, or null for zero
-/// @param sizes the spacing of each particle, as b2FluidParticles::sizes, or null for particleSpacing
-B2_API int b2Liquid_SpawnParticles( b2LiquidId liquidId, int count, const b2Pos* positions, const float* velocitiesX,
-									const float* velocitiesY, const float* sizes );
+/// Elastic liquid carries on with its springs, still pulling back to the shape it had before. In a liquid with
+/// formSpringsAfterSpawn off, particles that have formed their springs join no others that have, not even the rest of a
+/// body they were part of, but fresh liquid touching them joins them, as it would have before. b2World_GetSnapshot
+/// keeps all of a liquid, its sleep and ids too, but only for a whole world.
+///
+/// Refused, adding nothing: a negative count or springCount, positions of null with a count above zero, springs of null
+/// with a springCount above zero, springs without ids, values that are not finite, sizes the liquid's particles cannot
+/// have, two particles with one id, a rest length below zero, a spring from a particle to itself, two springs for one
+/// pair, and more than 16 springs at one particle. Springs read from a fluid are never refused. A rest length has no
+/// upper limit: a spring at rest at or past the interaction radius does not pull, and goes in the next step, as in any
+/// liquid.
+B2_API int b2Liquid_SpawnParticles( b2LiquidId liquidId, const b2ParticleSpawnDef* def );
 
 /**@}*/
 
@@ -632,12 +686,31 @@ typedef struct b2FluidParticles
 	/// Nonzero for each particle that is asleep (b2FluidDef::enableSleep). An asleep particle holds still and reports
 	/// a velocity of zero; its density is the one it had when it last worked it out.
 	const unsigned char* asleep;
+	/// Whether each particle has formed its springs, which it does in its first substep, for b2ParticleSpawnDef. Null
+	/// while no liquid of the fluid has had any.
+	const bool* springsFormed;
 	/// Kernel density of liquid at rest, which densities are compared with
 	float restDensity;
 } b2FluidParticles;
 
 /// Every particle of the fluid, as it is now, without a copy
 B2_API b2FluidParticles b2Fluid_GetParticles( b2FluidId fluidId );
+
+/// Every spring of a fluid, over all its liquids. The array belongs to the fluid and is good for as long as
+/// b2FluidParticles is.
+typedef struct b2FluidSprings
+{
+	/// How many springs there are
+	int count;
+	/// The springs, in no order to rely on. A spring outlasts a particle at its end that was removed, or that merged into
+	/// others, until the next step moves liquid, so an id here may be of no particle; no later particle gets that id.
+	/// Null while no spring has formed.
+	const b2FluidSpring* springs;
+} b2FluidSprings;
+
+/// Every spring of the fluid, as it is now, without a copy. With b2Fluid_GetParticles this is all an elastic liquid
+/// needs to be made again by b2Liquid_SpawnParticles.
+B2_API b2FluidSprings b2Fluid_GetSprings( b2FluidId fluidId );
 
 /**@}*/
 

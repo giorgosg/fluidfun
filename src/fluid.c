@@ -1117,8 +1117,15 @@ b2FluidParticles b2Fluid_GetParticles( b2FluidId fluidId )
 		.densities = f->rho,
 		.ids = f->id,
 		.asleep = f->asleep,
+		.springsFormed = f->springFormed,
 		.restDensity = f->restDensity,
 	};
+}
+
+b2FluidSprings b2Fluid_GetSprings( b2FluidId fluidId )
+{
+	b2fFluid* f = b2fGetFluid( fluidId );
+	return ( b2FluidSprings ){ .count = f->springs.count, .springs = f->springs.data };
 }
 
 b2FluidProfile b2Fluid_GetProfile( b2FluidId fluidId )

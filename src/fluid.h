@@ -49,6 +49,11 @@ void b2FinishFluid( struct b2fFluid* fluid );
 // Throws the liquid as b2World_Explode throws bodies, between steps. Returns how many particles it pushed.
 int b2fExplode( struct b2fFluid* fluid, const b2ExplosionDef* def );
 
+// The springs of a b2Liquid_SpawnParticles, by the new particles' ids, which it adds and records once the particles are
+// in, and which a replay adds (fluid_spawn.c). They are taken as good.
+struct b2FluidSpring;
+void b2fSpawnSprings( b2LiquidId liquidId, const struct b2FluidSpring* springs, int count );
+
 // Frees a fluid the world is done with
 void b2FreeFluid( struct b2fFluid* fluid );
 

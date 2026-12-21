@@ -313,15 +313,103 @@ static void KeepSizesFromHere( b2fFluid* f, int liquid, int count )
 	b2Array_Push( f->coarsenNot, range );
 }
 
-// Particles from arrays go in and are recorded in blocks of at most this many, each as a call of its own, since a
-// record holds under 16 MB and a particle takes 28 bytes of it in a build for large worlds
-#define B2F_SPAWN_BLOCK ( 1 << 19 )
+b2ParticleSpawnDef b2DefaultParticleSpawnDef( void )
+{
+	b2ParticleSpawnDef def = { 0 };
+	def.internalValue = B2_SECRET_COOKIE;
+	return def;
+}
 
-int b2Liquid_SpawnParticles( b2LiquidId liquidId, int count, const b2Pos* positions, const float* velocitiesX,
-							 const float* velocitiesY, const float* sizes )
+// What came with particles read from a fluid before: the springs to make, and what is wrong with them if anything is
+typedef struct b2fGivenSprings
+{
+	// The springs with both ends among the particles, in the order given, their ends as indices into the arrays
+	b2FluidSpring* springs;
+	size_t bytes;
+	int count;
+	bool idsDiffer, pairsDiffer, fewEnough;
+} b2fGivenSprings;
+
+// Where an id is in a table of slots, a power of two, or the empty slot, of index -1, where it would go
+static b2fIdSlot* FindGivenId( b2fIdSlot* slots, int bits, int id )
+{
+	unsigned int slot = ( (unsigned int)id * 2654435769u ) >> ( 32 - bits );
+	while ( slots[slot].index != -1 && slots[slot].id != id )
+	{
+		slot = ( slot + 1 ) & ( ( 1u << bits ) - 1u );
+	}
+	return slots + slot;
+}
+
+// Finds the ends of the springs, in time linear in the particles and springs. Each spring hangs on a list at its lower
+// end, which the most springs a particle takes part in keeps short, so looking for a pair given twice is too.
+static b2fGivenSprings ReadGivenSprings( const b2ParticleSpawnDef* def )
+{
+	int count = def->count, bits = 1;
+	while ( ( (size_t)1 << bits ) < 2 * (size_t)count )
+	{
+		bits += 1;
+	}
+	size_t slotBytes = ( (size_t)1 << bits ) * sizeof( b2fIdSlot ), n = (size_t)count, m = (size_t)def->springCount;
+	size_t scratchBytes = slotBytes + ( n + m ) * sizeof( int ) + n;
+	b2fIdSlot* slots = b2Alloc( scratchBytes );
+	int* lists = (int*)( (char*)slots + slotBytes );
+	int* next = lists + n;
+	unsigned char* taken = (unsigned char*)( next + m );
+	memset( slots, 0xFF, slotBytes + n * sizeof( int ) );
+	memset( taken, 0, n );
+
+	b2fGivenSprings given = { .idsDiffer = true, .pairsDiffer = true, .fewEnough = true };
+	for ( int i = 0; i < count && given.idsDiffer; ++i )
+	{
+		b2fIdSlot* slot = FindGivenId( slots, bits, def->ids[i] );
+		given.idsDiffer = slot->index == -1;
+		*slot = ( b2fIdSlot ){ def->ids[i], i };
+	}
+
+	if ( m > 0 )
+	{
+		given.bytes = m * sizeof( b2FluidSpring );
+		given.springs = b2Alloc( given.bytes );
+	}
+	for ( int s = 0; s < def->springCount && given.idsDiffer && given.pairsDiffer && given.fewEnough; ++s )
+	{
+		int a = FindGivenId( slots, bits, def->springs[s].idA )->index, b = FindGivenId( slots, bits, def->springs[s].idB )->index;
+		if ( a < 0 || b < 0 )
+		{
+			continue;
+		}
+		int low = b2MinInt( a, b ), high = b2MaxInt( a, b );
+		for ( int k = lists[low]; k != -1; k = next[k] )
+		{
+			const b2FluidSpring* other = given.springs + k;
+			given.pairsDiffer = given.pairsDiffer && b2MaxInt( other->idA, other->idB ) != high;
+		}
+		given.fewEnough = taken[a] < B2F_SPRINGS_PER_PARTICLE && taken[b] < B2F_SPRINGS_PER_PARTICLE;
+		taken[a] += 1;
+		taken[b] += 1;
+		given.springs[given.count] = ( b2FluidSpring ){ a, b, def->springs[s].restLength };
+		next[given.count] = lists[low];
+		lists[low] = given.count;
+		given.count += 1;
+	}
+	b2Free( slots, scratchBytes );
+	return given;
+}
+
+// Particles from arrays go in and are recorded in blocks of at most this many, each as a call of its own, since a
+// record holds under 16 MB and a particle takes 29 bytes of it in a build for large worlds. Their springs follow, 12
+// bytes each, in blocks of their own, so that one may join particles of two blocks.
+#define B2F_SPAWN_BLOCK ( 1 << 19 )
+#define B2F_SPRING_BLOCK ( 1 << 20 )
+
+static int AddParticles( b2LiquidId liquidId, const b2ParticleSpawnDef* def )
 {
 	b2fFluid* f;
-	int liquid = b2fGetLiquid( liquidId, &f );
+	int liquid = b2fGetLiquid( liquidId, &f ), count = def->count;
+	const b2Pos* positions = def->positions;
+	const float *velocitiesX = def->velocitiesX, *velocitiesY = def->velocitiesY, *sizes = def->sizes;
+	const bool* springsFormed = def->springsFormed;
 	B2_CHECK_INPUT_RETURN( count >= 0, 0 );
 	B2_CHECK_INPUT_RETURN( count == 0 || positions != NULL, 0 );
 
@@ -351,7 +439,7 @@ int b2Liquid_SpawnParticles( b2LiquidId liquidId, int count, const b2Pos* positi
 
 	// The arrays may be the fluid's own, from b2Fluid_GetParticles, which growing frees, so they are copied first
 	b2Pos* copy = NULL;
-	size_t copyBytes = (size_t)total * ( sizeof( b2Pos ) + 3 * sizeof( float ) );
+	size_t copyBytes = (size_t)total * ( sizeof( b2Pos ) + 3 * sizeof( float ) + sizeof( bool ) );
 	if ( f->count + total > f->capacity )
 	{
 		size_t n = (size_t)total;
@@ -365,6 +453,10 @@ int b2Liquid_SpawnParticles( b2LiquidId liquidId, int count, const b2Pos* positi
 			{
 				*arrays[k] = memcpy( floats + (size_t)k * n, *arrays[k], n * sizeof( float ) );
 			}
+		}
+		if ( springsFormed != NULL )
+		{
+			springsFormed = memcpy( floats + 3 * n, springsFormed, n * sizeof( bool ) );
 		}
 		b2fGrow( f, f->count + total );
 	}
@@ -381,6 +473,10 @@ int b2Liquid_SpawnParticles( b2LiquidId liquidId, int count, const b2Pos* positi
 			b2Vec2 velocity = { velocitiesX != NULL ? velocitiesX[i] : 0.0f, velocitiesY != NULL ? velocitiesY[i] : 0.0f };
 			float size = sizes != NULL ? sizes[i] : fineSize;
 			AddParticle( f, liquid, p.x, p.y, size, velocity );
+			if ( f->springFormed != NULL )
+			{
+				f->springFormed[f->count - 1] = springsFormed != NULL ? springsFormed[i] : def->ids != NULL;
+			}
 			lower.x = p.x < lower.x ? p.x : lower.x;
 			lower.y = p.y < lower.y ? p.y : lower.y;
 			upper.x = p.x > upper.x ? p.x : upper.x;
@@ -395,7 +491,8 @@ int b2Liquid_SpawnParticles( b2LiquidId liquidId, int count, const b2Pos* positi
 		}
 		float reach = 2.0f * f->maxRadius;
 		b2fWakeBox( f, lower.x - reach, lower.y - reach, upper.x + reach, upper.y + reach );
-		b2RecParticles added = { n, f->pos + first, f->vx + first, f->vy + first, f->size + first };
+		const bool* formed = f->springFormed != NULL ? f->springFormed + first : NULL;
+		b2RecParticles added = { n, f->pos + first, f->vx + first, f->vy + first, f->size + first, formed };
 		B2_REC_SPAWN( liquidId, LiquidSpawnParticles, n, liquidId, added );
 	}
 	if ( copy != NULL )
@@ -403,6 +500,68 @@ int b2Liquid_SpawnParticles( b2LiquidId liquidId, int count, const b2Pos* positi
 		b2Free( copy, copyBytes );
 	}
 	return total;
+}
+
+void b2fSpawnSprings( b2LiquidId liquidId, const b2FluidSpring* springs, int count )
+{
+	b2fFluid* f;
+	int liquid = b2fGetLiquid( liquidId, &f );
+	if ( f->liquids[liquid].def.springStiffness <= 0.0f )
+	{
+		return;
+	}
+	int first = f->springs.count;
+	b2fArray_ResizeGrow( f->springs, first + count );
+	for ( int start = 0; start < count; start += B2F_SPRING_BLOCK )
+	{
+		b2RecSprings added = { b2MinInt( count - start, B2F_SPRING_BLOCK ), springs + start };
+		memcpy( f->springs.data + first + start, added.springs, (size_t)added.count * sizeof( b2FluidSpring ) );
+		B2_REC( f->world, LiquidSpawnSprings, liquidId, added );
+	}
+}
+
+int b2Liquid_SpawnParticles( b2LiquidId liquidId, const b2ParticleSpawnDef* def )
+{
+	b2fFluid* f;
+	b2fGetLiquid( liquidId, &f );
+	B2_CHECK_DEF( def );
+	B2_CHECK_INPUT_RETURN( def->count >= 0 && def->springCount >= 0, 0 );
+	B2_CHECK_INPUT_RETURN( def->springCount == 0 || ( def->springs != NULL && def->ids != NULL ), 0 );
+	if ( def->ids == NULL )
+	{
+		return AddParticles( liquidId, def );
+	}
+
+	for ( int s = 0; s < def->springCount; ++s )
+	{
+		B2_CHECK_INPUT_RETURN( def->springs[s].idA != def->springs[s].idB, 0 );
+		B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->springs[s].restLength ) && def->springs[s].restLength >= 0.0f, 0 );
+	}
+
+	// This copies them, so the array may be the fluid's own, which adding springs to it may free
+	b2fGivenSprings given = ReadGivenSprings( def );
+	int added = 0;
+	if ( given.idsDiffer && given.pairsDiffer && given.fewEnough )
+	{
+		// The new particles take the next ids, in the order given
+		int firstId = f->nextParticleId, made = 0;
+		added = AddParticles( liquidId, def );
+		for ( int s = 0; s < given.count; ++s )
+		{
+			b2FluidSpring spring = given.springs[s];
+			if ( spring.idA < added && spring.idB < added )
+			{
+				given.springs[made] = ( b2FluidSpring ){ firstId + spring.idA, firstId + spring.idB, spring.restLength };
+				made += 1;
+			}
+		}
+		b2fSpawnSprings( liquidId, given.springs, made );
+	}
+	b2Free( given.springs, given.bytes );
+	B2_CHECK_INPUT_RETURN( given.idsDiffer, 0 );
+	B2_CHECK_INPUT_RETURN( given.pairsDiffer, 0 );
+	B2_CHECK_INPUT_RETURN( given.fewEnough, 0 );
+	return added;
 }
 
 b2EmitterDef b2DefaultEmitterDef( void )

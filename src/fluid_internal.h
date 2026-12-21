@@ -203,16 +203,11 @@ static inline float b2fLatticeSize( float size )
 #define B2F_WAKE_CALM 8u
 
 // A spring, after Clavet et al. 2005 section 5: one for each pair of particles it joins, with one rest length, kept in
-// a table of its own (b2fFluid::springs). Its ends are particle ids, the lower first, since indices change with every
+// a table of its own (b2fFluid::springs). Its ends are particle ids, in either order, since indices change with every
 // sort, with removals between steps, and with merges and splits at the end of each; the spring pass finds them in an id
 // table it builds every substep. A spring whose end has gone, by a removal or a merge, goes in the next spring pass.
-typedef struct b2fSpring
-{
-	int a, b;
-	float rest;
-} b2fSpring;
-
-b2DeclareArray( b2fSpring );
+// The struct is public, so b2Fluid_GetSprings gives the table itself.
+b2DeclareArray( b2FluidSpring );
 
 // The most springs a particle takes part in. A spring forms only between two particles below it.
 #define B2F_SPRINGS_PER_PARTICLE 16
@@ -778,9 +773,9 @@ struct b2fFluid
 	// AllocArray). Each is allocated B2F_PAGE bytes larger than it holds, for that.
 	unsigned arraysMade;
 
-	// Every spring, once for its pair (b2fSpring), in the order they formed. Only the spring pass removes springs, and
+	// Every spring, once for its pair (b2FluidSpring), in the order they formed. Only the spring pass removes springs, and
 	// only the pass that forms them adds them, both on one thread, so the order does not depend on worker count.
-	b2Array( b2fSpring ) springs;
+	b2Array( b2FluidSpring ) springs;
 	// Scratch for the spring pass and the density pass after it in the same substep: each spring's ends and move
 	// (b2fSpringWork), in table order as the spring pass found it; and the springs of each awake particle, as indices
 	// into that, from springStart[i] to springStart[i + 1], for gathering moves and for finding the springs a particle

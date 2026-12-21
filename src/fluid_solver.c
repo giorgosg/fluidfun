@@ -382,16 +382,16 @@ static void SpringTask( int start, int end, int worker, void* context )
 	(void)worker;
 	b2fFluid* f = context;
 	float dt = f->h, fine = f->def.particleSpacing;
-	b2fSpring* springs = f->springs.data;
+	b2FluidSpring* springs = f->springs.data;
 	b2fSpringWork* work = f->springWork.data;
 	for ( int s = start; s < end; ++s )
 	{
-		b2fSpring* spring = springs + s;
-		int a = b2fFindParticle( f, spring->a ), b = b2fFindParticle( f, spring->b );
+		b2FluidSpring* spring = springs + s;
+		int a = b2fFindParticle( f, spring->idA ), b = b2fFindParticle( f, spring->idB );
 		const b2LiquidDef* def = a >= 0 ? &f->liquids[f->liquid[a]].def : NULL;
 		if ( b < 0 || def == NULL || f->liquid[b] != f->liquid[a] || def->springStiffness <= 0.0f )
 		{
-			spring->rest = -1.0f;
+			spring->restLength = -1.0f;
 			work[s] = ( b2fSpringWork ){ -1, -1, 0.0f, 0.0f };
 			continue;
 		}
@@ -404,7 +404,7 @@ static void SpringTask( int start, int end, int worker, void* context )
 		float sa = f->size[a], sb = f->size[b], h = b2fLatticeSize( sa + sb );
 		float dx = (float)( f->pos[b].x - f->pos[a].x ), dy = (float)( f->pos[b].y - f->pos[a].y );
 		float r = sqrtf( dx * dx + dy * dy );
-		float L = spring->rest;
+		float L = spring->restLength;
 		float k = def->springStiffness * ( 1.0f - L / h );
 		if ( k > 0.0f && r > 1e-6f )
 		{
@@ -423,7 +423,7 @@ static void SpringTask( int start, int end, int worker, void* context )
 		{
 			L -= dt * def->plasticity * ( L - yield - r );
 		}
-		spring->rest = L < h ? L : -1.0f;
+		spring->restLength = L < h ? L : -1.0f;
 	}
 }
 
@@ -439,7 +439,7 @@ static void ListSprings( b2fFluid* f )
 	b2fArray_ResizeGrow( f->springStart, active + 2 );
 	int* start = f->springStart.data;
 	memset( start, 0, (size_t)( active + 2 ) * sizeof( int ) );
-	b2fSpring* springs = f->springs.data;
+	b2FluidSpring* springs = f->springs.data;
 	const b2fSpringWork* work = f->springWork.data;
 	int kept = 0;
 	for ( int s = 0; s < count; ++s )
@@ -462,7 +462,7 @@ static void ListSprings( b2fFluid* f )
 				start[b + 2] += 1;
 			}
 		}
-		if ( springs[s].rest >= 0.0f )
+		if ( springs[s].restLength >= 0.0f )
 		{
 			springs[kept] = springs[s];
 			kept += 1;
@@ -762,7 +762,7 @@ static void FormPairSprings( b2fFluid* f )
 				int j = chunk->first + chunk->j[at + p];
 				if ( f->springCount[j] < B2F_SPRINGS_PER_PARTICLE )
 				{
-					b2fSpring spring = { f->id[i], f->id[j], chunk->l[at + p] };
+					b2FluidSpring spring = { f->id[i], f->id[j], chunk->l[at + p] };
 					b2Array_Push( f->springs, spring );
 					f->springCount[i] += 1;
 					f->springCount[j] += 1;
