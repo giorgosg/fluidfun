@@ -526,9 +526,9 @@ static b2fGivenSprings ReadGivenSprings( const b2ParticleSpawnDef* def )
 }
 
 // Particles from arrays go in and are recorded in blocks of at most this many, each as a call of its own, since a
-// record holds under 16 MB and a particle takes 29 bytes of it in a build for large worlds. Their springs follow, 12
+// record holds under 16 MB and a particle takes up to 37 bytes of it, 29 but for sand, in a build for large worlds. Their springs follow, 12
 // bytes each, in blocks of their own, so that one may join particles of two blocks.
-#define B2F_SPAWN_BLOCK ( 1 << 19 )
+#define B2F_SPAWN_BLOCK ( 3 << 17 )
 #define B2F_SPRING_BLOCK ( 1 << 20 )
 
 static int AddParticles( b2LiquidId liquidId, const b2ParticleSpawnDef* def )
@@ -538,6 +538,7 @@ static int AddParticles( b2LiquidId liquidId, const b2ParticleSpawnDef* def )
 	const b2Pos* positions = def->positions;
 	const float *velocitiesX = def->velocitiesX, *velocitiesY = def->velocitiesY, *sizes = def->sizes;
 	const bool* springsFormed = def->springsFormed;
+	const b2Vec2* shearStresses = f->liquids[liquid].def.frictionAngle > 0.0f ? def->shearStresses : NULL;
 	B2_CHECK_INPUT_RETURN( count >= 0, 0 );
 	B2_CHECK_INPUT_RETURN( count == 0 || positions != NULL, 0 );
 
@@ -552,6 +553,7 @@ static int AddParticles( b2LiquidId liquidId, const b2ParticleSpawnDef* def )
 		B2_CHECK_INPUT_RETURN( velocitiesX == NULL || b2IsValidFloat( velocitiesX[i] ), 0 );
 		B2_CHECK_INPUT_RETURN( velocitiesY == NULL || b2IsValidFloat( velocitiesY[i] ), 0 );
 		B2_CHECK_INPUT_RETURN( sizes == NULL || ( smallest <= sizes[i] && sizes[i] <= largest ), 0 );
+		B2_CHECK_INPUT_RETURN( def->shearStresses == NULL || b2IsValidVec2( def->shearStresses[i] ), 0 );
 	}
 	if ( SpawnCalled( liquidId ) == false )
 	{
@@ -567,7 +569,7 @@ static int AddParticles( b2LiquidId liquidId, const b2ParticleSpawnDef* def )
 
 	// The arrays may be the fluid's own, from b2Fluid_GetParticles, which growing frees, so they are copied first
 	b2Pos* copy = NULL;
-	size_t copyBytes = (size_t)total * ( sizeof( b2Pos ) + 3 * sizeof( float ) + sizeof( bool ) );
+	size_t copyBytes = (size_t)total * ( sizeof( b2Pos ) + 3 * sizeof( float ) + sizeof( b2Vec2 ) + sizeof( bool ) );
 	if ( f->count + total > f->capacity )
 	{
 		size_t n = (size_t)total;
@@ -582,9 +584,13 @@ static int AddParticles( b2LiquidId liquidId, const b2ParticleSpawnDef* def )
 				*arrays[k] = memcpy( floats + (size_t)k * n, *arrays[k], n * sizeof( float ) );
 			}
 		}
+		if ( shearStresses != NULL )
+		{
+			shearStresses = memcpy( floats + 3 * n, shearStresses, n * sizeof( b2Vec2 ) );
+		}
 		if ( springsFormed != NULL )
 		{
-			springsFormed = memcpy( floats + 3 * n, springsFormed, n * sizeof( bool ) );
+			springsFormed = memcpy( floats + 5 * n, springsFormed, n * sizeof( bool ) );
 		}
 		b2fGrow( f, f->count + total );
 	}
@@ -605,6 +611,10 @@ static int AddParticles( b2LiquidId liquidId, const b2ParticleSpawnDef* def )
 			{
 				f->springFormed[f->count - 1] = springsFormed != NULL ? springsFormed[i] : def->ids != NULL;
 			}
+			if ( shearStresses != NULL )
+			{
+				f->shear[f->count - 1] = shearStresses[i];
+			}
 			lower.x = p.x < lower.x ? p.x : lower.x;
 			lower.y = p.y < lower.y ? p.y : lower.y;
 			upper.x = p.x > upper.x ? p.x : upper.x;
@@ -620,7 +630,7 @@ static int AddParticles( b2LiquidId liquidId, const b2ParticleSpawnDef* def )
 		float reach = 2.0f * f->maxRadius;
 		b2fWakeBox( f, lower.x - reach, lower.y - reach, upper.x + reach, upper.y + reach );
 		const bool* formed = f->springFormed != NULL ? f->springFormed + first : NULL;
-		b2RecParticles added = { n, f->pos + first, f->vx + first, f->vy + first, f->size + first, formed };
+		b2RecParticles added = { n, f->pos + first, f->vx + first, f->vy + first, f->size + first, formed, shearStresses != NULL ? f->shear + first : NULL };
 		B2_REC_SPAWN( liquidId, LiquidSpawnParticles, n, liquidId, added );
 	}
 	if ( copy != NULL )

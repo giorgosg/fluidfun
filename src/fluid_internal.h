@@ -228,6 +228,10 @@ b2DeclareArray( b2fSpringWork );
 // end has not.
 #define B2F_SPRING_FIELDS( X ) X( bool, springFormed )
 
+// A particle field only sand uses (fluid_shear.c), made once some liquid has a friction angle, and then sorted, copied and
+// cleared with the particle fields: the traceless part of the stress, xx and xy, positive where it squeezes
+#define B2F_GRAIN_FIELDS( X ) X( b2Vec2, shear )
+
 // Where a particle id is this substep, for finding spring partners
 typedef struct b2fIdSlot
 {
@@ -569,6 +573,8 @@ typedef struct b2fContact
 	// Kernel integrals over the wall, for the pressure and near pressure parts of the move
 	float pressureWeight, nearWeight;
 	float move;
+	// How far the shape's friction moves sand along ( -normalY, normalX ) (fluid_shear.c), zero for a liquid
+	float slide;
 	// One where the particle touches the shape, falling to zero at the edge of its reach
 	float share;
 	// The shape's factor on the liquid's adhesion
@@ -643,6 +649,15 @@ typedef struct b2fPairPressure
 {
 	float stiffness, nearStiffness, tensile;
 } b2fPairPressure;
+
+// What a particle's neighbours give the gradient of its displacement over a substep (fluid_shear.c): the kernel's second
+// moments, and its moments with their displacement beside the particle's, u and v along x and y
+typedef struct b2fShearSum
+{
+	float xx, xy, yy;
+	float ux, uy, vx, vy;
+	float unused;	 // eight floats, one wide load
+} b2fShearSum;
 
 // What the pair passes read, set once a call
 typedef struct b2fPairSettings
@@ -742,6 +757,9 @@ struct b2fFluid
 	// A bit for each live liquid with springs, whose particles fall asleep and wake with all those their springs join
 	// them to (b2fSpringGroups)
 	uint32_t springLiquids;
+	// The liquids with a friction angle, a bit each, and the sine of each one's angle (fluid_shear.c)
+	uint32_t grainLiquids;
+	float grainSine[B2F_MAX_LIQUIDS];
 	float cohesionBetween[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
 	b2fLiquidPair liquidPairs[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
 	// For each liquid a bit for every liquid it pushes on, itself always included, and whether some pair of live
@@ -758,12 +776,14 @@ struct b2fFluid
 	B2F_PARTICLE_FIELDS( B2F_DECLARE_FIELD )
 	B2F_SPEED_FIELDS( B2F_DECLARE_FIELD )
 	B2F_SPRING_FIELDS( B2F_DECLARE_FIELD )
+	B2F_GRAIN_FIELDS( B2F_DECLARE_FIELD )
 	// The same fields in the order the next sort writes, swapped in afterwards
 	struct
 	{
 		B2F_PARTICLE_FIELDS( B2F_DECLARE_FIELD )
 		B2F_SPEED_FIELDS( B2F_DECLARE_FIELD )
 		B2F_SPRING_FIELDS( B2F_DECLARE_FIELD )
+		B2F_GRAIN_FIELDS( B2F_DECLARE_FIELD )
 	} sorted;
 	B2F_WORK_FIELDS( B2F_DECLARE_FIELD )
 	// The particles a call is about to remove, a bit each (b2fRemoveMarked). Not a particle field: every call that
@@ -835,9 +855,11 @@ struct b2fFluid
 	int pairChunkCount;
 	int* pairCounts;
 	b2fPairState* pairState;
+	b2Vec2* shearNow;	 // sand's: its move in the last substep up to the stress pass, then its stress in this one, damper included, in the units of the pairs' moves
 	int pairRoom;
 	b2fPairDensity* pairDensity;
 	b2fPairMove* pairMove;
+	b2fShearSum* pairShear;	 // sand's, in the pass before the move pass
 	int pairSumRoom;
 	b2fPairSettings pairSettings;
 	b2fPairTerms pairTerms[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
@@ -858,6 +880,9 @@ struct b2fFluid
 	int coarsenFrom[B2F_MAX_LIQUIDS];
 	b2Array( b2fIdRange ) coarsenNot;
 	float wallTable[B2F_WALL_TABLE_SIZE + 1][4];
+	// The half plane's kernel moments by distance, for sand's gradient beside a wall: how far out it lies, how far along
+	// squared and how far out squared, in the interaction radius and its square
+	float wallMoments[B2F_WALL_TABLE_SIZE + 1][3];
 
 	// The grid over the awake particles, sorted every substep
 	b2fGrid grid;
@@ -1008,6 +1033,10 @@ static inline void b2fCopyParticle( b2fFluid* f, int to, int from )
 	{
 		B2F_SPRING_FIELDS( B2F_COPY_FIELD )
 	}
+	if ( f->shear != NULL )
+	{
+		B2F_GRAIN_FIELDS( B2F_COPY_FIELD )
+	}
 #undef B2F_COPY_FIELD
 }
 
@@ -1022,6 +1051,10 @@ static inline void b2fClearParticle( b2fFluid* f, int i )
 	if ( f->springFormed != NULL )
 	{
 		B2F_SPRING_FIELDS( B2F_CLEAR_FIELD )
+	}
+	if ( f->shear != NULL )
+	{
+		B2F_GRAIN_FIELDS( B2F_CLEAR_FIELD )
 	}
 #undef B2F_CLEAR_FIELD
 }
@@ -1089,7 +1122,7 @@ static inline int b2fFindParticle( const b2fFluid* f, int id )
 }
 
 // Makes the fields only adaptive sizes, adaptiveSpeed or springs use, if not made yet
-void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs );
+void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs, bool grains );
 // Makes room for at least needed particles, doubling, up to maxCapacity. Not during a substep.
 // Returns false if needed is past maxCapacity.
 bool b2fGrow( b2fFluid* f, int needed );
@@ -1213,8 +1246,21 @@ static inline b2fSpan b2fWindowSpan( const b2fGrid* grid, b2Pos p, float reach, 
 // pairs' moves into its sums, from sums. Every width gives the same lists and sums, bit for bit.
 bool b2fPairSearchW4( const b2fFluid* f, b2fPairChunk* chunk, b2fPairDensity* sums );
 bool b2fPairSearchW8( const b2fFluid* f, b2fPairChunk* chunk, b2fPairDensity* sums );
+// Sand's shear stress (fluid_shear.c): the gradients and new stresses, a task a chunk of pairs each, run between the density
+// and move passes, and the stress's part of the pairs', asleep neighbours' and walls' moves
+b2Vec2 b2fLastMove( const b2fFluid* f, int i );
+void b2fShearGradientTask( int start, int end, int worker, void* context );
+void b2fShearStressTask( int start, int end, int worker, void* context );
+b2Vec2 b2fShearAsleepMove( const b2fFluid* f, int i, int j, float dx, float dy, float l, float q, float ih );
+void b2fShearWallMove( const b2fFluid* f, int i, float radius, float friction, b2fContact* contact );
+void b2fAddEarlierSums( const b2fFluid* f, int c, float* own, const float* all, int floats );
+
 void b2fPairMovesW4( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
 void b2fPairMovesW8( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
+void b2fShearGradientsW4( const b2fFluid* f, const b2fPairChunk* chunk, b2fShearSum* sums );
+void b2fShearGradientsW8( const b2fFluid* f, const b2fPairChunk* chunk, b2fShearSum* sums );
+void b2fShearMovesW4( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
+void b2fShearMovesW8( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
 
 // fluid_density_wide.inl: the shell's density loop for particle i over the spans, at width 4 (fluid_wide_w4.c, scalar in
 // builds without SIMD) and 8 (fluid_wide_w8.c, AVX2, only where B2_SIMD_HAS_WIDTH_8). Each keeps particle i's pairs

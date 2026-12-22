@@ -698,6 +698,7 @@ b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr )
 	def.cohesion = b2RecR_F32( rdr );
 	def.adhesion = b2RecR_F32( rdr );
 	def.friction = b2RecR_F32( rdr );
+	def.frictionAngle = b2RecR_F32( rdr );
 	def.gravityScale = b2RecR_F32( rdr );
 	def.springStiffness = b2RecR_F32( rdr );
 	def.plasticity = b2RecR_F32( rdr );
@@ -718,6 +719,7 @@ b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr )
 	t->adaptiveLimit = b2RecR_F32( rdr );
 	t->adaptiveRate = b2RecR_F32( rdr );
 	t->spawnSpacing = b2RecR_F32( rdr );
+	t->shearStiffness = b2RecR_F32( rdr );
 	return def;
 }
 
@@ -780,19 +782,22 @@ b2RecParticles b2RecR_PARTICLES( b2RecReader* rdr )
 {
 	b2RecParticles v = { 0 };
 	int count = b2RecR_I32( rdr );
-	int64_t bytes = (int64_t)count * (int64_t)( sizeof( b2Pos ) + 3 * sizeof( float ) + 1 ) + 4;
+	bool stressed = b2RecR_BOOL( rdr );
+	int floats = stressed ? 5 : 3;
+	int64_t bytes = (int64_t)count * (int64_t)( sizeof( b2Pos ) + (size_t)floats * sizeof( float ) + 1 ) + 4;
 	if ( rdr->ok == false || count < 0 || bytes != rdr->size - rdr->cursor )
 	{
 		rdr->ok = false;
 		return v;
 	}
 	if ( b2RecReserveScratch( rdr, (void**)&rdr->particlePositions, &rdr->particlePositionCap, count, (int)sizeof( b2Pos ) ) == false ||
-		 b2RecReserveScratch( rdr, (void**)&rdr->particleFloats, &rdr->particleFloatCap, 3 * count, (int)sizeof( float ) ) == false ||
+		 b2RecReserveScratch( rdr, (void**)&rdr->particleFloats, &rdr->particleFloatCap, floats * count, (int)sizeof( float ) ) == false ||
 		 b2RecReserveScratch( rdr, (void**)&rdr->particleFormed, &rdr->particleFormedCap, count, (int)sizeof( bool ) ) == false )
 	{
 		return v;
 	}
 	float *vx = rdr->particleFloats, *vy = vx + count, *sizes = vy + count;
+	b2Vec2* stresses = stressed ? (b2Vec2*)( sizes + count ) : NULL;
 	for ( int i = 0; i < count; ++i )
 	{
 		rdr->particlePositions[i] = b2RecR_POSITION( rdr );
@@ -800,8 +805,13 @@ b2RecParticles b2RecR_PARTICLES( b2RecReader* rdr )
 		vy[i] = b2RecR_F32( rdr );
 		sizes[i] = b2RecR_F32( rdr );
 		rdr->particleFormed[i] = b2RecR_BOOL( rdr );
+		if ( stressed )
+		{
+			stresses[i].x = b2RecR_F32( rdr );
+			stresses[i].y = b2RecR_F32( rdr );
+		}
 	}
-	return ( b2RecParticles ){ count, rdr->particlePositions, vx, vy, sizes, rdr->particleFormed };
+	return ( b2RecParticles ){ count, rdr->particlePositions, vx, vy, sizes, rdr->particleFormed, stresses };
 }
 
 // The springs fill the rest of their record too. One the call would have refused fails the read.
@@ -2404,6 +2414,7 @@ static void b2RecDispatch_LiquidSpawnParticles( const b2RecArgs_LiquidSpawnParti
 		def.velocitiesY = p->velocitiesY;
 		def.sizes = p->sizes;
 		def.springsFormed = p->springsFormed;
+		def.shearStresses = p->shearStresses;
 		b2RecCheckCount( rdr, "spawn", b2Liquid_SpawnParticles( id, &def ) );
 	}
 }

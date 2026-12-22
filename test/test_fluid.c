@@ -2115,6 +2115,7 @@ static b2ParticleSpawnDef SavedParticles( b2FluidId fluidId )
 	def.sizes = p.sizes;
 	def.ids = p.ids;
 	def.springsFormed = p.springsFormed;
+	def.shearStresses = p.shearStresses;
 	def.springs = s.springs;
 	def.springCount = s.count;
 	return def;
@@ -2362,8 +2363,8 @@ static int FluidInvalidDefs( void )
 
 	// Every preset is a valid def
 	b2LiquidDef presets[] = { b2DefaultLiquidDef(), b2MakeOilDef(),	  b2MakeHoneyDef(), b2MakeMercuryDef(),
-							  b2MakeSlimeDef(),		b2MakeJellyDef(), b2MakeDoughDef() };
-	for ( int k = 0; k < 7; ++k )
+							  b2MakeSlimeDef(),		b2MakeJellyDef(), b2MakeDoughDef(), b2MakeSandDef() };
+	for ( int k = 0; k < 8; ++k )
 	{
 		b2LiquidId presetId = b2CreateLiquid( fluidId, presets + k );
 		ENSURE( b2Liquid_IsValid( presetId ) );
@@ -2444,13 +2445,15 @@ static int FluidInvalidDefs( void )
 	b2Pos points[2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f } }, badPoints[2] = { { 0.0f, 0.0f }, { 0.0f, NAN } };
 	float badFloats[2] = { 0.0f, INFINITY }, spacing = def.particleSpacing;
 	float badSizes[4][2] = { { spacing, 0.0f }, { spacing, 0.4f * spacing }, { spacing, 1.1f * water.tuning.adaptiveRatio * spacing }, { spacing, NAN } };
-	b2ParticleSpawnDef good = b2DefaultParticleSpawnDef(), badSpawns[9];
+	b2ParticleSpawnDef good = b2DefaultParticleSpawnDef(), badSpawns[10];
+	b2Vec2 badStresses[2] = { { 0.0f, 0.0f }, { NAN, 0.0f } };
 	good.count = 2;
 	good.positions = points;
-	for ( int k = 0; k < 9; ++k )
+	for ( int k = 0; k < 10; ++k )
 	{
 		badSpawns[k] = good;
 	}
+	badSpawns[9].shearStresses = badStresses;
 	badSpawns[0].count = -1;
 	badSpawns[1].positions = NULL;
 	badSpawns[2].positions = badPoints;
@@ -2460,7 +2463,7 @@ static int FluidInvalidDefs( void )
 	{
 		badSpawns[5 + k].sizes = badSizes[k];
 	}
-	for ( int k = 0; k < 9; ++k )
+	for ( int k = 0; k < 10; ++k )
 	{
 		FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, badSpawns + k ) );
 	}
@@ -3005,6 +3008,91 @@ static int FluidLengthUnits( void )
 	return 0;
 }
 
+// A column of sand slumps to a heap and stays there, asleep, where a liquid would run flat; it carries a crate twice as dense as itself;
+// and a world restored from a snapshot, taken while it moves, goes on the same, so the stress is in it.
+static int FluidSand( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	b2BodyId groundId = b2CreateBody( worldId, &bodyDef );
+	b2ShapeDef shapeDef = b2DefaultShapeDef();
+	b2Polygon box = b2MakeOffsetBox( 20.0f, 0.5f, (b2Vec2){ 0.0f, -0.5f }, b2Rot_identity );
+	b2CreatePolygonShape( groundId, &shapeDef, &box );
+
+	b2FluidDef def = b2DefaultFluidDef();
+	b2FluidId fluidId = b2CreateFluid( worldId, &def );
+	b2LiquidDef sand = b2MakeSandDef();
+	b2LiquidId sandId = b2CreateLiquid( fluidId, &sand );
+	b2Liquid_SpawnBox( sandId, (b2Pos){ -1.0f, 0.04f }, (b2Pos){ 1.0f, 1.5f }, b2Vec2_zero );
+	bodyDef.type = b2_dynamicBody;
+	bodyDef.position = (b2Pos){ 0.0f, 2.0f };
+	b2BodyId crateId = b2CreateBody( worldId, &bodyDef );
+	shapeDef.density = 2.0f * sand.density;
+	box = b2MakeSquare( 0.2f );
+	b2CreatePolygonShape( crateId, &shapeDef, &box );
+
+	for ( int i = 0; i < 30; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	int size = b2World_GetSnapshot( worldId, NULL, 0 );
+	uint8_t* image = malloc( (size_t)size );
+	b2World_GetSnapshot( worldId, image, size );
+	b2WorldId copyId = b2CreateWorldFromSnapshot( image, size, 1 );
+	free( image );
+	ENSURE( b2World_IsValid( copyId ) );
+	for ( int i = 0; i < 30; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		b2World_Step( copyId, 1.0f / 60.0f, 4 );
+	}
+	ENSURE( b2HashWorldStateDeep( b2GetWorldFromId( worldId ) ) == b2HashWorldStateDeep( b2GetWorldFromId( copyId ) ) );
+	b2DestroyWorld( copyId );
+
+	for ( int i = 0; i < 900; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+	float top = 0.0f;
+	int asleep = 0;
+	for ( int i = 0; i < particles.count; ++i )
+	{
+		top = b2MaxFloat( top, (float)particles.positions[i].y );
+		asleep += particles.asleep[i] != 0 ? 1 : 0;
+	}
+	ENSURE( top > 0.6f );
+	ENSURE( asleep > particles.count * 9 / 10 );
+	ENSURE( b2Body_GetPosition( crateId ).y > 0.5f );
+
+	// Read out and spawned in another world with its stresses, it stands where it stood
+	b2WorldId otherId = b2CreateWorld( &worldDef );
+	bodyDef = b2DefaultBodyDef();
+	groundId = b2CreateBody( otherId, &bodyDef );
+	box = b2MakeOffsetBox( 20.0f, 0.5f, (b2Vec2){ 0.0f, -0.5f }, b2Rot_identity );
+	b2CreatePolygonShape( groundId, &shapeDef, &box );
+	bodyDef.type = b2_dynamicBody;
+	bodyDef.position = b2Body_GetPosition( crateId );
+	bodyDef.rotation = b2Body_GetRotation( crateId );
+	b2BodyId otherCrateId = b2CreateBody( otherId, &bodyDef );
+	box = b2MakeSquare( 0.2f );
+	b2CreatePolygonShape( otherCrateId, &shapeDef, &box );
+	b2FluidId otherFluidId = b2CreateFluid( otherId, &def );
+	b2LiquidId otherSandId = b2CreateLiquid( otherFluidId, &sand );
+	b2ParticleSpawnDef saved = SavedParticles( fluidId );
+	ENSURE( b2Liquid_SpawnParticles( otherSandId, &saved ) == particles.count );
+	for ( int i = 0; i < 60; ++i )
+	{
+		b2World_Step( otherId, 1.0f / 60.0f, 4 );
+	}
+	float slip = b2Distance( b2ToVec2( bodyDef.position ), b2ToVec2( b2Body_GetPosition( otherCrateId ) ) );
+	ENSURE( slip < 0.005f );
+	b2DestroyWorld( otherId );
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
 int FluidTest( void )
 {
 	RUN_SUBTEST( FluidLifetime );
@@ -3031,5 +3119,6 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidPump );
 	RUN_SUBTEST( FluidEmitterOnBody );
 	RUN_SUBTEST( FluidLengthUnits );
+	RUN_SUBTEST( FluidSand );
 	return 0;
 }

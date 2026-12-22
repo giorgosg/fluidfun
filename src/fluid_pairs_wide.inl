@@ -470,6 +470,17 @@ typedef struct b2fPairMoveArea
 	float inv;
 } b2fPairMoveArea;
 
+// The lanes whose particles are sand, when some liquids are not
+static inline int GrainLanes( const b2fFluid* f, const unsigned char* liquid, const int* j )
+{
+	int mask = 0;
+	for ( int k = 0; k < B2F_LANES; ++k )
+	{
+		mask |= (int)( f->grainLiquids >> liquid[j[k]] & 1u ) << k;
+	}
+	return mask;
+}
+
 // The moves of the pairs from p0 on, lanes past left masked: added to the other particles' sums, and their sum for the
 // particle that found them, of liquid li, in part, as SpreadMoves gives it.
 //
@@ -519,6 +530,14 @@ B2_FORCE_INLINE void MoveLanes( const b2fFluid* f, const b2fPairMoveArea* a, b2f
 	}
 	b2fFloatW q = SubW( one, MulW( l, ih ) );
 	b2fFloatW e = AddW( MulW( AddW( SplatW( si.pressure ), pj ), q ), MulW( MulW( AddW( SplatW( si.nearPressure ), nj ), q ), q ) );
+	if ( f->grainLiquids != 0 )
+	{
+		// Grains push each other and what is beside them but never pull. Pressure below rest density (tensilePressure) still
+		// takes from the near push, so grains rest where the two cancel; the near push alone, which has no such place,
+		// spread sand the further the less weighed on it for its size, and coarse sand stood a fifth higher than fine.
+		int liquid = ( f->grainLiquids >> li & 1u ) != 0 ? 0 : ~GrainLanes( f, a->liquid + a->c.first, j );
+		e = KeepW( e, LessW( zero, e ) | liquid );
+	}
 	if ( sized )
 	{
 		e = MulW( e, ih );
@@ -618,6 +637,260 @@ void B2F_WIDE( b2fPairMoves )( const b2fFluid* f, const b2fPairChunk* c, b2fPair
 	else
 	{
 		viscous ? ChunkMoves( f, c, sums, false, true, false ) : ChunkMoves( f, c, sums, false, false, false );
+	}
+}
+
+// Sand's loops (fluid_shear.c). Adds the eight sums of each lane's pair, in[k] holding sum k of every lane, to the
+// particles of the lanes, in lane order, and returns their sum over the lanes in total, as SpreadMoves orders it. mine is
+// what the particle that found the pairs gets, or in again when both ends of a pair get the same.
+static inline void SpreadShear( b2fShearSum* sums, const int* j, const b2fFloatW in[8], const b2fFloatW mine[8], bool same, float total[8] )
+{
+#if B2F_LANES == 8
+	__m256 rows[8];
+	for ( int pass = 0; pass < 2; ++pass )
+	{
+		const b2fFloatW* v = pass == 0 ? in : mine;
+		__m256 a0 = _mm256_unpacklo_ps( v[0], v[1] ), a1 = _mm256_unpackhi_ps( v[0], v[1] );
+		__m256 a2 = _mm256_unpacklo_ps( v[2], v[3] ), a3 = _mm256_unpackhi_ps( v[2], v[3] );
+		__m256 a4 = _mm256_unpacklo_ps( v[4], v[5] ), a5 = _mm256_unpackhi_ps( v[4], v[5] );
+		__m256 a6 = _mm256_unpacklo_ps( v[6], v[7] ), a7 = _mm256_unpackhi_ps( v[6], v[7] );
+		__m256 b0 = _mm256_shuffle_ps( a0, a2, 0x44 ), b1 = _mm256_shuffle_ps( a0, a2, 0xee );
+		__m256 b2 = _mm256_shuffle_ps( a1, a3, 0x44 ), b3 = _mm256_shuffle_ps( a1, a3, 0xee );
+		__m256 b4 = _mm256_shuffle_ps( a4, a6, 0x44 ), b5 = _mm256_shuffle_ps( a4, a6, 0xee );
+		__m256 b6 = _mm256_shuffle_ps( a5, a7, 0x44 ), b7 = _mm256_shuffle_ps( a5, a7, 0xee );
+		rows[0] = _mm256_permute2f128_ps( b0, b4, 0x20 ), rows[1] = _mm256_permute2f128_ps( b1, b5, 0x20 );
+		rows[2] = _mm256_permute2f128_ps( b2, b6, 0x20 ), rows[3] = _mm256_permute2f128_ps( b3, b7, 0x20 );
+		rows[4] = _mm256_permute2f128_ps( b0, b4, 0x31 ), rows[5] = _mm256_permute2f128_ps( b1, b5, 0x31 );
+		rows[6] = _mm256_permute2f128_ps( b2, b6, 0x31 ), rows[7] = _mm256_permute2f128_ps( b3, b7, 0x31 );
+		if ( pass == 0 )
+		{
+			for ( int k = 0; k < 8; ++k )
+			{
+				float* s = &sums[j[k]].xx;
+				_mm256_storeu_ps( s, _mm256_add_ps( _mm256_loadu_ps( s ), rows[k] ) );
+			}
+			if ( same )
+			{
+				break;
+			}
+		}
+	}
+	__m256 low = _mm256_add_ps( _mm256_add_ps( rows[0], rows[1] ), _mm256_add_ps( rows[2], rows[3] ) );
+	__m256 high = _mm256_add_ps( _mm256_add_ps( rows[4], rows[5] ), _mm256_add_ps( rows[6], rows[7] ) );
+	_mm256_storeu_ps( total, _mm256_add_ps( low, high ) );
+#else
+	float t[8][4], m[8][4];
+	for ( int c = 0; c < 8; ++c )
+	{
+		StoreW( t[c], in[c] );
+		StoreW( m[c], same ? in[c] : mine[c] );
+		total[c] = ( m[c][0] + m[c][1] ) + ( m[c][2] + m[c][3] );
+	}
+	for ( int k = 0; k < 4; ++k )
+	{
+		float* s = &sums[j[k]].xx;
+		for ( int c = 0; c < 8; ++c )
+		{
+			s[c] += t[c][k];
+		}
+	}
+#endif
+}
+
+// The two floats of each lane's particle, from an array of vectors
+static inline void GatherVectors( const b2Vec2* from, const int* j, b2fFloatW* x, b2fFloatW* y )
+{
+#if B2F_LANES == 8
+	// Lanes 0 1 4 5 and 2 3 6 7, x and y in turn, whose shuffles give the lanes in order
+	__m128 v[4];
+	for ( int k = 0; k < 4; ++k )
+	{
+		int first = 2 * k;
+		__m128i low = _mm_loadl_epi64( (const __m128i*)( from + j[first] ) ), high = _mm_loadl_epi64( (const __m128i*)( from + j[first + 1] ) );
+		v[k] = _mm_castsi128_ps( _mm_unpacklo_epi64( low, high ) );
+	}
+	__m256 p0 = _mm256_insertf128_ps( _mm256_castps128_ps256( v[0] ), v[2], 1 );
+	__m256 p1 = _mm256_insertf128_ps( _mm256_castps128_ps256( v[1] ), v[3], 1 );
+	*x = _mm256_shuffle_ps( p0, p1, 0x88 );
+	*y = _mm256_shuffle_ps( p0, p1, 0xdd );
+#else
+	float a[B2F_LANES], b[B2F_LANES];
+	for ( int k = 0; k < B2F_LANES; ++k )
+	{
+		a[k] = from[j[k]].x, b[k] = from[j[k]].y;
+	}
+	*x = LoadW( a ), *y = LoadW( b );
+#endif
+}
+
+// What the pairs from p0 on give the gradients of their ends: AddGradient of fluid_shear.c, both ends at once
+B2_FORCE_INLINE void GradientLanes( const b2fFluid* f, const b2fPairLists* c, b2fShearSum* sums, int p0, int left, b2Vec2 mine, bool mixed,
+									bool sized, b2fFloatW size, float part[8] )
+{
+	const int* j = c->j + p0;
+	int on = ListLanes( left );
+	if ( mixed )
+	{
+		on &= GrainLanes( f, f->liquid + c->first, j );
+	}
+	b2fFloatW one = SplatW( 1.0f ), x = LoadW( c->x + p0 ), y = LoadW( c->y + p0 ), u, v, ih = SplatW( f->pairSettings.inv );
+	GatherVectors( f->shearNow + c->first, j, &u, &v );
+	u = SubW( u, SplatW( mine.x ) ), v = SubW( v, SplatW( mine.y ) );
+	b2fFloatW ti = one, tj = one;
+	if ( sized )
+	{
+		b2fFloatW sj = LoadW( c->s + p0 ), s = DivW( SplatW( 2.0f ), AddW( size, sj ) );
+		ih = MulW( SplatW( 0.5f * B2F_REST_PITCH ), s );
+		ti = MulW( sj, s ), tj = MulW( size, s );
+	}
+	b2fFloatW q = KeepW( SubW( one, MulW( LoadW( c->l + p0 ), ih ) ), on ), wx = MulW( q, x ), wy = MulW( q, y );
+	b2fFloatW theirs[8] = { MulW( wx, x ), MulW( wx, y ), MulW( wy, y ), MulW( wx, u ), MulW( wy, u ), MulW( wx, v ), MulW( wy, v ), ZeroW() };
+	b2fFloatW own[8];
+	if ( sized )
+	{
+		b2fFloatW wi = MulW( ti, ti ), wj = MulW( tj, tj );
+		for ( int k = 0; k < 7; ++k )
+		{
+			own[k] = MulW( theirs[k], wi );
+			theirs[k] = MulW( theirs[k], wj );
+		}
+		own[7] = ZeroW();
+	}
+	SpreadShear( sums, j, theirs, own, sized == false, part );
+}
+
+// The stress's moves of the pairs from p0 on, lanes past left masked, in part as MoveLanes gives them. Only pairs of
+// sand: a liquid beside it holds no shear, so the sand's edge there is free of it, as at the air.
+B2_FORCE_INLINE void ShearLanes( const b2fFluid* f, const b2fPairLists* c, b2fPairMove* sums, int p0, int left, b2Vec2 mine, int li,
+								 bool mixed, bool sized, b2fFloatW size, float part[4] )
+{
+	const int* j = c->j + p0;
+	b2fFloatW one = SplatW( 1.0f ), zero = ZeroW(), x = LoadW( c->x + p0 ), y = LoadW( c->y + p0 ), l = LoadW( c->l + p0 );
+	int on = ListLanes( left ) & LessW( SplatW( 1e-6f ), l );
+	b2fFloatW wi = one, wj = one, ih = SplatW( f->pairSettings.inv ), xx, xy;
+	if ( mixed )
+	{
+		const unsigned char* liquid = f->liquid + c->first;
+		on &= GrainLanes( f, liquid, j );
+		float a[B2F_LANES], b[B2F_LANES];
+		for ( int k = 0; k < B2F_LANES; ++k )
+		{
+			int lj = liquid[j[k]];
+			a[k] = f->pairTerms[li][lj].weight, b[k] = f->pairTerms[lj][li].weight;
+		}
+		wi = LoadW( a ), wj = LoadW( b );
+	}
+	GatherVectors( f->shearNow + c->first, j, &xx, &xy );
+	xx = AddW( xx, SplatW( mine.x ) ), xy = AddW( xy, SplatW( mine.y ) );
+	b2fFloatW e;
+	if ( sized )
+	{
+		b2fFloatW sj = LoadW( c->s + p0 ), s = DivW( SplatW( 2.0f ), AddW( size, sj ) ), ti = MulW( sj, s ), tj = MulW( size, s );
+		ih = MulW( SplatW( 0.5f * B2F_REST_PITCH ), s );
+		wi = MulW( MulW( wi, ti ), ti ), wj = MulW( MulW( wj, tj ), tj );
+		e = DivW( MulW( ih, SubW( one, MulW( l, ih ) ) ), l );
+	}
+	else
+	{
+		e = DivW( SubW( one, MulW( l, ih ) ), l );
+	}
+	e = KeepW( e, on );
+	b2fFloatW mx = MulW( e, AddW( MulW( xx, x ), MulW( xy, y ) ) ), my = MulW( e, SubW( MulW( xy, x ), MulW( xx, y ) ) );
+	bool same = mixed == false && sized == false;
+	b2fFloatW theirs[4] = { same ? mx : MulW( mx, wj ), same ? my : MulW( my, wj ), zero, zero };
+	b2fFloatW own[4] = { same ? mx : MulW( mx, wi ), same ? my : MulW( my, wi ), zero, zero };
+	SpreadMoves( sums, j, theirs, own, same, part );
+}
+
+// Both loops over a chunk, by whether all its liquids are sand and whether sizes vary: with moves NULL the gradients go into
+// gradients, and otherwise the moves are added to moves
+B2_FORCE_INLINE void ChunkShear( const b2fFluid* f, const b2fPairChunk* chunk, b2fShearSum* gradients, b2fPairMove* moves, bool mixed, bool sized )
+{
+	b2fPairLists c = { chunk->j, chunk->x, chunk->y, chunk->l, chunk->s, chunk->first, chunk->capacity };
+	int width = moves == NULL ? 8 : 4;
+	for ( int i = chunk->first, at = 0; i < chunk->last; at += f->pairCounts[i], ++i )
+	{
+		int m = f->pairCounts[i], li = f->liquid[i];
+		if ( m == 0 || ( mixed && ( f->grainLiquids >> li & 1u ) == 0 ) )
+		{
+			continue;
+		}
+		b2Vec2 mine = f->shearNow[i];
+		b2fFloatW size = sized ? SplatW( f->size[i] ) : ZeroW();
+		float total[8] = { 0.0f };
+		for ( int p = 0; p < m; p += B2F_LANES )
+		{
+			// Whole groups of eight pairs at every width, a group's halves added first
+			float group[8];
+			if ( moves == NULL )
+			{
+				GradientLanes( f, &c, gradients, at + p, m - p, mine, mixed, sized, size, group );
+			}
+			else
+			{
+				ShearLanes( f, &c, moves, at + p, m - p, mine, li, mixed, sized, size, group );
+			}
+#if B2F_LANES == 4
+			float high[8];
+			p += 4;
+			if ( moves == NULL )
+			{
+				GradientLanes( f, &c, gradients, at + p, m - p, mine, mixed, sized, size, high );
+			}
+			else
+			{
+				ShearLanes( f, &c, moves, at + p, m - p, mine, li, mixed, sized, size, high );
+			}
+			for ( int k = 0; k < width; ++k )
+			{
+				group[k] += high[k];
+			}
+#endif
+			for ( int k = 0; k < width; ++k )
+			{
+				total[k] += group[k];
+			}
+		}
+		if ( moves == NULL )
+		{
+			float* s = &gradients[i - chunk->first].xx;
+			for ( int k = 0; k < 7; ++k )
+			{
+				s[k] += total[k];
+			}
+		}
+		else
+		{
+			moves[i - chunk->first].x -= total[0];
+			moves[i - chunk->first].y -= total[1];
+		}
+	}
+}
+
+void B2F_WIDE( b2fShearGradients )( const b2fFluid* f, const b2fPairChunk* c, b2fShearSum* sums )
+{
+	bool mixed = f->liquidCount > 1;
+	memset( sums, 0, (size_t)( c->reach - c->first ) * sizeof( b2fShearSum ) );
+	if ( f->pairSettings.sized )
+	{
+		mixed ? ChunkShear( f, c, sums, NULL, true, true ) : ChunkShear( f, c, sums, NULL, false, true );
+	}
+	else
+	{
+		mixed ? ChunkShear( f, c, sums, NULL, true, false ) : ChunkShear( f, c, sums, NULL, false, false );
+	}
+}
+
+void B2F_WIDE( b2fShearMoves )( const b2fFluid* f, const b2fPairChunk* c, b2fPairMove* sums )
+{
+	bool mixed = f->liquidCount > 1;
+	if ( f->pairSettings.sized )
+	{
+		mixed ? ChunkShear( f, c, NULL, sums, true, true ) : ChunkShear( f, c, NULL, sums, false, true );
+	}
+	else
+	{
+		mixed ? ChunkShear( f, c, NULL, sums, true, false ) : ChunkShear( f, c, NULL, sums, false, false );
 	}
 }
 

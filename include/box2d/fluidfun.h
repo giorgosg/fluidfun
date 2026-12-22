@@ -54,7 +54,9 @@ typedef struct b2LiquidTuning
 	/// pulls as hard as it pushes. At 1 the pull is the liquid's only tension, as in Clavet's double density, and it
 	/// can tear the bulk into holes. Lower values need cohesion to hold the liquid together. At 0, liquid with little
 	/// cohesion and adaptive sizes never settles: gaps left by merging particles do not close, so particles split and
-	/// merge over and over. The default of a half closes them without tearing holes.
+	/// merge over and over. The default of a half closes them without tearing holes. In sand (b2LiquidDef::frictionAngle)
+	/// it never pulls: it only takes from the push that near density gives, so it sets how tight the grains pack, and
+	/// b2MakeSandDef has 1. At 0 coarse sand packs looser than fine.
 	float tensilePressure;
 	/// Viscosity that grows with the square of the closing speed, which damps only fast impacts. Between two liquids
 	/// it is the mean of theirs. It is per length unit, so a value tuned in metres is divided by
@@ -102,6 +104,9 @@ typedef struct b2LiquidTuning
 	/// middle, sooner the larger the blob. Read at each spawn, so a change applies to the next one. With adaptive sizes
 	/// merge partners are found out to just past this distance, so a spawn's even lattice can coarsen.
 	float spawnSpacing;
+	/// How fast shear stress builds up in a liquid with a friction angle, in the units of stiffness for a whole strain.
+	/// Too low, a pile sags before it holds; too high, it shakes. The default is 0.3.
+	float shearStiffness;
 } b2LiquidTuning;
 
 /// One liquid: what it is like, then the solver's settings for it. A fluid can hold several liquids, which share its
@@ -133,6 +138,12 @@ typedef struct b2LiquidDef
 	/// 1, no slip. It does not grow with how hard the particle is pressed. Values above 0.98 are not supported: near no
 	/// slip, liquid with springs around a moving body can gain energy and throw the body about.
 	float friction;
+	/// The angle of internal friction, in radians, which makes the liquid sand: it holds a slope up to about this steep and
+	/// carries bodies heavier than itself, and flows once pushed past that. Zero, the default, is a liquid. Dry sand is
+	/// about 0.6 (35 degrees). Sand has no pull between its particles, so cohesion and adhesion should be zero, as
+	/// b2MakeSandDef has them. With a friction angle, friction is Coulomb's coefficient against shapes: the
+	/// sand slides along a shape once pushed sideways harder than friction times what presses it on.
+	float frictionAngle;
 	/// Scale on the world's gravity for this liquid. Zero makes it weightless.
 	float gravityScale;
 	/// Springs between neighbouring particles, which make the liquid elastic, after Clavet et al. 2005. Stiffness per
@@ -198,7 +209,7 @@ typedef struct b2FluidDef
 	int capacity;
 	/// The most particles the fluid will grow to hold. Each particle of room takes 288 bytes with uniform sizes, 314
 	/// once some liquid has adaptive sizes, as the default liquid does, and 322 once one also has adaptiveSpeed;
-	/// springs add 28 to 44, and a build for large worlds 32 more. Springs themselves take 12 bytes each, and 24 more
+	/// springs add 28 to 44, sand 16, and a build for large worlds 32 more. Springs themselves take 12 bytes each, and 24 more
 	/// for the scratch steps work them out in, which is kept, so about 220 bytes for each particle of jelly, which has
 	/// about 6. So the default of 1,000,000 is up to 0.33 GB, or 0.37 GB with springs and about 0.6 GB full of jelly.
 	/// While it doubles it briefly holds the old arrays as well. A capacity above this is kept as the most. The fluid
@@ -259,6 +270,8 @@ B2_API b2LiquidDef b2MakeSlimeDef( void );
 B2_API b2LiquidDef b2MakeJellyDef( void );
 /// Gives way when pushed and keeps its new shape
 B2_API b2LiquidDef b2MakeDoughDef( void );
+/// Dry sand: it piles up, carries bodies heavier than itself and flows when tipped. See b2LiquidDef::frictionAngle.
+B2_API b2LiquidDef b2MakeSandDef( void );
 
 /**@}*/
 
@@ -485,6 +498,9 @@ typedef struct b2ParticleSpawnDef
 	/// are ids and none has when there are not. Pass it on with ids: without it, jelly read before its first step has no
 	/// springs and forms none.
 	const bool* springsFormed;
+	/// The shear stress each particle holds, as b2FluidParticles::shearStresses, or null for none. Without it settled
+	/// sand slips a little until it holds itself again. Liquids that are not sand leave it out.
+	const b2Vec2* shearStresses;
 	/// How many springs, zero or more. Springs need ids.
 	int springCount;
 	/// The springs, or null with a springCount of zero. The whole of b2FluidSprings::springs will do for a part of the
@@ -510,6 +526,8 @@ B2_API b2ParticleSpawnDef b2DefaultParticleSpawnDef( void );
 /// spawns, not even with such a spawn in the same liquid before that step. From then on they are sized like any liquid.
 /// So liquid with adaptive sizes is best read after a step: read before its first one, it still has the finest size
 /// throughout, and comes back that way. They start awake and with new ids.
+///
+/// Settled sand stays settled with its shear stresses.
 ///
 /// Elastic liquid carries on with its springs, still pulling back to the shape it had before. In a liquid with
 /// formSpringsAfterSpawn off, particles that have formed their springs join no others that have, not even the rest of a
@@ -789,6 +807,10 @@ typedef struct b2FluidParticles
 	/// Whether each particle has formed its springs, which it does in its first substep, for b2ParticleSpawnDef. Null
 	/// while no liquid of the fluid has had any.
 	const bool* springsFormed;
+	/// The shear stress each particle of sand (b2LiquidDef::frictionAngle) holds, which keeps a slope up: x is half of
+	/// what the push along x is over that along y, and y the shear between them, in the units of b2LiquidTuning::stiffness
+	/// times density. It is zero for other liquids. Null while no liquid of the fluid has been sand.
+	const b2Vec2* shearStresses;
 	/// Kernel density of liquid at rest, which densities are compared with
 	float restDensity;
 } b2FluidParticles;

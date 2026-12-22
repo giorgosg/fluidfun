@@ -5,6 +5,7 @@
 
 #include <float.h>
 #include <math.h>
+#include <stdlib.h>
 
 static b2BodyId Track( LabScene* scene, b2BodyId body )
 {
@@ -125,6 +126,10 @@ static b2FluidAmount Pump( LabScene* scene, b2FluidId fluid, b2AABB sump, float 
 	b2Emitter_SetDef( scene->emitter, &outlet );
 	return taken;
 }
+
+// About how high Sand Mountain's heap ends up, which the rest of the scene goes by
+#define LAB_HEAP_HEIGHT 25.0f
+#define LAB_HEAP_RATIO 40.0f
 
 LabScene LabDefaultScene( LabSceneType type )
 {
@@ -372,6 +377,41 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.controlMax = 15.0f;
 			break;
 
+		case lab_sand:
+			s.name = "Sand Pit";
+			s.viewCenter = (b2Vec2){ 0.0f, 4.0f };
+			s.viewHalfWidth = 9.0f;
+			s.color[0] = 205.0f;
+			s.color[1] = 165.0f;
+			s.color[2] = 95.0f;
+			s.controlLabel = "Friction angle";
+			s.control = 35.0f;
+			s.controlMin = 0.0f;
+			s.controlMax = 60.0f;
+			break;
+
+		case lab_heap:
+			s.name = "Sand Mountain";
+			s.viewCenter = (b2Vec2){ 0.0f, 1.25f * LAB_HEAP_HEIGHT };
+			s.viewHalfWidth = 2.6f * LAB_HEAP_HEIGHT;
+			s.color[0] = 205.0f;
+			s.color[1] = 165.0f;
+			s.color[2] = 95.0f;
+			s.controlLabel = "Friction angle";
+			s.control = 35.0f;
+			s.controlMin = 0.0f;
+			s.controlMax = 60.0f;
+			break;
+
+		case lab_beach:
+			s.name = "Sand And Water";
+			s.viewCenter = (b2Vec2){ 0.0f, 3.0f };
+			s.viewHalfWidth = 7.0f;
+			s.color[0] = 205.0f;
+			s.color[1] = 165.0f;
+			s.color[2] = 95.0f;
+			break;
+
 		default:
 			break;
 	}
@@ -431,6 +471,20 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 			// Thicker than water, so the drop holds together and shows its tension
 			def->liquid.cohesion = 0.2f;
 			def->liquid.adhesion = 0.05f;
+			break;
+
+		case lab_sand:
+		case lab_beach:
+			def->liquid = b2MakeSandDef();
+			break;
+
+		case lab_heap:
+			def->liquid = b2MakeSandDef();
+			// Grains grow with depth several times as fast as the default liquid's, so a few thousand do for some 200,000 of
+			// the finest. With 40 reached at 40 m rather than 53 thin slides ran down the finished heap for minutes, and at
+			// twice that the grains jammed in the hopper's mouth.
+			def->liquid.tuning.adaptiveRatio = LAB_HEAP_RATIO;
+			def->fluid.adaptiveDepth = 53.0f;
 			break;
 
 		default:
@@ -1094,6 +1148,131 @@ static b2FluidId CreateJelly( b2WorldId worldId, LabScene* scene, const LabDef* 
 	return fluid;
 }
 
+// Sand. On the left a hopper runs out onto the floor and leaves a pile. On the right four crates, half, one, two and four
+// times as dense as the sand, drop on a bed of it, and a blade ploughs to and fro through its far end. The slider is the
+// sand's friction angle in degrees: at 0 it is a liquid.
+#define LAB_SAND_WALL -2.5f
+
+static b2FluidId CreateSand( b2WorldId worldId, LabScene* scene, const LabDef* def )
+{
+	b2BodyId ground = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -0.25f, 8.25f, 0.25f, 0.0f, 0.0f );
+	AddBox( ground, -8.0f, 4.0f, 0.25f, 4.0f, 0.0f, 0.0f );
+	AddBox( ground, 8.0f, 4.0f, 0.25f, 4.0f, 0.0f, 0.0f );
+	AddBox( ground, LAB_SAND_WALL, 1.0f, 0.15f, 1.0f, 0.0f, 0.0f );
+	// Wide enough to run: at 0.35 m the grains arched over the mouth and stayed there
+	AddPlank( ground, (b2Vec2){ -7.75f, 6.5f }, (b2Vec2){ -5.4f, 4.4f }, 0.1f );
+	AddPlank( ground, (b2Vec2){ -2.55f, 6.5f }, (b2Vec2){ -4.9f, 4.4f }, 0.1f );
+	AddBox( ground, -2.45f, 7.2f, 0.1f, 0.8f, 0.0f, 0.0f );
+
+	float density = def->liquid.density;
+	AddCrate( scene, worldId, -1.4f, 3.0f, 0.35f, 0.5f * density );
+	AddCrate( scene, worldId, 0.0f, 3.4f, 0.35f, density );
+	AddCrate( scene, worldId, 1.4f, 3.8f, 0.35f, 2.0f * density );
+	AddCrate( scene, worldId, 2.8f, 4.2f, 0.35f, 4.0f * density );
+
+	scene->driven = AddBody( scene, worldId, b2_kinematicBody, 7.2f, 2.0f );
+	AddBox( scene->driven, 0.0f, 0.0f, 0.08f, 0.9f, 0.0f, 0.0f );
+
+	b2FluidId fluid = CreateFluid( worldId, scene, def );
+	float s = 0.5f * def->fluid.particleSpacing;
+	b2Vec2 hopper[4] = { { -7.2f, 6.3f }, { -5.35f, 4.65f }, { -4.95f, 4.65f }, { -3.1f, 6.3f } };
+	b2Hull hull = b2ComputeHull( hopper, 4 );
+	b2Polygon fill = b2MakePolygon( &hull, 0.0f );
+	b2Liquid_SpawnPolygon( scene->liquids[0], b2Pos_zero, b2Rot_identity, &fill, b2Vec2_zero );
+	b2Liquid_SpawnBox( scene->liquids[0], (b2Pos){ LAB_SAND_WALL + 0.15f + s, s }, (b2Pos){ 7.75f - s, 1.8f }, b2Vec2_zero );
+	return fluid;
+}
+
+// The sand in Sand Mountain's hopper, settled: for each particle its position in tenths of a millimetre, its size and
+// its shear stress in millionths. Written by LAB_SCENE=26 LAB_SUBSTEPS=8 LAB_WORKERS=6 LAB_SAVE=<path> fluid_headless 3600.
+static const int s_hopper[][5] = {
+#include "sand_mountain.inl"
+};
+
+static bool SpawnSavedHopper( b2LiquidId sand )
+{
+	int count = (int)( sizeof( s_hopper ) / sizeof( s_hopper[0] ) );
+	size_t bytes = (size_t)count * ( sizeof( b2Pos ) + sizeof( b2Vec2 ) + sizeof( float ) );
+	b2Pos* positions = malloc( bytes );
+	b2Vec2* stresses = (b2Vec2*)( positions + count );
+	float* sizes = (float*)( stresses + count );
+	for ( int i = 0; i < count; ++i )
+	{
+		const int* p = s_hopper[i];
+		positions[i] = b2ToPos( (b2Vec2){ 1e-4f * (float)p[0], 1e-4f * (float)p[1] } );
+		sizes[i] = 1e-6f * (float)p[2];
+		stresses[i] = (b2Vec2){ 1e-6f * (float)p[3], 1e-6f * (float)p[4] };
+	}
+	b2ParticleSpawnDef def = b2DefaultParticleSpawnDef();
+	def.count = count;
+	def.positions = positions;
+	def.sizes = sizes;
+	def.shearStresses = stresses;
+	int added = b2Liquid_SpawnParticles( sand, &def );
+	free( positions );
+	return added == count;
+}
+
+// Sand Pit's heap many times over: a hopper the size of a hill runs out onto the floor. Most of the sand lies deep, where
+// the grains are coarse.
+static b2FluidId CreateHeap( b2WorldId worldId, LabScene* scene, const LabDef* def )
+{
+	float mouth = 0.1f * LAB_HEAP_HEIGHT, bottom = 1.2f * LAB_HEAP_HEIGHT, side = 1.3f * LAB_HEAP_HEIGHT;
+	float half = 2.6f * LAB_HEAP_HEIGHT, wall = 0.25f * LAB_HEAP_HEIGHT;
+	b2BodyId ground = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -0.5f, half, 0.5f, 0.0f, 0.0f );
+	AddBox( ground, -half, wall, 0.5f, wall, 0.0f, 0.0f );
+	AddBox( ground, half, wall, 0.5f, wall, 0.0f, 0.0f );
+	AddPlank( ground, (b2Vec2){ -mouth - side, bottom + side }, (b2Vec2){ -mouth, bottom }, 0.5f );
+	AddPlank( ground, (b2Vec2){ mouth + side, bottom + side }, (b2Vec2){ mouth, bottom }, 0.5f );
+
+	// The hopper starts full of settled sand, saved from a run with its mouth plugged, so it is still until it runs out.
+	// Poured in as it starts, the sand was still settling, and heaving, as it ran. At another spacing than the saved
+	// sand's, or with the hopper plugged to save it, it is filled afresh.
+	b2FluidId fluid = CreateFluid( worldId, scene, def );
+	if ( scene->plugged == false && def->fluid.particleSpacing == b2DefaultFluidDef().particleSpacing &&
+		 def->liquid.tuning.adaptiveRatio >= LAB_HEAP_RATIO && SpawnSavedHopper( scene->liquids[0] ) )
+	{
+		return fluid;
+	}
+	if ( scene->plugged )
+	{
+		AddBox( ground, 0.0f, bottom - 0.2f, mouth + 0.5f, 0.5f, 0.0f, 0.0f );
+	}
+
+	// Clear of the planks, which are 0.5 m thick to each side of their lines
+	float gap = 0.8f;
+	b2Vec2 hopper[4] = { { -mouth + gap, bottom + gap }, { mouth - gap, bottom + gap }, { mouth + side - 3.0f * gap, bottom + side - gap },
+						 { -mouth - side + 3.0f * gap, bottom + side - gap } };
+	b2Hull hull = b2ComputeHull( hopper, 4 );
+	b2Polygon fill = b2MakePolygon( &hull, 0.0f );
+	b2Liquid_SpawnPolygon( scene->liquids[0], b2Pos_zero, b2Rot_identity, &fill, b2Vec2_zero );
+	return fluid;
+}
+
+// A beach: a slope of sand with water let go against it from the other side, and a crate that floats and one that sinks
+static b2FluidId CreateBeach( b2WorldId worldId, LabScene* scene, const LabDef* def )
+{
+	b2BodyId ground = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -0.25f, 6.25f, 0.25f, 0.0f, 0.0f );
+	AddBox( ground, -6.0f, 3.5f, 0.25f, 3.5f, 0.0f, 0.0f );
+	AddBox( ground, 6.0f, 3.5f, 0.25f, 3.5f, 0.0f, 0.0f );
+	AddCrate( scene, worldId, 4.0f, 4.0f, 0.35f, 0.4f );
+	AddCrate( scene, worldId, -4.0f, 3.2f, 0.35f, 2.0f );
+
+	b2FluidId fluid = CreateFluid( worldId, scene, def );
+	b2LiquidDef water = b2DefaultLiquidDef();
+	scene->liquids[1] = b2CreateLiquid( fluid, &water );
+	float s = 0.5f * def->fluid.particleSpacing;
+	b2Vec2 beach[4] = { { -5.75f + s, s }, { 2.5f, s }, { -3.0f, 2.4f }, { -5.75f + s, 2.4f } };
+	b2Hull hull = b2ComputeHull( beach, 4 );
+	b2Polygon fill = b2MakePolygon( &hull, 0.0f );
+	b2Liquid_SpawnPolygon( scene->liquids[0], b2Pos_zero, b2Rot_identity, &fill, b2Vec2_zero );
+	b2Liquid_SpawnBox( scene->liquids[1], (b2Pos){ 3.0f, s }, (b2Pos){ 5.75f - s, 3.0f }, b2Vec2_zero );
+	return fluid;
+}
+
 // A tap, which is an emitter, fills a basin, and a ball of liquid thrown in from the side lands in it. The basin
 // overflows into a pit whose floor is a sensor that the scene empties each step, so the liquid comes and goes with
 // no recycling. A fan across the falling stream, a sensor the scene pushes the liquid in each step, bends it toward
@@ -1357,6 +1536,16 @@ b2FluidId LabCreateScene( b2WorldId worldId, LabScene* scene, const LabDef* def 
 		case lab_blade:
 			fluid = CreateBlade( worldId, scene, def );
 			break;
+		case lab_sand:
+			fluid = CreateSand( worldId, scene, def );
+			break;
+		case lab_heap:
+			fluid = CreateHeap( worldId, scene, def );
+			break;
+
+		case lab_beach:
+			fluid = CreateBeach( worldId, scene, def );
+			break;
 		case lab_tanks:
 			fluid = CreateTanks( worldId, scene, def );
 			break;
@@ -1366,6 +1555,18 @@ b2FluidId LabCreateScene( b2WorldId worldId, LabScene* scene, const LabDef* def 
 	}
 	scene->startArea = LiquidArea( fluid );
 	return fluid;
+}
+
+// Sand's friction angle from the scene's slider, in degrees
+static void SetSandAngle( LabScene* scene )
+{
+	b2LiquidDef sand = b2Liquid_GetDef( scene->liquids[0] );
+	float angle = scene->control * B2_PI / 180.0f;
+	if ( sand.frictionAngle != angle )
+	{
+		sand.frictionAngle = angle;
+		b2Liquid_SetDef( scene->liquids[0], &sand );
+	}
 }
 
 void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
@@ -1414,6 +1615,17 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 			b2Body_SetLinearVelocity( scene->driven, (b2Vec2){ scene->control * omega * cosf( omega * t ), 0.0f } );
 		}
 		break;
+
+		case lab_sand:
+		{
+			b2Body_SetLinearVelocity( scene->driven, (b2Vec2){ -0.9f * sinf( 0.8f * t ), 0.0f } );
+			SetSandAngle( scene );
+		}
+		break;
+
+		case lab_heap:
+			SetSandAngle( scene );
+			break;
 
 		case lab_layers:
 			for ( int a = 0; a < 3; ++a )

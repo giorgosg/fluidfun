@@ -11,6 +11,7 @@
 // LAB_FRAMES with LAB_FRAME_EVERY, LAB_START (every so many frames), and LAB_DUMP=frame,path (every particle after
 // that frame). LAB_POOL_SHAPE spawns the Deep Pool's liquid as a circle (2) or a hexagon (3) instead of a box. LAB_HZ
 // sets the step rate, 60 by default; frames count steps, and the probes that print seconds assume 60 except LAB_START.
+// LAB_SAVE=path fills Sand Mountain's hopper with its mouth plugged and writes the sand at the end, as sand_mountain.inl.
 // LAB_WORLD_GRAVITY=x,y sets the world's gravity. LAB_PULL steps the runs at 3 and 12 workers, or the one run, through
 // b2World_BeginStep and b2World_ContinueStep (PullStep). LAB_SIMD=4 runs every world at SIMD width 4
 // (b2World_EnableSSE2Fallback), and LAB_SIMD=8 every one at the CPU's width; otherwise, with LAB_CHECK, the runs at 3
@@ -120,7 +121,11 @@ static void WriteFrame( const char* path, b2FluidId fluid, const LabScene* scene
 	static const unsigned char tints[3][3] = { { 60, 140, 255 }, { 230, 170, 40 }, { 200, 40, 60 } };
 	for ( int i = 0; i < n; ++i )
 	{
-		const unsigned char* tint = tints[liquids[i] % 3];
+		// As the sample colours them: a scene's own colour for its first liquid, and then blue for the second
+		const float* color = scene->color;
+		bool own = color[0] + color[1] + color[2] > 0.0f;
+		unsigned char first[3] = { (unsigned char)color[0], (unsigned char)color[1], (unsigned char)color[2] };
+		const unsigned char* tint = own && liquids[i] == 0 ? first : tints[( own ? liquids[i] - 1 : liquids[i] ) % 3];
 		int px = (int)( 0.5f * imageWidth + ( pos[i].x - viewCenter.x ) * viewScale );
 		int py = (int)( 0.5f * imageHeight - ( pos[i].y - viewCenter.y ) * viewScale );
 		int side = sized ? (int)( 0.7f * sizes[i] * viewScale + 0.5f ) : 2;
@@ -172,6 +177,8 @@ static void ApplySettings( LabDef* def )
 		{ "LAB_SPRING", &def->liquid.springStiffness },
 		{ "LAB_PLASTICITY", &def->liquid.plasticity },
 		{ "LAB_YIELD", &def->liquid.yieldRatio },
+		{ "LAB_ANGLE", &def->liquid.frictionAngle },
+		{ "LAB_SHEAR", &def->liquid.tuning.shearStiffness },
 		{ "LAB_FRICTION", &def->liquid.friction },
 		{ "LAB_TENSILE", &def->liquid.tuning.tensilePressure },
 		{ "LAB_COHESION", &def->liquid.cohesion },
@@ -532,6 +539,7 @@ int main( int argc, char** argv )
 		{
 			scene.control = (float)atof( getenv( "LAB_CONTROL" ) );
 		}
+		scene.plugged = getenv( "LAB_SAVE" ) != NULL;
 		if ( getenv( "LAB_POOL_SHAPE" ) )
 		{
 			scene.poolShape = atoi( getenv( "LAB_POOL_SHAPE" ) );
@@ -753,6 +761,22 @@ int main( int argc, char** argv )
 							sqrt( fastest ) );
 				}
 			}
+			if ( getenv( "LAB_SAVE" ) && i + 1 == frames )
+			{
+				FILE* save = fopen( getenv( "LAB_SAVE" ), "w" );
+				b2FluidParticles particles = b2Fluid_GetParticles( fluid );
+				for ( int k = 0; save != NULL && particles.shearStresses != NULL && k < particles.count; ++k )
+				{
+					b2Vec2 stress = particles.shearStresses[k];
+					fprintf( save, "{ %.0f, %.0f, %.0f, %.0f, %.0f },\n", 1e4 * (double)particles.positions[k].x, 1e4 * (double)particles.positions[k].y,
+							 1e6 * (double)particles.sizes[k], 1e6 * (double)stress.x, 1e6 * (double)stress.y );
+				}
+				if ( save != NULL )
+				{
+					fclose( save );
+				}
+			}
+
 			// LAB_DUMP=frame,path: after that frame, every particle's position, size, velocity and density over rest
 			if ( getenv( "LAB_DUMP" ) )
 			{

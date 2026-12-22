@@ -56,7 +56,7 @@ static inline void Density( b2fFluid* f, int i, b2fPair* pairs, float* density, 
 // spline (Eq. 7), which pulls a particle between h/2 and h from the shape and peaks at 3h/4, scaled so that its peak
 // is 1. Each shape scales it by its own factor, as each solid has its own coefficient in Akinci's Eq. 6; by default
 // only shapes that forces do not move, static and kinematic, pull (b2Shape_SetLiquidAdhesion).
-static inline void ApplyWallMoves( b2fFluid* f, int i, float pressure, float nearPressure, float adhesion, float h )
+static inline void ApplyWallMoves( b2fFluid* f, int i, float pressure, float nearPressure, float adhesion, float friction, float h )
 {
 	b2fContact* contacts = f->contacts + B2F_CONTACTS_PER_PARTICLE * i;
 	for ( int c = 0; c < f->contactCount[i]; ++c )
@@ -74,6 +74,13 @@ static inline void ApplyWallMoves( b2fFluid* f, int i, float pressure, float nea
 			}
 		}
 		contacts[c].move = move;
+		if ( f->grainLiquids != 0 )
+		{
+			b2fShearWallMove( f, i, h, friction, contacts + c );
+			move = contacts[c].move;
+			f->pos[i].x -= contacts[c].slide * contacts[c].normalY;
+			f->pos[i].y += contacts[c].slide * contacts[c].normalX;
+		}
 		f->pos[i].x += move * contacts[c].normalX;
 		f->pos[i].y += move * contacts[c].normalY;
 	}
@@ -250,7 +257,7 @@ static void ApplyTask( int start, int end, int worker, void* context )
 			const b2LiquidDef* def = &f->liquids[f->liquid[i]].def;
 			float excess = TensileClamp( f->rho[i] - f->restDensity, def->tuning.tensilePressure );
 			ApplyWallMoves( f, i, def->tuning.stiffness * step * radius * excess, def->tuning.nearStiffness * step * radius * f->rhoNear[i],
-							def->adhesion * step, radius );
+							def->adhesion * step, def->friction, radius );
 		}
 
 		// The speed cap: the solver's own move this substep, prediction and relaxation, goes no further than half the
@@ -682,6 +689,11 @@ static void SleepMoves( const b2fFluid* f, int i, b2fPairState si, b2fPairMove* 
 			float l = sqrtf( d2 ), q = 1.0f - l * ih, rl = 1.0f / l;
 			float e = ( si.pressure + sj.pressure ) * q + ( ( si.nearPressure + sj.nearPressure ) * q ) * q;
 			float pull = t->pull;
+			// Grains push each other and what is beside them but never pull, as in MoveLanes
+			if ( e < 0.0f && ( f->grainLiquids >> li & 1u || f->grainLiquids >> f->liquid[j] & 1u ) )
+			{
+				e = 0.0f;
+			}
 			if ( set->sized )
 			{
 				e *= ih;
@@ -692,6 +704,12 @@ static void SleepMoves( const b2fFluid* f, int i, b2fPairState si, b2fPairMove* 
 			float d = e * rl * weight;
 			out->x -= d * dx;
 			out->y -= d * dy;
+			if ( f->grainLiquids != 0 && l > 1e-6f )
+			{
+				b2Vec2 move = b2fShearAsleepMove( f, i, j, dx, dy, l, q, ih );
+				out->x += weight * move.x;
+				out->y += weight * move.y;
+			}
 			float u = ( ( si.vx - sj.vx ) * dx + ( si.vy - sj.vy ) * dy ) * rl;
 			if ( set->viscous && u > 0.0f )
 			{
@@ -798,7 +816,7 @@ static void PairSearchTask( int start, int end, int worker, void* context )
 
 // Adds into chunk c's sums for its own particles those of the chunks before it whose pairs reach them, nearest first.
 // Each chunk's task writes only its own particles' sums, which the chunks after it never read.
-static void AddEarlierSums( const b2fFluid* f, int c, float* own, const float* all, int floats )
+void b2fAddEarlierSums( const b2fFluid* f, int c, float* own, const float* all, int floats )
 {
 	const b2fPairChunk* chunk = f->pairChunks + c;
 	for ( int m = c - 1; m >= 0 && f->pairChunks[m].reach > chunk->first; --m )
@@ -826,7 +844,7 @@ static void PairDensityTask( int start, int end, int worker, void* context )
 	{
 		const b2fPairChunk* chunk = f->pairChunks + c;
 		b2fPairDensity* own = f->pairDensity + chunk->at;
-		AddEarlierSums( f, c, &own->rho, &f->pairDensity->rho, 2 );
+		b2fAddEarlierSums( f, c, &own->rho, &f->pairDensity->rho, 2 );
 		int at = 0;
 		for ( int i = chunk->first; i < chunk->last; ++i )
 		{
@@ -841,6 +859,10 @@ static void PairDensityTask( int start, int end, int worker, void* context )
 			f->rho[i] = rho + f->wallDensity[i];
 			f->rhoNear[i] = nearRho + f->wallNearDensity[i];
 			f->pairState[i] = PairState( f, i, liquids ? f->pairPressure + f->liquid[i] : &one );
+			if ( f->grainLiquids != 0 )
+			{
+				f->shearNow[i] = b2fLastMove( f, i );
+			}
 			if ( f->springy )
 			{
 				OfferPairSprings( f, chunk, i, at );
@@ -858,6 +880,7 @@ static void PairMoveTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
 	b2fFluid* f = context;
+	bool grains = f->grainLiquids != 0;
 	for ( int c = start; c < end; ++c )
 	{
 		const b2fPairChunk* chunk = f->pairChunks + c;
@@ -866,10 +889,18 @@ static void PairMoveTask( int start, int end, int worker, void* context )
 		if ( f->world->simdWidth == 8 )
 		{
 			b2fPairMovesW8( f, chunk, sums );
+			if ( grains )
+			{
+				b2fShearMovesW8( f, chunk, sums );
+			}
 			continue;
 		}
 #endif
 		b2fPairMovesW4( f, chunk, sums );
+		if ( grains )
+		{
+			b2fShearMovesW4( f, chunk, sums );
+		}
 	}
 }
 
@@ -883,7 +914,7 @@ static void PairApplyTask( int start, int end, int worker, void* context )
 	{
 		const b2fPairChunk* chunk = f->pairChunks + c;
 		b2fPairMove* own = f->pairMove + chunk->at;
-		AddEarlierSums( f, c, &own->x, &f->pairMove->x, 4 );
+		b2fAddEarlierSums( f, c, &own->x, &f->pairMove->x, 4 );
 		for ( int i = chunk->first; i < chunk->last; ++i )
 		{
 			b2fPairMove move = own[i - chunk->first];
@@ -985,7 +1016,16 @@ static void PlanPairChunks( b2fFluid* f )
 		b2Free( f->pairMove, (size_t)f->pairSumRoom * sizeof( b2fPairMove ) );
 		f->pairDensity = b2Alloc( (size_t)room * sizeof( b2fPairDensity ) );
 		f->pairMove = b2Alloc( (size_t)room * sizeof( b2fPairMove ) );
+		if ( f->pairShear != NULL )
+		{
+			b2Free( f->pairShear, (size_t)f->pairSumRoom * sizeof( b2fShearSum ) );
+			f->pairShear = NULL;
+		}
 		f->pairSumRoom = room;
+	}
+	if ( f->grainLiquids != 0 && f->pairShear == NULL )
+	{
+		f->pairShear = b2Alloc( (size_t)f->pairSumRoom * sizeof( b2fShearSum ) );
 	}
 	if ( n > f->pairRoom )
 	{
@@ -994,7 +1034,16 @@ static void PlanPairChunks( b2fFluid* f )
 		b2Free( f->pairState, (size_t)f->pairRoom * sizeof( b2fPairState ) );
 		f->pairCounts = b2Alloc( (size_t)room * sizeof( int ) );
 		f->pairState = b2Alloc( (size_t)room * sizeof( b2fPairState ) );
+		if ( f->shearNow != NULL )
+		{
+			b2Free( f->shearNow, (size_t)f->pairRoom * sizeof( b2Vec2 ) );
+			f->shearNow = NULL;
+		}
 		f->pairRoom = room;
+	}
+	if ( f->grainLiquids != 0 && f->shearNow == NULL )
+	{
+		f->shearNow = b2Alloc( (size_t)f->pairRoom * sizeof( b2Vec2 ) );
 	}
 }
 
@@ -1040,6 +1089,11 @@ void b2fRelaxDensity( b2fFluid* f, b2SubStepContext* context )
 	{
 		FormPairSprings( f );
 	}
+	if ( f->grainLiquids != 0 )
+	{
+		b2SubStep_ParallelFor( context, b2fShearGradientTask, f->pairChunkCount, 1, f );
+		b2SubStep_ParallelFor( context, b2fShearStressTask, f->pairChunkCount, 1, f );
+	}
 	b2SubStep_ParallelFor( context, PairMoveTask, f->pairChunkCount, 1, f );
 	b2SubStep_ParallelFor( context, PairApplyTask, f->pairChunkCount, 1, f );
 }
@@ -1052,6 +1106,14 @@ void b2fFreePairs( b2fFluid* f )
 	}
 	b2Free( f->pairDensity, (size_t)f->pairSumRoom * sizeof( b2fPairDensity ) );
 	b2Free( f->pairMove, (size_t)f->pairSumRoom * sizeof( b2fPairMove ) );
+	if ( f->pairShear != NULL )
+	{
+		b2Free( f->pairShear, (size_t)f->pairSumRoom * sizeof( b2fShearSum ) );
+	}
+	if ( f->shearNow != NULL )
+	{
+		b2Free( f->shearNow, (size_t)f->pairRoom * sizeof( b2Vec2 ) );
+	}
 	b2Free( f->pairCounts, (size_t)f->pairRoom * sizeof( int ) );
 	b2Free( f->pairState, (size_t)f->pairRoom * sizeof( b2fPairState ) );
 }

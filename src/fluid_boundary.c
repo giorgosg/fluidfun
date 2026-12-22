@@ -26,6 +26,7 @@ void b2fBuildWallTable( b2fFluid* f )
 	{
 		float d = h * (float)i / (float)B2F_WALL_TABLE_SIZE;
 		float density = 0.0f, nearDensity = 0.0f, weight = 0.0f, nearWeight = 0.0f;
+		float out = 0.0f, along2 = 0.0f, out2 = 0.0f;
 		for ( int iy = 0; iy < steps; ++iy )
 		{
 			float y = d + ( (float)iy + 0.5f ) * cell;
@@ -41,6 +42,9 @@ void b2fBuildWallTable( b2fFluid* f )
 					nearDensity += q * q * q;
 					weight += q * y / r;
 					nearWeight += q * q * y / r;
+					out += q * y;
+					along2 += q * x * x;
+					out2 += q * y * y;
 				}
 			}
 		}
@@ -50,6 +54,9 @@ void b2fBuildWallTable( b2fFluid* f )
 		f->wallTable[i][1] = scale * nearDensity;
 		f->wallTable[i][2] = scale * weight;
 		f->wallTable[i][3] = scale * nearWeight;
+		f->wallMoments[i][0] = scale * out / h;
+		f->wallMoments[i][1] = scale * along2 / ( h * h );
+		f->wallMoments[i][2] = scale * out2 / ( h * h );
 	}
 }
 
@@ -1360,7 +1367,7 @@ static void ContactTask( int start, int end, int worker, void* context )
 			density += a[0] + blend * ( b[0] - a[0] );
 			nearDensity += a[1] + blend * ( b[1] - a[1] );
 			float share = 1.0f - distance / h;
-			contacts[c] = (b2fContact){ found[e].shape->bodyIndex, found[e].normal.x, found[e].normal.y, a[2] + blend * ( b[2] - a[2] ), a[3] + blend * ( b[3] - a[3] ), 0.0f, share,
+			contacts[c] = (b2fContact){ found[e].shape->bodyIndex, found[e].normal.x, found[e].normal.y, a[2] + blend * ( b[2] - a[2] ), a[3] + blend * ( b[3] - a[3] ), 0.0f, 0.0f, share,
 										found[e].shape->adhesion };
 		}
 		f->contactCount[i] = count;
@@ -1554,8 +1561,9 @@ static void CollideTask( int start, int end, int worker, void* context )
 				if ( body->awake )
 				{
 					float impulse = m * contacts[c].move * inv;
-					float impulseX = -impulse * contacts[c].normalX;
-					float impulseY = -impulse * contacts[c].normalY;
+					float slide = m * contacts[c].slide * inv;
+					float impulseX = -impulse * contacts[c].normalX + slide * contacts[c].normalY;
+					float impulseY = -impulse * contacts[c].normalY - slide * contacts[c].normalX;
 					float rx = (float)( f->pos[i].x - body->center.x ), ry = (float)( f->pos[i].y - body->center.y );
 					b2fReaction* reaction = ChunkReaction( f, chunk, contacts[c].bodyIndex );
 					reaction->x += impulseX;
@@ -1743,8 +1751,15 @@ static void CollideTask( int start, int end, int worker, void* context )
 				float relY = (float)( y + moveY - f->prev[i].y ) * inv - bodyVy;
 				float normalSpeed = relX * n.x + relY * n.y;
 				float tangentX = relX - normalSpeed * n.x, tangentY = relY - normalSpeed * n.y;
-				moveX -= h * friction * tangentX;
-				moveY -= h * friction * tangentY;
+				float held = friction;
+				if ( f->grainLiquids >> f->liquid[i] & 1u )
+				{
+					// Sand rubs by Coulomb's law instead: all of the sliding, up to friction times the push
+					float slip = h * sqrtf( tangentX * tangentX + tangentY * tangentY );
+					held = slip > friction * push ? friction * push / slip : 1.0f;
+				}
+				moveX -= h * held * tangentX;
+				moveY -= h * held * tangentY;
 
 				f->pos[i].x = x + moveX;
 				f->pos[i].y = y + moveY;
