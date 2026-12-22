@@ -6,7 +6,7 @@
 // (their Eq. 5), turns with the material (the Jaumann rate, Eq. 8), and is cut back to the yield limit, the sine of the
 // friction angle times the pressure, which in two dimensions is Mohr-Coulomb's and Drucker-Prager's both. Below the limit
 // it is a stiff spring that holds a slope at rest; at the limit it is friction that lets the sand flow. Friction worked
-// out afresh in each substep instead, a pass at a time, slows a slope but never stops it (Ihmsen et al. 2013 section 3.4;
+// out afresh in each substep instead, a pass at a time, slows a slope but never stops it (Ihmsen et al. 2013 section 3.2;
 // box2d-fluids findings 148).
 //
 // The stress moves pairs as the pressure does: a pair's push along the line between its ends is ( Pi + Pj ) q, and the
