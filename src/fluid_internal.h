@@ -656,6 +656,7 @@ typedef struct b2fShearSum
 {
 	float xx, xy, yy;
 	float ux, uy, vx, vy;
+	float unused;	 // eight floats, one wide load
 } b2fShearSum;
 
 // What the pair passes read, set once a call
@@ -854,7 +855,7 @@ struct b2fFluid
 	int pairChunkCount;
 	int* pairCounts;
 	b2fPairState* pairState;
-	b2Vec2* shearNow;	 // sand's: its move in the last substep up to the stress pass, then its stress in this one, damper included
+	b2Vec2* shearNow;	 // sand's: its move in the last substep up to the stress pass, then its stress in this one, damper included, in the units of the pairs' moves
 	int pairRoom;
 	b2fPairDensity* pairDensity;
 	b2fPairMove* pairMove;
@@ -1250,13 +1251,16 @@ bool b2fPairSearchW8( const b2fFluid* f, b2fPairChunk* chunk, b2fPairDensity* su
 b2Vec2 b2fLastMove( const b2fFluid* f, int i );
 void b2fShearGradientTask( int start, int end, int worker, void* context );
 void b2fShearStressTask( int start, int end, int worker, void* context );
-void b2fShearPairMoves( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
 b2Vec2 b2fShearAsleepMove( const b2fFluid* f, int i, int j, float dx, float dy, float l, float q, float ih );
 void b2fShearWallMove( const b2fFluid* f, int i, float radius, float friction, b2fContact* contact );
 void b2fAddEarlierSums( const b2fFluid* f, int c, float* own, const float* all, int floats );
 
 void b2fPairMovesW4( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
 void b2fPairMovesW8( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
+void b2fShearGradientsW4( const b2fFluid* f, const b2fPairChunk* chunk, b2fShearSum* sums );
+void b2fShearGradientsW8( const b2fFluid* f, const b2fPairChunk* chunk, b2fShearSum* sums );
+void b2fShearMovesW4( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
+void b2fShearMovesW8( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );
 
 // fluid_density_wide.inl: the shell's density loop for particle i over the spans, at width 4 (fluid_wide_w4.c, scalar in
 // builds without SIMD) and 8 (fluid_wide_w8.c, AVX2, only where B2_SIMD_HAS_WIDTH_8). Each keeps particle i's pairs

@@ -875,6 +875,7 @@ static void PairMoveTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
 	b2fFluid* f = context;
+	bool grains = f->grainLiquids != 0;
 	for ( int c = start; c < end; ++c )
 	{
 		const b2fPairChunk* chunk = f->pairChunks + c;
@@ -883,15 +884,17 @@ static void PairMoveTask( int start, int end, int worker, void* context )
 		if ( f->world->simdWidth == 8 )
 		{
 			b2fPairMovesW8( f, chunk, sums );
+			if ( grains )
+			{
+				b2fShearMovesW8( f, chunk, sums );
+			}
+			continue;
 		}
-		else
 #endif
+		b2fPairMovesW4( f, chunk, sums );
+		if ( grains )
 		{
-			b2fPairMovesW4( f, chunk, sums );
-		}
-		if ( f->grainLiquids != 0 )
-		{
-			b2fShearPairMoves( f, chunk, sums );
+			b2fShearMovesW4( f, chunk, sums );
 		}
 	}
 }
