@@ -38,6 +38,7 @@ typedef enum LabSceneType
 	lab_blade,
 	lab_sand,
 	lab_beach,
+	lab_heap,
 	lab_tanks,
 	lab_sceneCount
 } LabSceneType;
@@ -113,6 +114,9 @@ typedef struct LabScene
 
 	// Liquid a scene keeps where it put it, such as a basin's water, as area at rest, so that it can move the rest back
 	float keep;
+
+	// Sand Mountain with its hopper plugged and filled afresh, to settle and be saved (sand_mountain.inl)
+	bool plugged;
 
 	// All the liquid the scene started with, as area at rest, for scenes that add liquid and take as much away
 	float startArea;

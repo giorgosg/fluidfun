@@ -9,7 +9,7 @@
 
 // Draws every particle. Liquid 0 is blue, then amber and red. Speed lightens each toward white, and liquid 0 coarser
 // than the finest size is drawn greener. With showAsleep, sleeping particles are drawn dark.
-static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, float pointSize, const float* color, bool showAsleep )
+static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, float pointSize, const float* color, bool sand, bool showAsleep )
 {
 	b2FluidParticles particles = b2Fluid_GetParticles( fluid );
 	static const float tints[3][3] = { { 40.0f, 110.0f, 255.0f }, { 230.0f, 170.0f, 40.0f }, { 200.0f, 40.0f, 60.0f } };
@@ -24,7 +24,8 @@ static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, 
 		uint32_t red = (uint32_t)( tint[0] + ( 255.0f - tint[0] ) * speed );
 		uint32_t green = (uint32_t)( tint[1] + ( 255.0f - tint[1] ) * speed );
 		uint32_t blue = (uint32_t)( tint[2] + ( 255.0f - tint[2] ) * speed );
-		if ( scale > 1.05f && liquid == 0 )
+		// Coarse particles show greener, which sand would not look like itself in
+		if ( scale > 1.05f && liquid == 0 && sand == false )
 		{
 			green = b2MinInt( 255, (int)( (float)green + 60.0f * scale ) );
 		}
@@ -34,7 +35,7 @@ static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, 
 			green = green * 2 / 5;
 			blue = blue * 2 / 5;
 		}
-		DrawPoint( context->draw, particles.positions[i], pointSize * scale, b2HexColor( ( red << 16 ) | ( green << 8 ) | blue ) );
+		DrawPoint( context->draw, particles.positions[i], b2MaxFloat( 1.0f, pointSize * scale ), b2HexColor( ( red << 16 ) | ( green << 8 ) | blue ) );
 	}
 }
 
@@ -88,7 +89,16 @@ public:
 
 		Sample::Step();
 
-		DrawLiquid( m_context, m_fluid, m_def->fluid.particleSpacing, m_pointSize, m_scene->color, s_showAsleep );
+		// Dots are in pixels, whatever the zoom. Sand Mountain is seen from so far away that its coarse grains' would cover
+		// it, so there they go by the zoom, and the finest are a pixel.
+		float pointSize = m_pointSize;
+		if ( m_scene->type == lab_heap )
+		{
+			float pixels = m_context->camera.height / ( 2.0f * m_context->camera.zoom );
+			pointSize *= 0.2f * m_def->fluid.particleSpacing * pixels;
+		}
+		bool sand = b2Liquid_GetDef( m_scene->liquids[0] ).frictionAngle > 0.0f;
+		DrawLiquid( m_context, m_fluid, m_def->fluid.particleSpacing, pointSize, m_scene->color, sand, s_showAsleep );
 	}
 
 	bool DrawControls() override
@@ -124,7 +134,7 @@ public:
 		changed |= ImGui::SliderFloat( "Exchange rate /s", &m_def->liquid.tuning.adaptiveRate, 0.5f, 60.0f, "%.1f", ImGuiSliderFlags_Logarithmic );
 		changed |= ImGui::SliderFloat( "Contact pressure", &m_def->liquid.tuning.buoyancyAssist, 0.0f, 2.0f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Friction", &m_def->liquid.friction, 0.0f, 0.95f, "%.2f" );
-		if ( m_scene->type == lab_sand || m_scene->type == lab_beach )
+		if ( m_scene->type == lab_sand || m_scene->type == lab_heap || m_scene->type == lab_beach )
 		{
 			changed |= ImGui::SliderFloat( "Shear stiffness", &m_def->liquid.tuning.shearStiffness, 0.0f, 1.0f, "%.2f" );
 		}
@@ -144,7 +154,7 @@ public:
 		// These need a new scene. A live change of the adaptive ratio or depth regrades the whole liquid at once and a
 		// settled pool bounces for many seconds.
 		bool rebuild = ImGui::SliderFloat( "Spacing", &m_def->fluid.particleSpacing, 0.02f, 0.2f, "%.3f" );
-		rebuild |= ImGui::SliderFloat( "Adaptive ratio", &m_def->liquid.tuning.adaptiveRatio, 1.0f, 30.0f, "%.1f" );
+		rebuild |= ImGui::SliderFloat( "Adaptive ratio", &m_def->liquid.tuning.adaptiveRatio, 1.0f, 60.0f, "%.1f" );
 		rebuild |= ImGui::SliderFloat( "Adaptive depth", &m_def->fluid.adaptiveDepth, 0.5f, 60.0f, "%.1f" );
 		rebuild |= ImGui::SliderFloat( "Liquid density", &m_def->liquid.density, 0.25f, 4.0f, "%.2f" );
 		// Read at each spawn, so the scene is spawned again to show it
@@ -213,6 +223,7 @@ static int sampleSprinkler = RegisterSample( "Fluid", "Sprinkler", SampleFluid::
 static int sampleTiles = RegisterSample( "Fluid", "Tile Floor", SampleFluid::Create<lab_tiles> );
 static int sampleBlade = RegisterSample( "Fluid", "Spinning Blade", SampleFluid::Create<lab_blade> );
 static int sampleSand = RegisterSample( "Fluid", "Sand Pit", SampleFluid::Create<lab_sand> );
+static int sampleHeap = RegisterSample( "Fluid", "Sand Mountain", SampleFluid::Create<lab_heap> );
 static int sampleBeach = RegisterSample( "Fluid", "Sand And Water", SampleFluid::Create<lab_beach> );
 static int sampleTanks = RegisterSample( "Fluid Tests", "Far Tanks", SampleFluid::Create<lab_tanks> );
 
@@ -335,7 +346,7 @@ public:
 			m_releaseChanges += profile.sizeChanges;
 			m_releaseSteps += 1;
 		}
-		DrawLiquid( m_context, m_fluid, m_spacing, s_pointSize, nullptr, false );
+		DrawLiquid( m_context, m_fluid, m_spacing, s_pointSize, nullptr, false, false );
 	}
 
 	void Keyboard( int key, int, int ) override
@@ -515,7 +526,7 @@ public:
 	void Step() override
 	{
 		Sample::Step();
-		DrawLiquid( m_context, m_fluid, m_spacing, s_pointSize, nullptr, false );
+		DrawLiquid( m_context, m_fluid, m_spacing, s_pointSize, nullptr, false, false );
 	}
 
 	bool DrawControls() override
