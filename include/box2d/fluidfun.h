@@ -394,9 +394,10 @@ B2_API float b2Liquid_GetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB
  * With adaptive sizes (b2LiquidTuning::adaptiveRatio) the particles a spawn fills a shape with start at the finest size
  * and take the sizes their depth asks for at the start of the next step, before they first move: sizes change pass
  * after pass with nothing moving until they stop, then the particles that merged settle into place under the solver
- * while the rest of the spawn, other liquid and bodies are held where they are. Settling costs about one substep on one
- * thread for each of up to 64 iterations, once, in the step after the spawn: a pool 10 m wide took 35 ms when 2 m deep
- * and 190 ms when 20 m deep. Emitted particles start fine and coarsen as they move, since they enter at the surface.
+ * while the rest of the spawn, other liquid and bodies are held where they are. A step of no time, as while paused,
+ * leaves the spawn waiting. Settling costs about one substep on one thread for each of up to 64 iterations, once, in the
+ * step after the spawn: a pool 10 m wide took 35 ms when 2 m deep and 190 ms when 20 m deep. Emitted particles start fine
+ * and coarsen as they move, since they enter at the surface.
  *
  * Each spawn into a shape has a preview, for an editor to show what it would add. It takes the shape as the spawn does,
  * writes where the particles would go to positionArray, in the order they would be added, and returns how many there

@@ -1667,6 +1667,34 @@ static int FluidCoarsenSpawns( void )
 	ENSURE( coarsened.firstStep < coarsened.spawned / 2 );
 	ENSURE( b2AbsFloat( coarsened.firstArea - coarsened.spawnArea ) < 1e-3f * coarsened.spawnArea );
 
+	// Steps of no time, as an app takes while it is paused, leave a spawn waiting: the first real step moves it bit for
+	// bit as if there had been none
+	{
+		b2WorldId worlds[2];
+		b2FluidId fluids[2];
+		for ( int w = 0; w < 2; ++w )
+		{
+			b2WorldDef pausedDef = b2DefaultWorldDef();
+			worlds[w] = b2CreateWorld( &pausedDef );
+			b2FluidDef fluidDef = b2DefaultFluidDef();
+			fluids[w] = b2CreateFluid( worlds[w], &fluidDef );
+			b2LiquidDef liquidDef = b2DefaultLiquidDef();
+			b2LiquidId liquidId = b2CreateLiquid( fluids[w], &liquidDef );
+			int spawned = b2Liquid_SpawnCircle( liquidId, ( b2Pos ){ 0.0f, 0.0f }, 2.0f, b2Vec2_zero );
+			for ( int step = 0; step < 2 * w; ++step )
+			{
+				b2World_Step( worlds[w], 0.0f, 4 );
+			}
+			ENSURE( b2Fluid_GetParticleCount( fluids[w] ) == spawned );
+			b2World_Step( worlds[w], 1.0f / 60.0f, 4 );
+			ENSURE( b2Fluid_GetParticleCount( fluids[w] ) < spawned / 2 );
+		}
+		b2FluidParticles a = b2Fluid_GetParticles( fluids[0] ), b = b2Fluid_GetParticles( fluids[1] );
+		ENSURE( a.count == b.count && memcmp( a.positions, b.positions, (size_t)a.count * sizeof( b2Pos ) ) == 0 );
+		b2DestroyWorld( worlds[0] );
+		b2DestroyWorld( worlds[1] );
+	}
+
 	// Settling moves the merged particles alone. Liquid spawned before, beside the new spawn and moving, and a crate
 	// standing in the spawn, keep where they are and their velocities, and the spawn keeps its own velocity.
 	b2WorldDef worldDef = b2DefaultWorldDef();
