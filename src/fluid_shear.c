@@ -2,16 +2,17 @@
 // Sand: liquids with a friction angle (b2LiquidDef::frictionAngle) hold a shear stress besides their pressure.
 //
 // Each particle keeps the traceless part of its stress from substep to substep (b2fFluid::shear), as the elastoplastic
-// SPH of Bui et al. 2008 does, restated by Yang et al. 2017 section 3.1: it grows with the traceless part of the strain
-// (their Eq. 5), turns with the material (the Jaumann rate, Eq. 8), and is cut back to the yield limit, the sine of the
-// friction angle times the pressure, which in two dimensions is Mohr-Coulomb's and Drucker-Prager's both. Below the limit
-// it is a stiff spring that holds a slope at rest; at the limit it is friction that lets the sand flow. Friction worked
-// out afresh in each substep instead, a pass at a time, slows a slope but never stops it (Ihmsen et al. 2013 section 3.2;
+// SPH of Bui et al. 2008 does, restated by Yang et al. 2017 section 3.1: it grows with the traceless part of the strain,
+// turns with the material (the Jaumann rate, Bui's Eq. 25), and is scaled back to the yield limit (their Eq. 31-33). The
+// limit here is the sine of the friction angle times the pressure, which is Mohr-Coulomb's in two dimensions. Below it the
+// stress is a stiff spring that holds a slope at rest; at it, it is friction that lets the sand flow. Friction worked out
+// afresh in each substep instead, a pass at a time, slows a slope but never stops it (Ihmsen et al. 2013 section 3.2;
 // box2d-fluids findings 148).
 //
 // The stress moves pairs as the pressure does: a pair's push along the line between its ends is ( Pi + Pj ) q, and the
-// stress adds the vector ( Si + Sj ) n q. A wall counts as sand in the state of the particle beside it and moving with the
-// shape, as Ihmsen et al. 2013 section 3.3 count boundary particles, over the half plane the wall table is worked out for.
+// stress adds the vector ( Si + Sj ) n q. A wall counts as sand moving with the shape and in the state of the particle
+// beside it, as Bui et al. 2008 give boundary particles their stress (Eq. 75), over the half plane the wall table is
+// worked out for.
 //
 // The stress is kept as a number like stiffness times density error, without the substep or the particle's size, which
 // ShearScale puts in, so it holds the same load at any substep and size.
