@@ -390,6 +390,19 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.controlMax = 60.0f;
 			break;
 
+		case lab_fold:
+			s.name = "Folding Honey";
+			s.viewCenter = (b2Vec2){ 0.0f, 1.5f };
+			s.viewHalfWidth = 4.2f;
+			s.color[0] = 240.0f;
+			s.color[1] = 170.0f;
+			s.color[2] = 50.0f;
+			s.controlLabel = "Pour speed";
+			s.control = 5.0f;
+			s.controlMin = 1.0f;
+			s.controlMax = 8.0f;
+			break;
+
 		case lab_heap:
 			s.name = "Sand Mountain";
 			s.viewCenter = (b2Vec2){ 0.0f, 1.25f * LAB_HEAP_HEIGHT };
@@ -476,6 +489,20 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 		case lab_sand:
 		case lab_beach:
 			def->liquid = b2MakeSandDef();
+			break;
+
+		case lab_fold:
+			// Honey with springs that give way (Clavet et al. 2005 section 5). Stiff enough that the thread bends where it lands
+			// rather than squashes, and slow enough to give way that it folds before it does. A thread of finer
+			// particles is softer with the same springs. All one size.
+			def->liquid = b2MakeHoneyDef();
+			def->liquid.springStiffness = 60000.0f;
+			def->liquid.plasticity = 4.0f;
+			def->liquid.yieldRatio = 0.05f;
+			def->liquid.friction = 0.85f;
+			def->liquid.tuning.spawnSpacing = b2DefaultLiquidDef().tuning.spawnSpacing;
+			def->liquid.tuning.adaptiveRatio = 1.0f;
+			def->fluid.particleSpacing = 0.04f;
 			break;
 
 		case lab_heap:
@@ -1148,6 +1175,31 @@ static b2FluidId CreateJelly( b2WorldId worldId, LabScene* scene, const LabDef* 
 	return fluid;
 }
 
+// A thread of thick honey pours onto a plate and folds to and fro where it lands. What runs over the plate's edges falls
+// into a sensor that the scene empties each step. Poured at 3 m/s or slower the thread stretches as it falls, and tears.
+#define LAB_FOLD_MOUTH 0.24f
+
+static b2FluidId CreateFold( b2WorldId worldId, LabScene* scene, const LabDef* def )
+{
+	b2BodyId ground = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -1.0f, 4.0f, 0.1f, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, 0.6f, 0.9f, 0.1f, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -0.2f, 0.15f, 0.7f, 0.0f, 0.0f );
+	b2ShapeDef sensorDef = b2DefaultShapeDef();
+	sensorDef.isSensor = true;
+	b2Polygon drain = b2MakeOffsetBox( 4.0f, 0.3f, (b2Vec2){ 0.0f, -0.6f }, b2Rot_identity );
+	scene->drain = b2CreatePolygonShape( ground, &sensorDef, &drain );
+	scene->drained = 0.0f;
+
+	b2FluidId fluid = CreateFluid( worldId, scene, def );
+	b2EmitterDef tap = b2DefaultEmitterDef();
+	tap.point1 = (b2Pos){ -0.5f * LAB_FOLD_MOUTH, 3.4f };
+	tap.point2 = (b2Pos){ 0.5f * LAB_FOLD_MOUTH, 3.4f };
+	tap.velocity = (b2Vec2){ 0.0f, -scene->control };
+	scene->emitter = b2CreateEmitter( scene->liquids[0], &tap );
+	return fluid;
+}
+
 // Sand. On the left a hopper runs out onto the floor and leaves a pile. On the right four crates, half, one, two and four
 // times as dense as the sand, drop on a bed of it, and a blade ploughs to and fro through its far end. The slider is the
 // sand's friction angle in degrees: at 0 it is a liquid.
@@ -1185,7 +1237,7 @@ static b2FluidId CreateSand( b2WorldId worldId, LabScene* scene, const LabDef* d
 }
 
 // The sand in Sand Mountain's hopper, settled: for each particle its position in tenths of a millimetre, its size and
-// its shear stress in millionths. Written by LAB_SCENE=26 LAB_SUBSTEPS=8 LAB_WORKERS=6 LAB_SAVE=<path> fluid_headless 3600.
+// its shear stress in millionths. Written by LAB_SCENE=27 LAB_SUBSTEPS=8 LAB_WORKERS=6 LAB_SAVE=<path> fluid_headless 3600.
 static const int s_hopper[][5] = {
 #include "sand_mountain.inl"
 };
@@ -1536,6 +1588,9 @@ b2FluidId LabCreateScene( b2WorldId worldId, LabScene* scene, const LabDef* def 
 		case lab_blade:
 			fluid = CreateBlade( worldId, scene, def );
 			break;
+		case lab_fold:
+			fluid = CreateFold( worldId, scene, def );
+			break;
 		case lab_sand:
 			fluid = CreateSand( worldId, scene, def );
 			break;
@@ -1620,6 +1675,15 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 		{
 			b2Body_SetLinearVelocity( scene->driven, (b2Vec2){ -0.9f * sinf( 0.8f * t ), 0.0f } );
 			SetSandAngle( scene );
+		}
+		break;
+
+		case lab_fold:
+		{
+			b2EmitterDef tap = b2Emitter_GetDef( scene->emitter );
+			tap.velocity = (b2Vec2){ 0.0f, -scene->control };
+			b2Emitter_SetDef( scene->emitter, &tap );
+			scene->drained += b2Fluid_Remove( fluid, b2_nullLiquidId, b2MakeShapeRegion( scene->drain ), FLT_MAX ).area;
 		}
 		break;
 
