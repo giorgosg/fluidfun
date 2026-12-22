@@ -127,6 +127,8 @@ b2LiquidDef b2MakeSandDef( void )
 	def.tuning.tensilePressure = 0.0f;
 	def.frictionAngle = 35.0f * B2_PI / 180.0f;
 	def.friction = 0.6f;
+	// Without tension it rests looser than water: at 1.14 a bed 2 m deep keeps its level, one of 1 m rises 9%
+	def.tuning.spawnSpacing = 1.14f;
 	// Grains of one size
 	def.tuning.adaptiveRatio = 1.0f;
 	return def;

@@ -854,7 +854,7 @@ struct b2fFluid
 	int pairChunkCount;
 	int* pairCounts;
 	b2fPairState* pairState;
-	b2Vec2* shearNow;	 // sand's stress in this substep, its damper included
+	b2Vec2* shearNow;	 // sand's: its move in the last substep up to the stress pass, then its stress in this one, damper included
 	int pairRoom;
 	b2fPairDensity* pairDensity;
 	b2fPairMove* pairMove;
@@ -1247,6 +1247,7 @@ bool b2fPairSearchW4( const b2fFluid* f, b2fPairChunk* chunk, b2fPairDensity* su
 bool b2fPairSearchW8( const b2fFluid* f, b2fPairChunk* chunk, b2fPairDensity* sums );
 // Sand's shear stress (fluid_shear.c): the gradients and new stresses, a task a chunk of pairs each, run between the density
 // and move passes, and the stress's part of the pairs', asleep neighbours' and walls' moves
+b2Vec2 b2fLastMove( const b2fFluid* f, int i );
 void b2fShearGradientTask( int start, int end, int worker, void* context );
 void b2fShearStressTask( int start, int end, int worker, void* context );
 void b2fShearPairMoves( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );

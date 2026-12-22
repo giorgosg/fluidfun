@@ -72,13 +72,28 @@ static inline void AddGradient( b2fShearSum* s, float weight, float x, float y, 
 	s->ux += wx * u, s->uy += wy * u, s->vx += wx * v, s->vy += wy * v;
 }
 
+// How far particle i moved in the last substep. Prediction has added this substep's gravity to its velocity since, which
+// is taken off again: what a particle rests on takes gravity's share back, so it is no strain, and an asleep neighbour or
+// a wall has had none added. One woken since the prediction still has the zero velocity it slept with.
+b2Vec2 b2fLastMove( const b2fFluid* f, int i )
+{
+	float vx = f->vx[i], vy = f->vy[i], h = f->h;
+	if ( f->asleep[i] != 0 || ( vx == 0.0f && vy == 0.0f ) )
+	{
+		return b2Vec2_zero;
+	}
+	float fall = h * f->liquids[f->liquid[i]].def.gravityScale;
+	return ( b2Vec2 ){ h * ( vx - fall * f->worldGravity.x ), h * ( vy - fall * f->worldGravity.y ) };
+}
+
 // The pairs' part of each particle's displacement gradient, both ends of each pair at once
 void b2fShearGradientTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
 	b2fFluid* f = context;
 	bool sized = f->pairSettings.sized;
-	float h = f->h, inv = f->pairSettings.inv;
+	float inv = f->pairSettings.inv;
+	const b2Vec2* move = f->shearNow;
 	for ( int k = start; k < end; ++k )
 	{
 		const b2fPairChunk* c = f->pairChunks + k;
@@ -109,7 +124,7 @@ void b2fShearGradientTask( int start, int end, int worker, void* context )
 					ih = 0.5f * B2F_REST_PITCH * s;
 				}
 				float q = 1.0f - c->l[p] * ih;
-				float u = h * ( f->vx[j] - f->vx[i] ), v = h * ( f->vy[j] - f->vy[i] );
+				float u = move[j].x - move[i].x, v = move[j].y - move[i].y;
 				AddGradient( mine, q * ti * ti, x, y, u, v );
 				AddGradient( sums + c->j[p], q * tj * tj, x, y, u, v );
 			}
@@ -118,12 +133,11 @@ void b2fShearGradientTask( int start, int end, int worker, void* context )
 }
 
 // The asleep neighbours', which hold still
-static void AsleepGradient( const b2fFluid* f, int i, b2fShearSum* sum )
+static void AsleepGradient( const b2fFluid* f, int i, b2Vec2 move, b2fShearSum* sum )
 {
 	const b2fGrid* grid = &f->sleepGrid;
 	const int* start = grid->start.data;
 	int cell = f->sleepCell[i], r = f->sleepWindow[i];
-	float u = -f->h * f->vx[i], v = -f->h * f->vy[i];
 	for ( int row = -r; row <= r; ++row )
 	{
 		for ( int j = start[cell + row * grid->width - r], end = start[cell + row * grid->width + r + 1]; j < end; ++j )
@@ -132,19 +146,17 @@ static void AsleepGradient( const b2fFluid* f, int i, b2fShearSum* sum )
 			float h = b2fLatticeSize( f->size[i] + f->size[j] ), t = 2.0f * f->size[j] / ( f->size[i] + f->size[j] );
 			if ( d2 < h * h && IsGrain( f, j ) )
 			{
-				AddGradient( sum, ( 1.0f - sqrtf( d2 ) / h ) * t * t, x, y, u, v );
+				AddGradient( sum, ( 1.0f - sqrtf( d2 ) / h ) * t * t, x, y, -move.x, -move.y );
 			}
 		}
 	}
 }
 
-// The walls': the half plane behind each contact, moving with the shape. The speed is the particle's before gravity was
-// added in this substep: at rest on a floor gravity's share is what the wall's push takes back, not a strain.
-static void WallGradient( const b2fFluid* f, int i, b2fShearSum* sum )
+// The walls': the half plane behind each contact, moving with the shape
+static void WallGradient( const b2fFluid* f, int i, b2Vec2 move, b2fShearSum* sum )
 {
 	const b2fContact* contacts = f->contacts + B2F_CONTACTS_PER_PARTICLE * i;
-	float radius = 2.0f * b2fLatticeSize( f->size[i] ), fall = f->h * f->liquids[f->liquid[i]].def.gravityScale;
-	float vx = f->vx[i] - fall * f->worldGravity.x, vy = f->vy[i] - fall * f->worldGravity.y;
+	float radius = 2.0f * b2fLatticeSize( f->size[i] );
 	for ( int c = 0; c < f->contactCount[i]; ++c )
 	{
 		int at = b2ClampInt( (int)( ( 1.0f - contacts[c].share ) * (float)B2F_WALL_TABLE_SIZE + 0.5f ), 0, B2F_WALL_TABLE_SIZE );
@@ -154,8 +166,8 @@ static void WallGradient( const b2fFluid* f, int i, b2fShearSum* sum )
 		float out = t[0] * radius, along2 = t[1] * radius * radius, out2 = t[2] * radius * radius;
 		float d = ( 1.0f - contacts[c].share ) * radius;
 		b2Vec2 r = { (float)( f->pos[i].x - body->center.x ) - d * nx, (float)( f->pos[i].y - body->center.y ) - d * ny };
-		float u = f->h * ( body->motion.linearVelocity.x - body->motion.angularVelocity * r.y - vx );
-		float v = f->h * ( body->motion.linearVelocity.y + body->motion.angularVelocity * r.x - vy );
+		float u = f->h * ( body->motion.linearVelocity.x - body->motion.angularVelocity * r.y ) - move.x;
+		float v = f->h * ( body->motion.linearVelocity.y + body->motion.angularVelocity * r.x ) - move.y;
 		sum->xx += out2 * nx * nx + along2 * ny * ny;
 		sum->xy += ( out2 - along2 ) * nx * ny;
 		sum->yy += out2 * ny * ny + along2 * nx * nx;
@@ -185,9 +197,9 @@ void b2fShearStressTask( int start, int end, int worker, void* context )
 			b2fShearSum s = own[i - chunk->first];
 			if ( sleepGrid && f->sleepWindow[i] >= 0 )
 			{
-				AsleepGradient( f, i, &s );
+				AsleepGradient( f, i, f->shearNow[i], &s );
 			}
-			WallGradient( f, i, &s );
+			WallGradient( f, i, f->shearNow[i], &s );
 
 			const b2LiquidDef* def = &f->liquids[f->liquid[i]].def;
 			float radius = 2.0f * b2fLatticeSize( f->size[i] ), lean = B2F_GRADIENT_LEAN * radius * radius;
@@ -217,7 +229,8 @@ void b2fShearStressTask( int start, int end, int worker, void* context )
 	}
 }
 
-// Adds the stress's moves of a chunk's pairs to its sums, after the pressure's (b2fPairMoves)
+// Adds the stress's moves of a chunk's pairs to its sums, after the pressure's (b2fPairMoves). Only pairs of sand: a liquid
+// beside it holds no shear, so the sand's edge there is free of it, as at the air.
 void b2fShearPairMoves( const b2fFluid* f, const b2fPairChunk* c, b2fPairMove* sums )
 {
 	const b2fPairSettings* set = &f->pairSettings;
@@ -225,20 +238,22 @@ void b2fShearPairMoves( const b2fFluid* f, const b2fPairChunk* c, b2fPairMove* s
 	for ( int i = c->first; i < c->last; ++i )
 	{
 		int li = f->liquid[i], last = p + f->pairCounts[i];
-		bool grain = IsGrain( f, i );
-		float ki = grain ? ShearScale( f, i ) : 0.0f, xxi = grain ? ki * f->shearNow[i].x : 0.0f, xyi = grain ? ki * f->shearNow[i].y : 0.0f;
+		if ( IsGrain( f, i ) == false )
+		{
+			p = last;
+			continue;
+		}
+		float ki = ShearScale( f, i ), xxi = ki * f->shearNow[i].x, xyi = ki * f->shearNow[i].y;
 		float moveX = 0.0f, moveY = 0.0f;
 		for ( ; p < last; ++p )
 		{
 			int j = c->first + c->j[p], lj = f->liquid[j];
-			bool other = IsGrain( f, j );
 			float l = c->l[p];
-			if ( ( grain == false && other == false ) || l < 1e-6f )
+			if ( IsGrain( f, j ) == false || l < 1e-6f )
 			{
 				continue;
 			}
-			float kj = other ? ShearScale( f, j ) : 0.0f;
-			float xx = xxi + ( other ? kj * f->shearNow[j].x : 0.0f ), xy = xyi + ( other ? kj * f->shearNow[j].y : 0.0f );
+			float kj = ShearScale( f, j ), xx = xxi + kj * f->shearNow[j].x, xy = xyi + kj * f->shearNow[j].y;
 			float wi = 1.0f, wj = 1.0f, ih = set->inv, scale = 1.0f;
 			if ( set->sized )
 			{
@@ -263,17 +278,12 @@ void b2fShearPairMoves( const b2fFluid* f, const b2fPairChunk* c, b2fPairMove* s
 // one over its reach, before the pair's weight
 b2Vec2 b2fShearAsleepMove( const b2fFluid* f, int i, int j, float dx, float dy, float l, float q, float ih )
 {
-	float xx = 0.0f, xy = 0.0f;
-	if ( IsGrain( f, i ) )
+	if ( IsGrain( f, i ) == false || IsGrain( f, j ) == false )
 	{
-		float k = ShearScale( f, i );
-		xx += k * f->shearNow[i].x, xy += k * f->shearNow[i].y;
+		return b2Vec2_zero;
 	}
-	if ( IsGrain( f, j ) )
-	{
-		float k = ShearScale( f, j );
-		xx += k * f->shear[j].x, xy += k * f->shear[j].y;
-	}
+	float ki = ShearScale( f, i ), kj = ShearScale( f, j );
+	float xx = ki * f->shearNow[i].x + kj * f->shear[j].x, xy = ki * f->shearNow[i].y + kj * f->shear[j].y;
 	float e = ( f->pairSettings.sized ? ih : 1.0f ) * q / l;
 	return ( b2Vec2 ){ -e * ( xx * dx + xy * dy ), -e * ( xy * dx - xx * dy ) };
 }

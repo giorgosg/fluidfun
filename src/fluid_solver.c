@@ -854,6 +854,10 @@ static void PairDensityTask( int start, int end, int worker, void* context )
 			f->rho[i] = rho + f->wallDensity[i];
 			f->rhoNear[i] = nearRho + f->wallNearDensity[i];
 			f->pairState[i] = PairState( f, i, liquids ? f->pairPressure + f->liquid[i] : &one );
+			if ( f->grainLiquids != 0 )
+			{
+				f->shearNow[i] = b2fLastMove( f, i );
+			}
 			if ( f->springy )
 			{
 				OfferPairSprings( f, chunk, i, at );
