@@ -498,6 +498,9 @@ typedef struct b2ParticleSpawnDef
 	/// are ids and none has when there are not. Pass it on with ids: without it, jelly read before its first step has no
 	/// springs and forms none.
 	const bool* springsFormed;
+	/// The shear stress each particle holds, as b2FluidParticles::shearStresses, or null for none. Without it settled
+	/// sand slips a little until it holds itself again. Liquids that are not sand leave it out.
+	const b2Vec2* shearStresses;
 	/// How many springs, zero or more. Springs need ids.
 	int springCount;
 	/// The springs, or null with a springCount of zero. The whole of b2FluidSprings::springs will do for a part of the
@@ -523,6 +526,8 @@ B2_API b2ParticleSpawnDef b2DefaultParticleSpawnDef( void );
 /// spawns, not even with such a spawn in the same liquid before that step. From then on they are sized like any liquid.
 /// So liquid with adaptive sizes is best read after a step: read before its first one, it still has the finest size
 /// throughout, and comes back that way. They start awake and with new ids.
+///
+/// Settled sand stays settled with its shear stresses.
 ///
 /// Elastic liquid carries on with its springs, still pulling back to the shape it had before. In a liquid with
 /// formSpringsAfterSpawn off, particles that have formed their springs join no others that have, not even the rest of a
@@ -802,6 +807,10 @@ typedef struct b2FluidParticles
 	/// Whether each particle has formed its springs, which it does in its first substep, for b2ParticleSpawnDef. Null
 	/// while no liquid of the fluid has had any.
 	const bool* springsFormed;
+	/// The shear stress each particle of sand (b2LiquidDef::frictionAngle) holds, which keeps a slope up: x is half of
+	/// what the push along x is over that along y, and y the shear between them, in the units of b2LiquidTuning::stiffness
+	/// times density. It is zero for other liquids. Null while no liquid of the fluid has been sand.
+	const b2Vec2* shearStresses;
 	/// Kernel density of liquid at rest, which densities are compared with
 	float restDensity;
 } b2FluidParticles;

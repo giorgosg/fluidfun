@@ -26,7 +26,7 @@
 typedef struct Scene
 {
 	b2FluidId fluid;
-	b2LiquidId water, oil, honey, jelly;
+	b2LiquidId water, oil, honey, jelly, sand;
 	b2EmitterId tap, hose;
 	b2BodyId cart;
 	// The drain, and a sensor across the wall with water on one side and honey on the other
@@ -194,6 +194,16 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		given.sizes = same;
 		given.springCount = 1;
 		b2Liquid_SpawnParticles( s->jelly, &given );
+		// Sand with the stress it held
+		b2LiquidDef sand = b2MakeSandDef();
+		b2Vec2 stresses[3] = { { 0.002f, 0.0f }, { 0.0f, -0.003f }, { 0.001f, 0.001f } };
+		b2Pos grains[3] = { { 0.5f, 1.0f }, { 0.58f, 1.0f }, { 0.54f, 1.07f } };
+		b2ParticleSpawnDef heap = b2DefaultParticleSpawnDef();
+		heap.count = 3;
+		heap.positions = grains;
+		heap.shearStresses = stresses;
+		s->sand = b2CreateLiquid( s->fluid, &sand );
+		b2Liquid_SpawnParticles( s->sand, &heap );
 	}
 	if ( frame == 14 )
 	{
@@ -208,6 +218,10 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 			hose.bodyId = b2_nullBodyId;
 			b2DestroyEmitter( b2CreateEmitter( s->water, &hose ) );
 		}
+	}
+	if ( frame == 16 )
+	{
+		b2DestroyLiquid( s->sand );
 	}
 	if ( frame == SNAPSHOT_FRAME )
 	{

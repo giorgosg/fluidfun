@@ -2115,6 +2115,7 @@ static b2ParticleSpawnDef SavedParticles( b2FluidId fluidId )
 	def.sizes = p.sizes;
 	def.ids = p.ids;
 	def.springsFormed = p.springsFormed;
+	def.shearStresses = p.shearStresses;
 	def.springs = s.springs;
 	def.springCount = s.count;
 	return def;
@@ -2444,13 +2445,15 @@ static int FluidInvalidDefs( void )
 	b2Pos points[2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f } }, badPoints[2] = { { 0.0f, 0.0f }, { 0.0f, NAN } };
 	float badFloats[2] = { 0.0f, INFINITY }, spacing = def.particleSpacing;
 	float badSizes[4][2] = { { spacing, 0.0f }, { spacing, 0.4f * spacing }, { spacing, 1.1f * water.tuning.adaptiveRatio * spacing }, { spacing, NAN } };
-	b2ParticleSpawnDef good = b2DefaultParticleSpawnDef(), badSpawns[9];
+	b2ParticleSpawnDef good = b2DefaultParticleSpawnDef(), badSpawns[10];
+	b2Vec2 badStresses[2] = { { 0.0f, 0.0f }, { NAN, 0.0f } };
 	good.count = 2;
 	good.positions = points;
-	for ( int k = 0; k < 9; ++k )
+	for ( int k = 0; k < 10; ++k )
 	{
 		badSpawns[k] = good;
 	}
+	badSpawns[9].shearStresses = badStresses;
 	badSpawns[0].count = -1;
 	badSpawns[1].positions = NULL;
 	badSpawns[2].positions = badPoints;
@@ -2460,7 +2463,7 @@ static int FluidInvalidDefs( void )
 	{
 		badSpawns[5 + k].sizes = badSizes[k];
 	}
-	for ( int k = 0; k < 9; ++k )
+	for ( int k = 0; k < 10; ++k )
 	{
 		FLUID_REJECTS( b2Liquid_SpawnParticles( waterId, badSpawns + k ) );
 	}
@@ -3062,6 +3065,30 @@ static int FluidSand( void )
 	ENSURE( top > 0.6f );
 	ENSURE( asleep > particles.count * 9 / 10 );
 	ENSURE( b2Body_GetPosition( crateId ).y > 0.5f );
+
+	// Read out and spawned in another world with its stresses, it stands where it stood
+	b2WorldId otherId = b2CreateWorld( &worldDef );
+	bodyDef = b2DefaultBodyDef();
+	groundId = b2CreateBody( otherId, &bodyDef );
+	box = b2MakeOffsetBox( 20.0f, 0.5f, (b2Vec2){ 0.0f, -0.5f }, b2Rot_identity );
+	b2CreatePolygonShape( groundId, &shapeDef, &box );
+	bodyDef.type = b2_dynamicBody;
+	bodyDef.position = b2Body_GetPosition( crateId );
+	bodyDef.rotation = b2Body_GetRotation( crateId );
+	b2BodyId otherCrateId = b2CreateBody( otherId, &bodyDef );
+	box = b2MakeSquare( 0.2f );
+	b2CreatePolygonShape( otherCrateId, &shapeDef, &box );
+	b2FluidId otherFluidId = b2CreateFluid( otherId, &def );
+	b2LiquidId otherSandId = b2CreateLiquid( otherFluidId, &sand );
+	b2ParticleSpawnDef saved = SavedParticles( fluidId );
+	ENSURE( b2Liquid_SpawnParticles( otherSandId, &saved ) == particles.count );
+	for ( int i = 0; i < 60; ++i )
+	{
+		b2World_Step( otherId, 1.0f / 60.0f, 4 );
+	}
+	float slip = b2Distance( b2ToVec2( bodyDef.position ), b2ToVec2( b2Body_GetPosition( otherCrateId ) ) );
+	ENSURE( slip < 0.005f );
+	b2DestroyWorld( otherId );
 	b2DestroyWorld( worldId );
 	return 0;
 }

@@ -162,6 +162,8 @@ typedef struct b2RecParticles
 	const float* sizes;
 	// Null while no liquid of the fluid has had springs, which is written as none formed
 	const bool* springsFormed;
+	// Null for liquids that are not sand and for sand given none
+	const b2Vec2* shearStresses;
 } b2RecParticles;
 typedef b2RecParticles b2RecCType_PARTICLES;
 // The springs given with them, or a block of them, by the new particles' ids

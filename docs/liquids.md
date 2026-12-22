@@ -104,6 +104,8 @@ def.positions = p.positions;
 def.velocitiesX = p.velocitiesX;
 def.velocitiesY = p.velocitiesY;
 def.sizes = p.sizes;
+// For sand
+def.shearStresses = p.shearStresses;
 // For jelly, dough and other elastic liquids
 def.ids = p.ids;
 def.springsFormed = p.springsFormed;
@@ -117,6 +119,9 @@ back settled. Pass null for the velocities to start at rest, and null for the si
 spacing. Give the new fluid the same particle spacing and the liquid the same settings: sizes the liquid
 cannot have are refused. With several liquids, `p.liquids` says which particle belongs to which, and each
 liquid takes its own call. Give each call all the springs: those between other particles are left out.
+
+Sand holds its slopes by the shear stress in each particle. With it a settled pile comes back settled; without it
+the pile slips a little before it holds again.
 
 With their ids and springs, squeezed jelly still pulls back to the shape it had, dough keeps its own, and what
 was cut stays cut. Leave the ids out and the particles are fresh liquid: they tie new springs where they are,

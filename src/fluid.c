@@ -1207,6 +1207,7 @@ b2FluidParticles b2Fluid_GetParticles( b2FluidId fluidId )
 		.ids = f->id,
 		.asleep = f->asleep,
 		.springsFormed = f->springFormed,
+		.shearStresses = f->shear,
 		.restDensity = f->restDensity,
 	};
 }

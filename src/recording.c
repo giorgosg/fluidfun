@@ -622,6 +622,7 @@ void b2RecW_REGION( b2RecBuffer* buf, b2FluidRegion v )
 void b2RecW_PARTICLES( b2RecBuffer* buf, b2RecParticles v )
 {
 	b2RecW_I32( buf, v.count );
+	b2RecW_BOOL( buf, v.shearStresses != NULL );
 	for ( int i = 0; i < v.count; ++i )
 	{
 		b2RecW_POSITION( buf, v.positions[i] );
@@ -629,6 +630,11 @@ void b2RecW_PARTICLES( b2RecBuffer* buf, b2RecParticles v )
 		b2RecW_F32( buf, v.velocitiesY[i] );
 		b2RecW_F32( buf, v.sizes[i] );
 		b2RecW_BOOL( buf, v.springsFormed != NULL && v.springsFormed[i] );
+		if ( v.shearStresses != NULL )
+		{
+			b2RecW_F32( buf, v.shearStresses[i].x );
+			b2RecW_F32( buf, v.shearStresses[i].y );
+		}
 	}
 }
 
