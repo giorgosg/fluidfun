@@ -385,7 +385,11 @@ B2_API float b2Liquid_GetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB
  * (b2LiquidDef::categoryBits), do not count, and of a chain segment only its front side does. A spawn does not look at
  * liquid already there: particles put inside other liquid are pushed out hard on the next step, so keeping them clear
  * of it is the caller's business. When the fluid is full it grows (b2FluidDef::capacity); at b2FluidDef::maxCapacity a
- * spawn stops short, and b2Fluid_GetParticleCount then equals it. Call between steps.
+ * spawn stops short, and b2Fluid_GetParticleCount then equals it. A spawn that adds nothing wakes nothing. Call between
+ * steps.
+ *
+ * A box needs its lower corner below and left of its upper one, and a radius cannot be negative. Such input, or any that
+ * is not finite, is refused as invalid by the spawns and their previews, which add nothing and return zero.
  *
  * With adaptive sizes (b2LiquidTuning::adaptiveRatio) the particles a spawn fills a shape with start at the finest size
  * and take the sizes their depth asks for at the start of the next step, before they first move: sizes change pass
