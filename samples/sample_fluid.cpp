@@ -224,6 +224,7 @@ static int sampleTiles = RegisterSample( "Fluid", "Tile Floor", SampleFluid::Cre
 static int sampleBlade = RegisterSample( "Fluid", "Spinning Blade", SampleFluid::Create<lab_blade> );
 static int sampleSand = RegisterSample( "Fluid", "Sand Pit", SampleFluid::Create<lab_sand> );
 static int sampleHeap = RegisterSample( "Fluid", "Sand Mountain", SampleFluid::Create<lab_heap> );
+static int sampleFold = RegisterSample( "Fluid", "Folding Honey", SampleFluid::Create<lab_fold> );
 static int sampleBeach = RegisterSample( "Fluid", "Sand And Water", SampleFluid::Create<lab_beach> );
 static int sampleTanks = RegisterSample( "Fluid Tests", "Far Tanks", SampleFluid::Create<lab_tanks> );
 

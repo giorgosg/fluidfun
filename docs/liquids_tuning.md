@@ -87,6 +87,21 @@ choose what kind:
 Use uniform particles for elastic material that must keep its shape, `tuning.adaptiveRatio = 1`, as
 `b2MakeJellyDef` does: particles that split or merge lose their springs.
 
+A poured thread of such a liquid folds to and fro where it lands, as honey and batter do. The *Folding Honey* sample
+starts from honey and adds springs that give way quickly:
+
+```c
+b2LiquidDef batter = b2MakeHoneyDef();
+batter.springStiffness = 60000.0f; // at a particleSpacing of 0.04
+batter.plasticity = 4.0f;
+batter.yieldRatio = 0.05f;
+batter.friction = 0.85f;
+batter.tuning.adaptiveRatio = 1.0f;
+```
+
+With softer springs, or a higher `plasticity`, the thread squashes into a mound instead of folding. A finer
+`particleSpacing` makes the same springs softer. Pour it fast enough: a slow thread is pulled apart as it falls.
+
 ### Sand {#sand}
 
 With `frictionAngle` above 0 the liquid is sand. It holds a slope up to about that angle, carries bodies heavier than
