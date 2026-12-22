@@ -174,6 +174,66 @@ typedef struct b2fBoxPass
 	bool multi, wantFlow, settle;
 } b2fBoxPass;
 
+// The tables' clearing and summing, by whole rows and then by columns
+typedef struct b2fTablePass
+{
+	double* tables[4];
+	int count, stride, rows;
+} b2fTablePass;
+
+static void ClearTablesTask( int start, int end, int worker, void* context )
+{
+	B2_UNUSED( worker );
+	const b2fTablePass* pass = context;
+	for ( int t = 0; t < pass->count; ++t )
+	{
+		memset( pass->tables[t] + (size_t)start * (size_t)pass->stride, 0, (size_t)( end - start ) * (size_t)pass->stride * sizeof( double ) );
+	}
+}
+
+// Each row's sums from its left end. Row 0 of a table, and column 0, stay zero.
+static void SumRowsTask( int start, int end, int worker, void* context )
+{
+	B2_UNUSED( worker );
+	const b2fTablePass* pass = context;
+	for ( int t = 0; t < pass->count; ++t )
+	{
+		for ( int y = start + 1; y <= end; ++y )
+		{
+			double* line = pass->tables[t] + (size_t)y * (size_t)pass->stride;
+			double sum = 0.0;
+			for ( int x = 1; x < pass->stride; ++x )
+			{
+				sum += line[x];
+				line[x] = sum;
+			}
+		}
+	}
+}
+
+// Each of columns start to end's row sums, added from the first row up, a row at a time. The additions are those of a
+// loop over the whole table, in the same order.
+static void SumColumnsTask( int start, int end, int worker, void* context )
+{
+	B2_UNUSED( worker );
+	const b2fTablePass* pass = context;
+	for ( int t = 0; t < pass->count; ++t )
+	{
+		for ( int y = 2; y <= pass->rows; ++y )
+		{
+			double* line = pass->tables[t] + (size_t)y * (size_t)pass->stride;
+			const double* below = line - pass->stride;
+			for ( int x = start; x < end; ++x )
+			{
+				line[x] += below[x];
+			}
+		}
+	}
+}
+
+// Nodes of the tables one worker takes at a time at least, so that small tables stay on one
+#define B2F_TABLE_RANGE 16384
+
 // Depth, and flow, for the cells of kept rows start to end that a sized particle reads
 static void BoxRowTask( int start, int end, int worker, void* context )
 {
@@ -191,12 +251,18 @@ static void BoxRowTask( int start, int end, int worker, void* context )
 		for ( int k0 = 0; k0 < columns; ++k0 )
 		{
 			int c = r * columns + k0;
-			f->boxDepth[c] = 0.0f;
-			f->boxFlow[c] = 0.0f;
+			// Few cells are read where liquid is spread over a wide area, so the others are passed eight at a time
 			if ( f->boxNeeded[c] == 0 )
 			{
+				uint64_t eight;
+				while ( k0 + 8 < columns && ( memcpy( &eight, f->boxNeeded + r * columns + k0 + 1, 8 ), eight == 0 ) )
+				{
+					k0 += 8;
+				}
 				continue;
 			}
+			f->boxDepth[c] = 0.0f;
+			f->boxFlow[c] = 0.0f;
 
 			// Particles read the four nearest cells, so nothing further from liquid than that is ever asked
 			const int* bx = boundsX + 2 * lineLevels * k0;
@@ -458,9 +524,20 @@ static bool BoxMeasure( b2fFluid* f, b2SubStepContext* context, float* depth, fl
 		f->boxCapacity = capacity;
 	}
 
-	memset( f->boxMass, 0, (size_t)nodes * sizeof( double ) );
-	memset( f->boxPx, 0, (size_t)nodes * sizeof( double ) );
-	memset( f->boxPy, 0, (size_t)nodes * sizeof( double ) );
+	// The momentum tables only where some liquid is sized by its speed, and the mixed one with several liquids
+	bool multi = f->liquidCount > 1;
+	b2fTablePass tables = { .tables = { f->boxMass }, .count = 1, .stride = stride, .rows = rows };
+	if ( wantFlow )
+	{
+		tables.tables[tables.count++] = f->boxPx;
+		tables.tables[tables.count++] = f->boxPy;
+	}
+	if ( multi )
+	{
+		tables.tables[tables.count++] = f->boxMixed;
+	}
+	int rowRange = b2MaxInt( 1, B2F_TABLE_RANGE / stride ), columnRange = b2MaxInt( 8, B2F_TABLE_RANGE / rows );
+	b2SubStep_ParallelFor( context, ClearTablesTask, rows + 1, rowRange, &tables );
 
 	// Mass here is the area a particle fills at rest, whatever its liquid's density, over how full that liquid packs
 	// when still, so each liquid fills a box to 1 at rest
@@ -492,17 +569,18 @@ static bool BoxMeasure( b2fFluid* f, b2SubStepContext* context, float* depth, fl
 		bool spawned = settle && b2fWaitsForSize( f, i );
 		double m = f->fineArea * f->size[i] * f->size[i] * ( spawned ? spawnInverse[l] : inverse[l] );
 		f->boxMass[c] += m;
-		f->boxPx[c] += m * f->vx[i];
-		f->boxPy[c] += m * f->vy[i];
+		if ( wantFlow )
+		{
+			f->boxPx[c] += m * f->vx[i];
+			f->boxPy[c] += m * f->vy[i];
+		}
 	}
 
 	// With several liquids, a cell holding more than one is on an interface. Interfaces count as surface, so particles
 	// stay fine along them as they do at air.
-	bool multi = f->liquidCount > 1;
 	if ( multi )
 	{
 		memset( f->boxLiquid, 0xFF, (size_t)nodes );
-		memset( f->boxMixed, 0, (size_t)nodes * sizeof( double ) );
 		FOR_RUN( list, first, last, i )
 		{
 			if ( ( counted >> f->liquid[i] & 1u ) == 0 || Takes( f, i, part, near ) == false )
@@ -525,20 +603,8 @@ static bool BoxMeasure( b2fFluid* f, b2SubStepContext* context, float* depth, fl
 		}
 	}
 
-	double* tables[4] = { f->boxMass, f->boxPx, f->boxPy, f->boxMixed };
-	for ( int t = 0; t < ( multi ? 4 : 3 ); ++t )
-	{
-		double* table = tables[t];
-		for ( int y = 1; y <= rows; ++y )
-		{
-			double row = 0.0;
-			for ( int x = 1; x <= columns; ++x )
-			{
-				row += table[y * stride + x];
-				table[y * stride + x] = row + table[( y - 1 ) * stride + x];
-			}
-		}
-	}
+	b2SubStep_ParallelFor( context, SumRowsTask, rows, rowRange, &tables );
+	b2SubStep_ParallelFor( context, SumColumnsTask, stride, columnRange, &tables );
 
 	// Half widths in cells, large to small
 	int sizes[B2F_BOX_LEVELS], levels = 0;
