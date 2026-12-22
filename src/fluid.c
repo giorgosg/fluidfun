@@ -36,6 +36,7 @@ b2LiquidDef b2DefaultLiquidDef( void )
 	def.tuning.adaptiveLimit = 3.0f;
 	def.tuning.adaptiveRate = 3.0f;
 	def.tuning.spawnSpacing = 1.09f;
+	def.tuning.shearStiffness = 0.3f;
 	def.categoryBits = B2_DEFAULT_CATEGORY_BITS;
 	def.maskBits = B2_DEFAULT_MASK_BITS;
 	def.internalValue = B2_SECRET_COOKIE;
@@ -116,6 +117,21 @@ b2LiquidDef b2MakeDoughDef( void )
 	return def;
 }
 
+b2LiquidDef b2MakeSandDef( void )
+{
+	b2LiquidDef def = b2DefaultLiquidDef();
+	def.density = 1.6f;
+	// Grains push and rub but do not pull
+	def.cohesion = 0.0f;
+	def.adhesion = 0.0f;
+	def.tuning.tensilePressure = 0.0f;
+	def.frictionAngle = 35.0f * B2_PI / 180.0f;
+	def.friction = 0.6f;
+	// Grains of one size
+	def.tuning.adaptiveRatio = 1.0f;
+	return def;
+}
+
 b2FluidDef b2DefaultFluidDef( void )
 {
 	b2FluidDef def = { 0 };
@@ -150,6 +166,7 @@ static bool IsValidLiquidDef( const b2LiquidDef* def )
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->cohesion ) && def->cohesion >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->adhesion ) && def->adhesion >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->friction ) && 0.0f <= def->friction && def->friction <= 1.0f, false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->frictionAngle ) && 0.0f <= def->frictionAngle && def->frictionAngle < 0.5f * B2_PI, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->gravityScale ), false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->springStiffness ) && def->springStiffness >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->plasticity ) && def->plasticity >= 0.0f, false );
@@ -168,6 +185,7 @@ static bool IsValidLiquidDef( const b2LiquidDef* def )
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->adaptiveLimit ) && t->adaptiveLimit > 1.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->adaptiveRate ) && t->adaptiveRate >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->spawnSpacing ) && t->spawnSpacing > 0.0f, false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->shearStiffness ) && t->shearStiffness >= 0.0f, false );
 	return true;
 }
 
@@ -234,7 +252,7 @@ static size_t IdMapSlots( int capacity )
 
 // Fields only adaptive sizes, adaptiveSpeed and springs use are made the first time some liquid needs them, zeroed, as
 // they would have been at the start, and kept from then on
-void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs )
+void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs, bool grains )
 {
 	size_t n = (size_t)f->capacity + 1;
 	if ( adapt && f->adaptMass == NULL )
@@ -250,6 +268,16 @@ void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs )
 #define B2F_ALLOC_SORTED( type, name ) f->sorted.name = AllocArrayZero( f, n * sizeof( type ) );
 		B2F_SPEED_FIELDS( B2F_ALLOC_FIELD )
 		B2F_SPEED_FIELDS( B2F_ALLOC_SORTED )
+#undef B2F_ALLOC_FIELD
+#undef B2F_ALLOC_SORTED
+	}
+
+	if ( grains && f->shear == NULL )
+	{
+#define B2F_ALLOC_FIELD( type, name ) f->name = AllocArrayZero( f, n * sizeof( type ) );
+#define B2F_ALLOC_SORTED( type, name ) f->sorted.name = AllocArrayZero( f, n * sizeof( type ) );
+		B2F_GRAIN_FIELDS( B2F_ALLOC_FIELD )
+		B2F_GRAIN_FIELDS( B2F_ALLOC_SORTED )
 #undef B2F_ALLOC_FIELD
 #undef B2F_ALLOC_SORTED
 	}
@@ -279,6 +307,7 @@ void b2fUpdateLiquids( b2fFluid* f )
 	f->adaptive = false;
 	f->springy = false;
 	f->springLiquids = 0;
+	f->grainLiquids = 0;
 	bool fastSpeed = false;
 	for ( int a = 0; a < f->liquidCount; ++a )
 	{
@@ -292,6 +321,8 @@ void b2fUpdateLiquids( b2fFluid* f )
 			fastSpeed = fastSpeed || ( adaptive && liquid->def.tuning.adaptiveSpeed > 0.0f );
 			f->springy = f->springy || liquid->def.springStiffness > 0.0f;
 			f->springLiquids |= liquid->def.springStiffness > 0.0f ? 1u << a : 0u;
+			f->grainLiquids |= liquid->def.frictionAngle > 0.0f ? 1u << a : 0u;
+			f->grainSine[a] = b2ComputeCosSin( liquid->def.frictionAngle ).sine;
 		}
 	}
 
@@ -302,7 +333,7 @@ void b2fUpdateLiquids( b2fFluid* f )
 	// mass, and the rest keep their sizes. Whether the optional arrays have been made is in a snapshot, so a restored
 	// fluid runs the same passes.
 	f->adaptiveLiquids = f->adaptive;
-	b2fAllocateOptional( f, f->adaptiveLiquids, fastSpeed, f->springy );
+	b2fAllocateOptional( f, f->adaptiveLiquids, fastSpeed, f->springy, f->grainLiquids != 0 );
 	f->adaptive = f->adaptiveLiquids || f->adaptMass != NULL;
 	// With no liquid that has springs, no spring is worked out, so none is kept to come back if one is given springs
 	// again
@@ -506,6 +537,11 @@ void b2FreeFluid( b2fFluid* f )
 	{
 		B2F_SPRING_FIELDS( B2F_FREE_FIELD )
 		B2F_SPRING_FIELDS( B2F_FREE_SORTED )
+	}
+	if ( f->shear != NULL )
+	{
+		B2F_GRAIN_FIELDS( B2F_FREE_FIELD )
+		B2F_GRAIN_FIELDS( B2F_FREE_SORTED )
 	}
 #undef B2F_FREE_FIELD
 #undef B2F_FREE_SORTED
@@ -767,6 +803,11 @@ bool b2fGrow( b2fFluid* f, int needed )
 	{
 		B2F_SPRING_FIELDS( B2F_GROW_FIELD )
 		B2F_SPRING_FIELDS( B2F_GROW_SORTED )
+	}
+	if ( f->shear != NULL )
+	{
+		B2F_GRAIN_FIELDS( B2F_GROW_FIELD )
+		B2F_GRAIN_FIELDS( B2F_GROW_SORTED )
 	}
 #undef B2F_GROW_FIELD
 #undef B2F_GROW_SORTED

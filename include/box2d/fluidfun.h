@@ -102,6 +102,9 @@ typedef struct b2LiquidTuning
 	/// middle, sooner the larger the blob. Read at each spawn, so a change applies to the next one. With adaptive sizes
 	/// merge partners are found out to just past this distance, so a spawn's even lattice can coarsen.
 	float spawnSpacing;
+	/// How fast shear stress builds up in a liquid with a friction angle, in the units of stiffness for a whole strain.
+	/// Too low, a pile sags before it holds; too high, it shakes. The default is 0.3.
+	float shearStiffness;
 } b2LiquidTuning;
 
 /// One liquid: what it is like, then the solver's settings for it. A fluid can hold several liquids, which share its
@@ -133,6 +136,12 @@ typedef struct b2LiquidDef
 	/// 1, no slip. It does not grow with how hard the particle is pressed. Values above 0.98 are not supported: near no
 	/// slip, liquid with springs around a moving body can gain energy and throw the body about.
 	float friction;
+	/// The angle of internal friction, in radians, which makes the liquid sand: it holds a slope up to about this steep and
+	/// carries bodies heavier than itself, and flows once pushed past that. Zero, the default, is a liquid. Dry sand is
+	/// about 0.6 (35 degrees). Sand has no pull between its particles, so cohesion, adhesion and tensilePressure should
+	/// be zero, as b2MakeSandDef has them. With a friction angle, friction is Coulomb's coefficient against shapes: the
+	/// sand slides along a shape once pushed sideways harder than friction times what presses it on.
+	float frictionAngle;
 	/// Scale on the world's gravity for this liquid. Zero makes it weightless.
 	float gravityScale;
 	/// Springs between neighbouring particles, which make the liquid elastic, after Clavet et al. 2005. Stiffness per
@@ -259,6 +268,8 @@ B2_API b2LiquidDef b2MakeSlimeDef( void );
 B2_API b2LiquidDef b2MakeJellyDef( void );
 /// Gives way when pushed and keeps its new shape
 B2_API b2LiquidDef b2MakeDoughDef( void );
+/// Dry sand: it piles up, carries bodies heavier than itself and flows when tipped. See b2LiquidDef::frictionAngle.
+B2_API b2LiquidDef b2MakeSandDef( void );
 
 /**@}*/
 

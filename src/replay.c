@@ -698,6 +698,7 @@ b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr )
 	def.cohesion = b2RecR_F32( rdr );
 	def.adhesion = b2RecR_F32( rdr );
 	def.friction = b2RecR_F32( rdr );
+	def.frictionAngle = b2RecR_F32( rdr );
 	def.gravityScale = b2RecR_F32( rdr );
 	def.springStiffness = b2RecR_F32( rdr );
 	def.plasticity = b2RecR_F32( rdr );
@@ -718,6 +719,7 @@ b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr )
 	t->adaptiveLimit = b2RecR_F32( rdr );
 	t->adaptiveRate = b2RecR_F32( rdr );
 	t->spawnSpacing = b2RecR_F32( rdr );
+	t->shearStiffness = b2RecR_F32( rdr );
 	return def;
 }
 

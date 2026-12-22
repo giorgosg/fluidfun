@@ -565,6 +565,7 @@ void b2RecW_LIQUIDDEF( b2RecBuffer* buf, b2LiquidDef v )
 	b2RecW_F32( buf, v.cohesion );
 	b2RecW_F32( buf, v.adhesion );
 	b2RecW_F32( buf, v.friction );
+	b2RecW_F32( buf, v.frictionAngle );
 	b2RecW_F32( buf, v.gravityScale );
 	b2RecW_F32( buf, v.springStiffness );
 	b2RecW_F32( buf, v.plasticity );
@@ -585,6 +586,7 @@ void b2RecW_LIQUIDDEF( b2RecBuffer* buf, b2LiquidDef v )
 	b2RecW_F32( buf, t->adaptiveLimit );
 	b2RecW_F32( buf, t->adaptiveRate );
 	b2RecW_F32( buf, t->spawnSpacing );
+	b2RecW_F32( buf, t->shearStiffness );
 	// internalValue omitted
 }
 
