@@ -172,6 +172,8 @@ static void ApplySettings( LabDef* def )
 		{ "LAB_SPRING", &def->liquid.springStiffness },
 		{ "LAB_PLASTICITY", &def->liquid.plasticity },
 		{ "LAB_YIELD", &def->liquid.yieldRatio },
+		{ "LAB_ANGLE", &def->liquid.frictionAngle },
+		{ "LAB_SHEAR", &def->liquid.tuning.shearStiffness },
 		{ "LAB_FRICTION", &def->liquid.friction },
 		{ "LAB_TENSILE", &def->liquid.tuning.tensilePressure },
 		{ "LAB_COHESION", &def->liquid.cohesion },

@@ -36,6 +36,8 @@ typedef enum LabSceneType
 	lab_sprinkler,
 	lab_tiles,
 	lab_blade,
+	lab_sand,
+	lab_beach,
 	lab_tanks,
 	lab_sceneCount
 } LabSceneType;

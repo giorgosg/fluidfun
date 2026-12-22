@@ -122,6 +122,10 @@ public:
 		changed |= ImGui::SliderFloat( "Exchange rate /s", &m_def->liquid.tuning.adaptiveRate, 0.5f, 60.0f, "%.1f", ImGuiSliderFlags_Logarithmic );
 		changed |= ImGui::SliderFloat( "Contact pressure", &m_def->liquid.tuning.buoyancyAssist, 0.0f, 2.0f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Friction", &m_def->liquid.friction, 0.0f, 0.95f, "%.2f" );
+		if ( m_scene->type == lab_sand || m_scene->type == lab_beach )
+		{
+			changed |= ImGui::SliderFloat( "Shear stiffness", &m_def->liquid.tuning.shearStiffness, 0.0f, 1.0f, "%.2f" );
+		}
 		changed |= ImGui::SliderFloat( "Added mass", &m_def->liquid.tuning.addedMass, 0.0f, 1.0f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Spring stiffness", &m_def->liquid.springStiffness, 0.0f, 100000.0f, "%.0f", ImGuiSliderFlags_Logarithmic );
 		changed |= ImGui::SliderFloat( "Plasticity", &m_def->liquid.plasticity, 0.0f, 5.0f, "%.2f" );
@@ -206,6 +210,8 @@ static int sampleBasin = RegisterSample( "Fluid", "Overflowing Basin", SampleFlu
 static int sampleSprinkler = RegisterSample( "Fluid", "Sprinkler", SampleFluid::Create<lab_sprinkler> );
 static int sampleTiles = RegisterSample( "Fluid", "Tile Floor", SampleFluid::Create<lab_tiles> );
 static int sampleBlade = RegisterSample( "Fluid", "Spinning Blade", SampleFluid::Create<lab_blade> );
+static int sampleSand = RegisterSample( "Fluid", "Sand Pit", SampleFluid::Create<lab_sand> );
+static int sampleBeach = RegisterSample( "Fluid", "Sand And Water", SampleFluid::Create<lab_beach> );
 static int sampleTanks = RegisterSample( "Fluid Tests", "Far Tanks", SampleFluid::Create<lab_tanks> );
 
 // Two crates held kinematic in a settled pool and then let go: one floating at its own draft, one with its centre at

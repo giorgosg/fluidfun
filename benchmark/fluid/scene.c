@@ -372,6 +372,28 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.controlMax = 15.0f;
 			break;
 
+		case lab_sand:
+			s.name = "Sand Pit";
+			s.viewCenter = (b2Vec2){ 0.0f, 4.0f };
+			s.viewHalfWidth = 9.0f;
+			s.color[0] = 205.0f;
+			s.color[1] = 165.0f;
+			s.color[2] = 95.0f;
+			s.controlLabel = "Friction angle";
+			s.control = 35.0f;
+			s.controlMin = 0.0f;
+			s.controlMax = 60.0f;
+			break;
+
+		case lab_beach:
+			s.name = "Sand And Water";
+			s.viewCenter = (b2Vec2){ 0.0f, 3.0f };
+			s.viewHalfWidth = 7.0f;
+			s.color[0] = 205.0f;
+			s.color[1] = 165.0f;
+			s.color[2] = 95.0f;
+			break;
+
 		default:
 			break;
 	}
@@ -431,6 +453,11 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 			// Thicker than water, so the drop holds together and shows its tension
 			def->liquid.cohesion = 0.2f;
 			def->liquid.adhesion = 0.05f;
+			break;
+
+		case lab_sand:
+		case lab_beach:
+			def->liquid = b2MakeSandDef();
 			break;
 
 		default:
@@ -1094,6 +1121,64 @@ static b2FluidId CreateJelly( b2WorldId worldId, LabScene* scene, const LabDef* 
 	return fluid;
 }
 
+// Sand. On the left a hopper runs out onto the floor and leaves a pile. On the right four crates, half, one, two and four
+// times as dense as the sand, drop on a bed of it, and a blade ploughs to and fro through its far end. The slider is the
+// sand's friction angle in degrees: at 0 it is a liquid.
+#define LAB_SAND_WALL -2.5f
+
+static b2FluidId CreateSand( b2WorldId worldId, LabScene* scene, const LabDef* def )
+{
+	b2BodyId ground = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -0.25f, 8.25f, 0.25f, 0.0f, 0.0f );
+	AddBox( ground, -8.0f, 4.0f, 0.25f, 4.0f, 0.0f, 0.0f );
+	AddBox( ground, 8.0f, 4.0f, 0.25f, 4.0f, 0.0f, 0.0f );
+	AddBox( ground, LAB_SAND_WALL, 1.0f, 0.15f, 1.0f, 0.0f, 0.0f );
+	AddPlank( ground, (b2Vec2){ -7.75f, 6.5f }, (b2Vec2){ -5.5f, 4.4f }, 0.1f );
+	AddPlank( ground, (b2Vec2){ -2.55f, 6.5f }, (b2Vec2){ -4.8f, 4.4f }, 0.1f );
+	AddBox( ground, -2.45f, 7.2f, 0.1f, 0.8f, 0.0f, 0.0f );
+
+	float density = def->liquid.density;
+	AddCrate( scene, worldId, -1.4f, 3.0f, 0.35f, 0.5f * density );
+	AddCrate( scene, worldId, 0.0f, 3.4f, 0.35f, density );
+	AddCrate( scene, worldId, 1.4f, 3.8f, 0.35f, 2.0f * density );
+	AddCrate( scene, worldId, 2.8f, 4.2f, 0.35f, 4.0f * density );
+
+	scene->driven = AddBody( scene, worldId, b2_kinematicBody, 7.2f, 2.0f );
+	AddBox( scene->driven, 0.0f, 0.0f, 0.08f, 0.9f, 0.0f, 0.0f );
+
+	b2FluidId fluid = CreateFluid( worldId, scene, def );
+	float s = 0.5f * def->fluid.particleSpacing;
+	b2Vec2 hopper[4] = { { -7.2f, 6.3f }, { -5.4f, 4.65f }, { -4.9f, 4.65f }, { -3.1f, 6.3f } };
+	b2Hull hull = b2ComputeHull( hopper, 4 );
+	b2Polygon fill = b2MakePolygon( &hull, 0.0f );
+	b2Liquid_SpawnPolygon( scene->liquids[0], b2Pos_zero, b2Rot_identity, &fill, b2Vec2_zero );
+	b2Liquid_SpawnBox( scene->liquids[0], (b2Pos){ LAB_SAND_WALL + 0.15f + s, s }, (b2Pos){ 7.75f - s, 1.8f }, b2Vec2_zero );
+	return fluid;
+}
+
+// A beach: a slope of sand with water let go against it from the other side, and a crate that floats and one that sinks
+static b2FluidId CreateBeach( b2WorldId worldId, LabScene* scene, const LabDef* def )
+{
+	b2BodyId ground = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -0.25f, 6.25f, 0.25f, 0.0f, 0.0f );
+	AddBox( ground, -6.0f, 3.5f, 0.25f, 3.5f, 0.0f, 0.0f );
+	AddBox( ground, 6.0f, 3.5f, 0.25f, 3.5f, 0.0f, 0.0f );
+	AddCrate( scene, worldId, 4.0f, 4.0f, 0.35f, 0.4f );
+	AddCrate( scene, worldId, -4.0f, 3.2f, 0.35f, 2.0f );
+
+	b2FluidId fluid = CreateFluid( worldId, scene, def );
+	b2LiquidDef water = b2DefaultLiquidDef();
+	water.tuning.adaptiveRatio = 1.0f;
+	scene->liquids[1] = b2CreateLiquid( fluid, &water );
+	float s = 0.5f * def->fluid.particleSpacing;
+	b2Vec2 beach[4] = { { -5.75f + s, s }, { 2.5f, s }, { -3.0f, 2.4f }, { -5.75f + s, 2.4f } };
+	b2Hull hull = b2ComputeHull( beach, 4 );
+	b2Polygon fill = b2MakePolygon( &hull, 0.0f );
+	b2Liquid_SpawnPolygon( scene->liquids[0], b2Pos_zero, b2Rot_identity, &fill, b2Vec2_zero );
+	b2Liquid_SpawnBox( scene->liquids[1], (b2Pos){ 3.0f, s }, (b2Pos){ 5.75f - s, 3.0f }, b2Vec2_zero );
+	return fluid;
+}
+
 // A tap, which is an emitter, fills a basin, and a ball of liquid thrown in from the side lands in it. The basin
 // overflows into a pit whose floor is a sensor that the scene empties each step, so the liquid comes and goes with
 // no recycling. A fan across the falling stream, a sensor the scene pushes the liquid in each step, bends it toward
@@ -1357,6 +1442,12 @@ b2FluidId LabCreateScene( b2WorldId worldId, LabScene* scene, const LabDef* def 
 		case lab_blade:
 			fluid = CreateBlade( worldId, scene, def );
 			break;
+		case lab_sand:
+			fluid = CreateSand( worldId, scene, def );
+			break;
+		case lab_beach:
+			fluid = CreateBeach( worldId, scene, def );
+			break;
 		case lab_tanks:
 			fluid = CreateTanks( worldId, scene, def );
 			break;
@@ -1412,6 +1503,19 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 		{
 			float omega = 2.0f * B2_PI / 3.5f;
 			b2Body_SetLinearVelocity( scene->driven, (b2Vec2){ scene->control * omega * cosf( omega * t ), 0.0f } );
+		}
+		break;
+
+		case lab_sand:
+		{
+			b2Body_SetLinearVelocity( scene->driven, (b2Vec2){ -0.9f * sinf( 0.8f * t ), 0.0f } );
+			b2LiquidDef sand = b2Liquid_GetDef( scene->liquids[0] );
+			float angle = scene->control * B2_PI / 180.0f;
+			if ( sand.frictionAngle != angle )
+			{
+				sand.frictionAngle = angle;
+				b2Liquid_SetDef( scene->liquids[0], &sand );
+			}
 		}
 		break;
 
