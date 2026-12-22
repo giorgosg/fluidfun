@@ -207,7 +207,7 @@ typedef struct b2FluidDef
 	int capacity;
 	/// The most particles the fluid will grow to hold. Each particle of room takes 288 bytes with uniform sizes, 314
 	/// once some liquid has adaptive sizes, as the default liquid does, and 322 once one also has adaptiveSpeed;
-	/// springs add 28 to 44, and a build for large worlds 32 more. Springs themselves take 12 bytes each, and 24 more
+	/// springs add 28 to 44, sand 16, and a build for large worlds 32 more. Springs themselves take 12 bytes each, and 24 more
 	/// for the scratch steps work them out in, which is kept, so about 220 bytes for each particle of jelly, which has
 	/// about 6. So the default of 1,000,000 is up to 0.33 GB, or 0.37 GB with springs and about 0.6 GB full of jelly.
 	/// While it doubles it briefly holds the old arrays as well. A capacity above this is kept as the most. The fluid

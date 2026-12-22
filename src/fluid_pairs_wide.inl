@@ -681,12 +681,27 @@ static inline void SpreadShear( b2fShearSum* sums, const int* j, const b2fFloatW
 // The two floats of each lane's particle, from an array of vectors
 static inline void GatherVectors( const b2Vec2* from, const int* j, b2fFloatW* x, b2fFloatW* y )
 {
+#if B2F_LANES == 8
+	// Lanes 0 1 4 5 and 2 3 6 7, x and y in turn, whose shuffles give the lanes in order
+	__m128 v[4];
+	for ( int k = 0; k < 4; ++k )
+	{
+		int first = 2 * k;
+		__m128i low = _mm_loadl_epi64( (const __m128i*)( from + j[first] ) ), high = _mm_loadl_epi64( (const __m128i*)( from + j[first + 1] ) );
+		v[k] = _mm_castsi128_ps( _mm_unpacklo_epi64( low, high ) );
+	}
+	__m256 p0 = _mm256_insertf128_ps( _mm256_castps128_ps256( v[0] ), v[2], 1 );
+	__m256 p1 = _mm256_insertf128_ps( _mm256_castps128_ps256( v[1] ), v[3], 1 );
+	*x = _mm256_shuffle_ps( p0, p1, 0x88 );
+	*y = _mm256_shuffle_ps( p0, p1, 0xdd );
+#else
 	float a[B2F_LANES], b[B2F_LANES];
 	for ( int k = 0; k < B2F_LANES; ++k )
 	{
 		a[k] = from[j[k]].x, b[k] = from[j[k]].y;
 	}
 	*x = LoadW( a ), *y = LoadW( b );
+#endif
 }
 
 // The lanes whose particles are sand, when some liquids are not

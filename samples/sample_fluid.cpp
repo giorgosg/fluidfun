@@ -18,7 +18,9 @@ static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, 
 		float scale = particles.sizes[i] / spacing;
 		float speed = b2MinFloat( b2Length( { particles.velocitiesX[i], particles.velocitiesY[i] } ) / 8.0f, 1.0f );
 		unsigned char liquid = particles.liquids[i];
-		const float* tint = liquid == 0 && color != nullptr && color[0] + color[1] + color[2] > 0.0f ? color : tints[liquid % 3];
+		// A scene with a colour of its own for its first liquid has the usual blue for the second
+		bool own = color != nullptr && color[0] + color[1] + color[2] > 0.0f;
+		const float* tint = own && liquid == 0 ? color : tints[( own ? liquid - 1 : liquid ) % 3];
 		uint32_t red = (uint32_t)( tint[0] + ( 255.0f - tint[0] ) * speed );
 		uint32_t green = (uint32_t)( tint[1] + ( 255.0f - tint[1] ) * speed );
 		uint32_t blue = (uint32_t)( tint[2] + ( 255.0f - tint[2] ) * speed );
