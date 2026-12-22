@@ -1328,6 +1328,11 @@ static void ExchangeMass( b2fFluid* f, float elapsed, bool settle, bool listed )
 			f->pos[j].y = ( f->pos[j].y * m + y * share ) / total;
 			f->vx[j] = ( f->vx[j] * m + f->vx[i] * share ) / total;
 			f->vy[j] = ( f->vy[j] * m + f->vy[i] * share ) / total;
+			if ( f->shear != NULL )
+			{
+				f->shear[j].x = ( f->shear[j].x * m + f->shear[i].x * share ) / total;
+				f->shear[j].y = ( f->shear[j].y * m + f->shear[i].y * share ) / total;
+			}
 			f->adaptMass[j] = total;
 			f->adaptUsed[j] = 1;
 		}

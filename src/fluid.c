@@ -124,13 +124,15 @@ b2LiquidDef b2MakeSandDef( void )
 	// Grains push and rub but do not pull
 	def.cohesion = 0.0f;
 	def.adhesion = 0.0f;
-	def.tuning.tensilePressure = 0.0f;
+	// Not a pull, in a liquid with a friction angle: the whole of it packs the grains at every size, where without it coarse
+	// ones stood a fifth looser than fine ones
+	def.tuning.tensilePressure = 1.0f;
 	def.frictionAngle = 35.0f * B2_PI / 180.0f;
 	def.friction = 0.6f;
-	// Without tension it rests looser than water: at 1.14 a bed 2 m deep keeps its level, one of 1 m rises 9%
-	def.tuning.spawnSpacing = 1.14f;
-	// Grains of one size
-	def.tuning.adaptiveRatio = 1.0f;
+	// Coarse grains are the stiffer, so they hold a bed 10 m deep still, where fine ones alone churn, but they also bridge
+	// holes: at water's ratio of 10 a bed 4 m deep stopped over a hole half a metre wide, and at 5 it runs out
+	def.tuning.adaptiveRatio = 5.0f;
+	def.tuning.spawnSpacing = 1.08f;
 	return def;
 }
 

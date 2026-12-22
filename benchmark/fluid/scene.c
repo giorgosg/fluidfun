@@ -1133,8 +1133,9 @@ static b2FluidId CreateSand( b2WorldId worldId, LabScene* scene, const LabDef* d
 	AddBox( ground, -8.0f, 4.0f, 0.25f, 4.0f, 0.0f, 0.0f );
 	AddBox( ground, 8.0f, 4.0f, 0.25f, 4.0f, 0.0f, 0.0f );
 	AddBox( ground, LAB_SAND_WALL, 1.0f, 0.15f, 1.0f, 0.0f, 0.0f );
-	AddPlank( ground, (b2Vec2){ -7.75f, 6.5f }, (b2Vec2){ -5.5f, 4.4f }, 0.1f );
-	AddPlank( ground, (b2Vec2){ -2.55f, 6.5f }, (b2Vec2){ -4.8f, 4.4f }, 0.1f );
+	// Wide enough to run: at 0.35 m the grains arched over the mouth and stayed there
+	AddPlank( ground, (b2Vec2){ -7.75f, 6.5f }, (b2Vec2){ -5.4f, 4.4f }, 0.1f );
+	AddPlank( ground, (b2Vec2){ -2.55f, 6.5f }, (b2Vec2){ -4.9f, 4.4f }, 0.1f );
 	AddBox( ground, -2.45f, 7.2f, 0.1f, 0.8f, 0.0f, 0.0f );
 
 	float density = def->liquid.density;
@@ -1148,7 +1149,7 @@ static b2FluidId CreateSand( b2WorldId worldId, LabScene* scene, const LabDef* d
 
 	b2FluidId fluid = CreateFluid( worldId, scene, def );
 	float s = 0.5f * def->fluid.particleSpacing;
-	b2Vec2 hopper[4] = { { -7.2f, 6.3f }, { -5.4f, 4.65f }, { -4.9f, 4.65f }, { -3.1f, 6.3f } };
+	b2Vec2 hopper[4] = { { -7.2f, 6.3f }, { -5.35f, 4.65f }, { -4.95f, 4.65f }, { -3.1f, 6.3f } };
 	b2Hull hull = b2ComputeHull( hopper, 4 );
 	b2Polygon fill = b2MakePolygon( &hull, 0.0f );
 	b2Liquid_SpawnPolygon( scene->liquids[0], b2Pos_zero, b2Rot_identity, &fill, b2Vec2_zero );
@@ -1168,7 +1169,6 @@ static b2FluidId CreateBeach( b2WorldId worldId, LabScene* scene, const LabDef* 
 
 	b2FluidId fluid = CreateFluid( worldId, scene, def );
 	b2LiquidDef water = b2DefaultLiquidDef();
-	water.tuning.adaptiveRatio = 1.0f;
 	scene->liquids[1] = b2CreateLiquid( fluid, &water );
 	float s = 0.5f * def->fluid.particleSpacing;
 	b2Vec2 beach[4] = { { -5.75f + s, s }, { 2.5f, s }, { -3.0f, 2.4f }, { -5.75f + s, 2.4f } };

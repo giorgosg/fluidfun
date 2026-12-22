@@ -470,6 +470,17 @@ typedef struct b2fPairMoveArea
 	float inv;
 } b2fPairMoveArea;
 
+// The lanes whose particles are sand, when some liquids are not
+static inline int GrainLanes( const b2fFluid* f, const unsigned char* liquid, const int* j )
+{
+	int mask = 0;
+	for ( int k = 0; k < B2F_LANES; ++k )
+	{
+		mask |= (int)( f->grainLiquids >> liquid[j[k]] & 1u ) << k;
+	}
+	return mask;
+}
+
 // The moves of the pairs from p0 on, lanes past left masked: added to the other particles' sums, and their sum for the
 // particle that found them, of liquid li, in part, as SpreadMoves gives it.
 //
@@ -519,6 +530,14 @@ B2_FORCE_INLINE void MoveLanes( const b2fFluid* f, const b2fPairMoveArea* a, b2f
 	}
 	b2fFloatW q = SubW( one, MulW( l, ih ) );
 	b2fFloatW e = AddW( MulW( AddW( SplatW( si.pressure ), pj ), q ), MulW( MulW( AddW( SplatW( si.nearPressure ), nj ), q ), q ) );
+	if ( f->grainLiquids != 0 )
+	{
+		// Grains push each other and what is beside them but never pull. Pressure below rest density (tensilePressure) still
+		// takes from the near push, so grains rest where the two cancel; the near push alone, which has no such place,
+		// spread sand the further the less weighed on it for its size, and coarse sand stood a fifth higher than fine.
+		int liquid = ( f->grainLiquids >> li & 1u ) != 0 ? 0 : ~GrainLanes( f, a->liquid + a->c.first, j );
+		e = KeepW( e, LessW( zero, e ) | liquid );
+	}
 	if ( sized )
 	{
 		e = MulW( e, ih );
@@ -702,17 +721,6 @@ static inline void GatherVectors( const b2Vec2* from, const int* j, b2fFloatW* x
 	}
 	*x = LoadW( a ), *y = LoadW( b );
 #endif
-}
-
-// The lanes whose particles are sand, when some liquids are not
-static inline int GrainLanes( const b2fFluid* f, const unsigned char* liquid, const int* j )
-{
-	int mask = 0;
-	for ( int k = 0; k < B2F_LANES; ++k )
-	{
-		mask |= (int)( f->grainLiquids >> liquid[j[k]] & 1u ) << k;
-	}
-	return mask;
 }
 
 // What the pairs from p0 on give the gradients of their ends: AddGradient of fluid_shear.c, both ends at once

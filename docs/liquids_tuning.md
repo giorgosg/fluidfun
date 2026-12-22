@@ -98,6 +98,8 @@ shapes.
 - `friction` works differently for sand: it is Coulomb's coefficient against shapes, so the grip grows with how hard
   the sand is pressed. A slide holds the sand up to a few degrees below its arctangent, about 27 degrees at 0.6.
 - `tuning.shearStiffness` is how fast the sand stiffens as it is sheared. Too low, and piles sag.
+- `tuning.tensilePressure` never pulls grains together. It sets how tight they pack: at 1, as `b2MakeSandDef` has it,
+  coarse sand stands about as tight as fine; at 0 a bed with adaptive sizes swells.
 
 Sand and a liquid in the same fluid push on each other but do not mix: water runs over sand, not into it. Sand takes
 about 1.6 times as long to step as water with as many particles, until it falls asleep.
@@ -179,11 +181,13 @@ These come from the method itself. Each has a way round it.
   different liquid. *Use a finer spacing, larger drops, or less cohesion in the liquid around it.*
 - **Deep uniform liquid never settles.** With `adaptiveRatio` 1, water deeper than about 12 m at the default
   spacing keeps churning. *Use adaptive sizes, which are the default, or a coarser spacing.*
-- **Sand under a heavy load shakes.** At the defaults, beds of sand up to about 8 m deep and crates up to about 6 times
-  as dense as it settle. Deeper, heavier, or jammed between shapes that squeeze it, it shakes instead. *Use 8
-  sub-steps, which settle a bed 20 m deep, or a coarser spacing.*
-- **Sand with adaptive sizes swells** as its grains merge, by about a quarter at a ratio of 10. *Leave
-  `adaptiveRatio` at 1, as `b2MakeSandDef` has it.*
+- **Sand squeezed very hard shakes.** At the defaults, crates up to about 10 times as dense as the sand come to rest
+  on a bed 2 m deep. Heavier ones do not, and nor does sand jammed between shapes that squeeze it. *Use 8 sub-steps.*
+- **Deep sand never settles.** A bed deeper than about 10 m at the default spacing keeps churning, and one of a single
+  size (`adaptiveRatio` 1) deeper than about 8 m. *Set `adaptiveRatio` to 10, which settles a bed 20 m deep, or use a
+  coarser spacing.*
+- **Sand bridges narrow holes**, as real sand does, and coarse grains deep down bridge wider ones: under 4 m of it a hole
+  0.3 m wide stops, one of 0.5 m runs. *Lower `adaptiveRatio` where sand runs out through the bottom.*
 - **Crates on a tiled floor can sit unevenly in liquid**, where the tiles meet. *Use one shape, or a chain,
   for the floor.*
 - **Bodies in tight containers report `submerged` loosely.** The surface is read from the liquid beside a

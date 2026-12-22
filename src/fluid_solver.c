@@ -689,6 +689,11 @@ static void SleepMoves( const b2fFluid* f, int i, b2fPairState si, b2fPairMove* 
 			float l = sqrtf( d2 ), q = 1.0f - l * ih, rl = 1.0f / l;
 			float e = ( si.pressure + sj.pressure ) * q + ( ( si.nearPressure + sj.nearPressure ) * q ) * q;
 			float pull = t->pull;
+			// Grains push each other and what is beside them but never pull, as in MoveLanes
+			if ( e < 0.0f && ( f->grainLiquids >> li & 1u || f->grainLiquids >> f->liquid[j] & 1u ) )
+			{
+				e = 0.0f;
+			}
 			if ( set->sized )
 			{
 				e *= ih;

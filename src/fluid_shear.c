@@ -187,7 +187,9 @@ void b2fShearStressTask( int start, int end, int worker, void* context )
 			float stiffness = def->tuning.shearStiffness;
 			float xx = old.x - spin * old.y - stiffness * stretch, xy = old.y + spin * old.x - stiffness * shear;
 			float excess = f->rho[i] - f->restDensity;
-			float pressure = def->tuning.stiffness * ( excess > 0.0f ? excess : 0.0f ) + B2F_NEAR_SHARE * def->tuning.nearStiffness * f->rhoNear[i];
+			// As the pairs push: below rest density the pressure takes from the near push, down to none
+			excess = excess > 0.0f ? excess : def->tuning.tensilePressure * excess;
+			float pressure = b2MaxFloat( def->tuning.stiffness * excess + B2F_NEAR_SHARE * def->tuning.nearStiffness * f->rhoNear[i], 0.0f );
 			float limit = f->grainSine[f->liquid[i]] * pressure, size2 = xx * xx + xy * xy;
 			float cut = size2 > limit * limit ? limit / sqrtf( size2 ) : 1.0f;
 			xx *= cut, xy *= cut;

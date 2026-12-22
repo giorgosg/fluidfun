@@ -54,7 +54,9 @@ typedef struct b2LiquidTuning
 	/// pulls as hard as it pushes. At 1 the pull is the liquid's only tension, as in Clavet's double density, and it
 	/// can tear the bulk into holes. Lower values need cohesion to hold the liquid together. At 0, liquid with little
 	/// cohesion and adaptive sizes never settles: gaps left by merging particles do not close, so particles split and
-	/// merge over and over. The default of a half closes them without tearing holes.
+	/// merge over and over. The default of a half closes them without tearing holes. In sand (b2LiquidDef::frictionAngle)
+	/// it never pulls: it only takes from the push that near density gives, so it sets how tight the grains pack, and
+	/// b2MakeSandDef has 1. At 0 coarse sand packs looser than fine.
 	float tensilePressure;
 	/// Viscosity that grows with the square of the closing speed, which damps only fast impacts. Between two liquids
 	/// it is the mean of theirs. It is per length unit, so a value tuned in metres is divided by
@@ -138,8 +140,8 @@ typedef struct b2LiquidDef
 	float friction;
 	/// The angle of internal friction, in radians, which makes the liquid sand: it holds a slope up to about this steep and
 	/// carries bodies heavier than itself, and flows once pushed past that. Zero, the default, is a liquid. Dry sand is
-	/// about 0.6 (35 degrees). Sand has no pull between its particles, so cohesion, adhesion and tensilePressure should
-	/// be zero, as b2MakeSandDef has them. With a friction angle, friction is Coulomb's coefficient against shapes: the
+	/// about 0.6 (35 degrees). Sand has no pull between its particles, so cohesion and adhesion should be zero, as
+	/// b2MakeSandDef has them. With a friction angle, friction is Coulomb's coefficient against shapes: the
 	/// sand slides along a shape once pushed sideways harder than friction times what presses it on.
 	float frictionAngle;
 	/// Scale on the world's gravity for this liquid. Zero makes it weightless.
