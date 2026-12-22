@@ -30,6 +30,23 @@
 // which few neighbours, or neighbours in a line, leave open
 #define B2F_GRADIENT_LEAN 0.05f
 
+// How long, in seconds, the damper beside the stress's spring takes to match it (Kelvin and Voigt's solid). Without it a
+// settled bed shook at 0.01-0.03 m/s for good; with it it rests at 0.0001.
+#define B2F_SHEAR_DAMPING 0.016f
+
+// The most a particle's damper may be at the substep scale step, squeezed to density times rest. All pairs move at once,
+// so a substep overshoots, and rings, once its gains are too large: with m the pressure's gain, g the stress's, G its
+// spring and D its damper, a small error stays bounded while 3 m + g ( G + 2 D ) < 4. On a lattice of sand at the default
+// stiffness m is 0.46 at rest density and 1.9 more for each part of density over it, and more by 0.63 times the sine of the
+// friction angle for the stress it already holds; g is 0.8 times density over rest (box2d-fluids findings 149). Both go with the step scale and m with stiffness. Four fifths of that is taken.
+static inline float MostDamping( float density, float step, float sine, float pressureStiffness, float shearStiffness )
+{
+	float squeeze = density > 1.0f ? density : 1.0f;
+	float m = ( 0.46f + 1.9f * ( squeeze - 1.0f ) ) * ( 1.0f + 0.63f * sine ) * ( pressureStiffness / 0.035f ), g = 0.8f * squeeze;
+	float most = 0.8f * 0.5f * ( ( 4.0f / step - 3.0f * m ) / g - shearStiffness );
+	return most > 0.0f ? most : 0.0f;
+}
+
 // From the stress kept to the move it gives per pair, as PairState and PairSettings scale the pressure
 static inline float ShearScale( const b2fFluid* f, int i )
 {
@@ -152,6 +169,7 @@ void b2fShearStressTask( int start, int end, int worker, void* context )
 	(void)worker;
 	b2fFluid* f = context;
 	bool sleepGrid = f->settledCount > 0;
+	float damp = B2F_SHEAR_DAMPING / f->h, step = b2fStepScale( f->h ), invRest = 1.0f / f->restDensity;
 	for ( int k = start; k < end; ++k )
 	{
 		const b2fPairChunk* chunk = f->pairChunks + k;
@@ -161,6 +179,7 @@ void b2fShearStressTask( int start, int end, int worker, void* context )
 		{
 			if ( IsGrain( f, i ) == false || f->asleep[i] != 0 )
 			{
+				f->shearNow[i] = f->shear[i];
 				continue;
 			}
 			b2fShearSum s = own[i - chunk->first];
@@ -185,7 +204,15 @@ void b2fShearStressTask( int start, int end, int worker, void* context )
 			float pressure = def->tuning.stiffness * ( excess > 0.0f ? excess : 0.0f ) + B2F_NEAR_SHARE * def->tuning.nearStiffness * f->rhoNear[i];
 			float limit = f->grainSine[f->liquid[i]] * pressure, size2 = xx * xx + xy * xy;
 			float cut = size2 > limit * limit ? limit / sqrtf( size2 ) : 1.0f;
-			f->shear[i] = ( b2Vec2 ){ cut * xx, cut * xy };
+			xx *= cut, xy *= cut;
+			f->shear[i] = ( b2Vec2 ){ xx, xy };
+
+			// This substep's stress is that and a damper's, which rests the spring, still within the limit
+			float damping = b2MinFloat( stiffness * damp, MostDamping( f->rho[i] * invRest, step, f->grainSine[f->liquid[i]], def->tuning.stiffness, stiffness ) );
+			xx -= damping * stretch, xy -= damping * shear;
+			size2 = xx * xx + xy * xy;
+			cut = size2 > limit * limit ? limit / sqrtf( size2 ) : 1.0f;
+			f->shearNow[i] = ( b2Vec2 ){ cut * xx, cut * xy };
 		}
 	}
 }
@@ -199,7 +226,7 @@ void b2fShearPairMoves( const b2fFluid* f, const b2fPairChunk* c, b2fPairMove* s
 	{
 		int li = f->liquid[i], last = p + f->pairCounts[i];
 		bool grain = IsGrain( f, i );
-		float ki = grain ? ShearScale( f, i ) : 0.0f, xxi = grain ? ki * f->shear[i].x : 0.0f, xyi = grain ? ki * f->shear[i].y : 0.0f;
+		float ki = grain ? ShearScale( f, i ) : 0.0f, xxi = grain ? ki * f->shearNow[i].x : 0.0f, xyi = grain ? ki * f->shearNow[i].y : 0.0f;
 		float moveX = 0.0f, moveY = 0.0f;
 		for ( ; p < last; ++p )
 		{
@@ -211,7 +238,7 @@ void b2fShearPairMoves( const b2fFluid* f, const b2fPairChunk* c, b2fPairMove* s
 				continue;
 			}
 			float kj = other ? ShearScale( f, j ) : 0.0f;
-			float xx = xxi + ( other ? kj * f->shear[j].x : 0.0f ), xy = xyi + ( other ? kj * f->shear[j].y : 0.0f );
+			float xx = xxi + ( other ? kj * f->shearNow[j].x : 0.0f ), xy = xyi + ( other ? kj * f->shearNow[j].y : 0.0f );
 			float wi = 1.0f, wj = 1.0f, ih = set->inv, scale = 1.0f;
 			if ( set->sized )
 			{
@@ -240,7 +267,7 @@ b2Vec2 b2fShearAsleepMove( const b2fFluid* f, int i, int j, float dx, float dy, 
 	if ( IsGrain( f, i ) )
 	{
 		float k = ShearScale( f, i );
-		xx += k * f->shear[i].x, xy += k * f->shear[i].y;
+		xx += k * f->shearNow[i].x, xy += k * f->shearNow[i].y;
 	}
 	if ( IsGrain( f, j ) )
 	{
@@ -260,7 +287,7 @@ void b2fShearWallMove( const b2fFluid* f, int i, float radius, float friction, b
 		return;
 	}
 	float nx = contact->normalX, ny = contact->normalY, k = b2fStepScale( f->h ) * radius * contact->pressureWeight;
-	float x = k * ( f->shear[i].x * nx + f->shear[i].y * ny ), y = k * ( f->shear[i].y * nx - f->shear[i].x * ny );
+	float x = k * ( f->shearNow[i].x * nx + f->shearNow[i].y * ny ), y = k * ( f->shearNow[i].y * nx - f->shearNow[i].x * ny );
 	float push = contact->move + x * nx + y * ny, slide = y * nx - x * ny;
 	push = push > 0.0f ? push : 0.0f;
 	float limit = friction * push;

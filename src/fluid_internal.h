@@ -854,6 +854,7 @@ struct b2fFluid
 	int pairChunkCount;
 	int* pairCounts;
 	b2fPairState* pairState;
+	b2Vec2* shearNow;	 // sand's stress in this substep, its damper included
 	int pairRoom;
 	b2fPairDensity* pairDensity;
 	b2fPairMove* pairMove;
