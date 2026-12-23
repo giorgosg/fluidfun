@@ -116,6 +116,21 @@ shapes.
 - `tuning.tensilePressure` never pulls grains together. It sets how tight they pack: at 1, as `b2MakeSandDef` has it,
   coarse sand stands about as tight as fine; at 0 a bed with adaptive sizes swells.
 
+**Damp sand** is sand with `cohesion`. The pull presses the grains together, as the water between damp grains does, so
+they grip each other with no weight on them. It stands as a wall, keeps a tunnel open, breaks in lumps and holds a
+dent. The *Damp Sand* sample has a slider for it.
+
+```c
+b2LiquidDef damp = b2MakeSandDef();
+damp.cohesion = 0.1f;
+damp.tuning.spawnSpacing = 1.05f; // the pull packs the grains tighter
+```
+
+- At the default `particleSpacing` walls up to 4 m high stand, if they are not much taller than they are wide.
+- Finer sand is weaker: at half the spacing the same `cohesion` holds about a quarter as much. Raise it, with more sub-steps.
+- From about 0.15 at 4 sub-steps damp sand can keep shaking, and at 0.3 it throws itself apart.
+- It stays as damp as you make it. Water does not soak in, and `cohesion` is one value for the whole liquid.
+
 Sand and a liquid in the same fluid push on each other but do not mix: water runs over sand, not into it. Sand takes
 about 1.6 times as long to step as water with as many particles, until it falls asleep.
 
@@ -198,6 +213,9 @@ These come from the method itself. Each has a way round it.
   spacing keeps churning. *Use adaptive sizes, which are the default, or a coarser spacing.*
 - **Sand squeezed very hard shakes.** At the defaults, crates up to about 10 times as dense as the sand come to rest
   on a bed 2 m deep. Heavier ones do not, and nor does sand jammed between shapes that squeeze it. *Use 8 sub-steps.*
+- **Sand is springy.** It gives back much of what lands on it: a crate twice as dense, dropped half a metre on a bed
+  1 m deep, comes back up about 0.3 m, and a block of damp sand dropped as far about 0.2 m. *Use 8 sub-steps with
+  `tuning.shearStiffness` at 1, for about half of that. At 4 sub-steps so high a stiffness keeps the sand shaking.*
 - **Deep sand never settles.** A bed deeper than about 10 m at the default spacing keeps churning, and one of a single
   size (`adaptiveRatio` 1) deeper than about 8 m. *Set `adaptiveRatio` to 10, which settles a bed 20 m deep, or use a
   coarser spacing.*

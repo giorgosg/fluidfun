@@ -39,11 +39,12 @@
 // so a substep overshoots, and rings, once its gains are too large: with m the pressure's gain, g the stress's, G its
 // spring and D its damper, a small error stays bounded while 3 m + g ( G + 2 D ) < 4. On a lattice of sand at the default
 // stiffness m is 0.46 at rest density and 1.9 more for each part of density over it, and more by 0.63 times the sine of the
-// friction angle for the stress it already holds; g is 0.8 times density over rest (box2d-fluids findings 149). Both go with the step scale and m with stiffness. Four fifths of that is taken.
-static inline float MostDamping( float density, float step, float sine, float pressureStiffness, float shearStiffness )
+// friction angle for the stress it already holds; a pull between the grains, which damp sand has, adds 2.3 of its cohesion to m;
+// g is 0.8 times density over rest (box2d-fluids findings 149 and 156). Both go with the step scale and m with stiffness. Four fifths of that is taken.
+static inline float MostDamping( float density, float step, float sine, float cohesion, float pressureStiffness, float shearStiffness )
 {
 	float squeeze = density > 1.0f ? density : 1.0f;
-	float m = ( 0.46f + 1.9f * ( squeeze - 1.0f ) ) * ( 1.0f + 0.63f * sine ) * ( pressureStiffness / 0.035f ), g = 0.8f * squeeze;
+	float m = ( ( 0.46f + 1.9f * ( squeeze - 1.0f ) ) * ( pressureStiffness / 0.035f ) + 2.3f * cohesion ) * ( 1.0f + 0.63f * sine ), g = 0.8f * squeeze;
 	float most = 0.8f * 0.5f * ( ( 4.0f / step - 3.0f * m ) / g - shearStiffness );
 	return most > 0.0f ? most : 0.0f;
 }
@@ -197,7 +198,7 @@ void b2fShearStressTask( int start, int end, int worker, void* context )
 			f->shear[i] = ( b2Vec2 ){ xx, xy };
 
 			// This substep's stress is that and a damper's, which rests the spring, still within the limit
-			float damping = b2MinFloat( stiffness * damp, MostDamping( f->rho[i] * invRest, step, f->grainSine[f->liquid[i]], def->tuning.stiffness, stiffness ) );
+			float damping = b2MinFloat( stiffness * damp, MostDamping( f->rho[i] * invRest, step, f->grainSine[f->liquid[i]], def->cohesion, def->tuning.stiffness, stiffness ) );
 			xx -= damping * stretch, xy -= damping * shear;
 			size2 = xx * xx + xy * xy;
 			cut = size2 > limit * limit ? limit / sqrtf( size2 ) : 1.0f;

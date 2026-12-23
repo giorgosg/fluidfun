@@ -105,7 +105,8 @@ typedef struct b2LiquidTuning
 	/// merge partners are found out to just past this distance, so a spawn's even lattice can coarsen.
 	float spawnSpacing;
 	/// How fast shear stress builds up in a liquid with a friction angle, in the units of stiffness for a whole strain.
-	/// Too low, a pile sags before it holds; too high, it shakes. The default is 0.3.
+	/// Too low, a pile sags before it holds; too high, it shakes. The default is 0.3. With 8 substeps at 60 Hz it can be 1,
+	/// which takes about half the spring out of sand that something lands on.
 	float shearStiffness;
 } b2LiquidTuning;
 
@@ -140,8 +141,11 @@ typedef struct b2LiquidDef
 	float friction;
 	/// The angle of internal friction, in radians, which makes the liquid sand: it holds a slope up to about this steep and
 	/// carries bodies heavier than itself, and flows once pushed past that. Zero, the default, is a liquid. Dry sand is
-	/// about 0.6 (35 degrees). Sand has no pull between its particles, so cohesion and adhesion should be zero, as
-	/// b2MakeSandDef has them. With a friction angle, friction is Coulomb's coefficient against shapes: the
+	/// about 0.6 (35 degrees). Dry sand has no pull between its particles, so b2MakeSandDef has cohesion and adhesion at
+	/// zero. With cohesion it is damp sand: the pull presses the grains together, and friction then holds them with no
+	/// weight on them, so it stands as a wall and breaks in lumps. 0.1 suits the default particleSpacing. The strength goes
+	/// with the spacing squared, so finer sand is weaker. From about 0.15 it can keep shaking at 4 substeps.
+	/// With a friction angle, friction is Coulomb's coefficient against shapes: the
 	/// sand slides along a shape once pushed sideways harder than friction times what presses it on.
 	float frictionAngle;
 	/// Scale on the world's gravity for this liquid. Zero makes it weightless.
@@ -270,7 +274,8 @@ B2_API b2LiquidDef b2MakeSlimeDef( void );
 B2_API b2LiquidDef b2MakeJellyDef( void );
 /// Gives way when pushed and keeps its new shape
 B2_API b2LiquidDef b2MakeDoughDef( void );
-/// Dry sand: it piles up, carries bodies heavier than itself and flows when tipped. See b2LiquidDef::frictionAngle.
+/// Dry sand: it piles up, carries bodies heavier than itself and flows when tipped. Set cohesion to 0.1 for damp sand. See
+/// b2LiquidDef::frictionAngle.
 B2_API b2LiquidDef b2MakeSandDef( void );
 
 /**@}*/

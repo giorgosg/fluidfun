@@ -134,7 +134,7 @@ public:
 		changed |= ImGui::SliderFloat( "Exchange rate /s", &m_def->liquid.tuning.adaptiveRate, 0.5f, 60.0f, "%.1f", ImGuiSliderFlags_Logarithmic );
 		changed |= ImGui::SliderFloat( "Contact pressure", &m_def->liquid.tuning.buoyancyAssist, 0.0f, 2.0f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Friction", &m_def->liquid.friction, 0.0f, 0.95f, "%.2f" );
-		if ( m_scene->type == lab_sand || m_scene->type == lab_heap || m_scene->type == lab_beach )
+		if ( m_scene->type == lab_sand || m_scene->type == lab_heap || m_scene->type == lab_beach || m_scene->type == lab_damp )
 		{
 			changed |= ImGui::SliderFloat( "Shear stiffness", &m_def->liquid.tuning.shearStiffness, 0.0f, 1.0f, "%.2f" );
 		}
@@ -225,6 +225,7 @@ static int sampleBlade = RegisterSample( "Fluid", "Spinning Blade", SampleFluid:
 static int sampleSand = RegisterSample( "Fluid", "Sand Pit", SampleFluid::Create<lab_sand> );
 static int sampleHeap = RegisterSample( "Fluid", "Sand Mountain", SampleFluid::Create<lab_heap> );
 static int sampleFold = RegisterSample( "Fluid", "Folding Honey", SampleFluid::Create<lab_fold> );
+static int sampleDamp = RegisterSample( "Fluid", "Damp Sand", SampleFluid::Create<lab_damp> );
 static int sampleBeach = RegisterSample( "Fluid", "Sand And Water", SampleFluid::Create<lab_beach> );
 static int sampleTanks = RegisterSample( "Fluid Tests", "Far Tanks", SampleFluid::Create<lab_tanks> );
 
