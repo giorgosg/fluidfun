@@ -403,6 +403,19 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.controlMax = 8.0f;
 			break;
 
+		case lab_damp:
+			s.name = "Damp Sand";
+			s.viewCenter = (b2Vec2){ 0.0f, 2.2f };
+			s.viewHalfWidth = 7.5f;
+			s.color[0] = 175.0f;
+			s.color[1] = 130.0f;
+			s.color[2] = 70.0f;
+			s.controlLabel = "Dampness (cohesion)";
+			s.control = 0.1f;
+			s.controlMin = 0.0f;
+			s.controlMax = 0.15f;
+			break;
+
 		case lab_heap:
 			s.name = "Sand Mountain";
 			s.viewCenter = (b2Vec2){ 0.0f, 1.25f * LAB_HEAP_HEIGHT };
@@ -489,6 +502,14 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 		case lab_sand:
 		case lab_beach:
 			def->liquid = b2MakeSandDef();
+			break;
+
+		case lab_damp:
+			// The water between damp grains pulls them together, and what they press on each other with then holds a shear
+			// stress with no weight on it. The pull packs them, so they spawn tighter than dry sand.
+			def->liquid = b2MakeSandDef();
+			def->liquid.cohesion = 0.1f;
+			def->liquid.tuning.spawnSpacing = 1.05f;
 			break;
 
 		case lab_fold:
@@ -1303,6 +1324,53 @@ static b2FluidId CreateHeap( b2WorldId worldId, LabScene* scene, const LabDef* d
 	return fluid;
 }
 
+// Damp sand. On the left a castle: two towers on a block with a tunnel through it, which a heavy ball is thrown at after a
+// while. On the right a press stamps a bed in three places in turn, and the dents stay. The slider is the pull between
+// the grains: at 0 the sand is dry.
+#define LAB_DAMP_THROW 10.0f
+
+static b2Vec2 DampPress( float t )
+{
+	// 5 s a stamp: across, down, a rest there, and up
+	int stamp = (int)( t / 5.0f );
+	float s = t - 5.0f * stamp, x[4] = { 2.3f, 3.8f, 5.3f, 6.1f };
+	float at = x[b2MinInt( stamp, 3 )], from = stamp > 0 ? x[b2MinInt( stamp - 1, 3 )] : at;
+	float across = b2ClampFloat( s, 0.0f, 1.0f ), depth = stamp > 2 ? 0.0f : b2ClampFloat( s - 1.5f, 0.0f, 1.0f ) - b2ClampFloat( s - 3.0f, 0.0f, 1.0f );
+	return (b2Vec2){ from + ( at - from ) * across, 2.1f - 1.15f * depth };
+}
+
+static b2FluidId CreateDamp( b2WorldId worldId, LabScene* scene, const LabDef* def )
+{
+	b2BodyId ground = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -0.25f, 7.25f, 0.25f, 0.0f, 0.0f );
+	AddBox( ground, -7.0f, 2.5f, 0.25f, 2.5f, 0.0f, 0.0f );
+	AddBox( ground, 7.0f, 2.5f, 0.25f, 2.5f, 0.0f, 0.0f );
+	AddBox( ground, 1.0f, 0.5f, 0.15f, 0.5f, 0.0f, 0.0f );
+
+	b2Vec2 at = DampPress( 0.0f );
+	scene->driven = AddBody( scene, worldId, b2_kinematicBody, at.x, at.y );
+	AddBox( scene->driven, 0.0f, 0.0f, 0.4f, 0.4f, 0.0f, 0.0f );
+
+	// Held up until it is thrown. The last body, as LabStepScene takes it.
+	b2BodyId ball = AddBody( scene, worldId, b2_dynamicBody, -6.2f, 2.1f );
+	b2Circle circle = { { 0.0f, 0.0f }, 0.35f };
+	b2ShapeDef shape = b2DefaultShapeDef();
+	shape.density = 3.0f * def->liquid.density;
+	b2CreateCircleShape( ball, &shape, &circle );
+	b2Body_SetGravityScale( ball, 0.0f );
+
+	b2FluidId fluid = CreateFluid( worldId, scene, def );
+	float s = 0.5f * def->fluid.particleSpacing;
+	b2LiquidId sand = scene->liquids[0];
+	b2Liquid_SpawnBox( sand, (b2Pos){ -5.0f, s }, (b2Pos){ -2.85f, 0.6f - s }, b2Vec2_zero );
+	b2Liquid_SpawnBox( sand, (b2Pos){ -2.35f, s }, (b2Pos){ -0.2f, 0.6f - s }, b2Vec2_zero );
+	b2Liquid_SpawnBox( sand, (b2Pos){ -5.0f, 0.6f + s }, (b2Pos){ -0.2f, 1.4f - s }, b2Vec2_zero );
+	b2Liquid_SpawnBox( sand, (b2Pos){ -4.5f, 1.4f + s }, (b2Pos){ -3.5f, 2.1f }, b2Vec2_zero );
+	b2Liquid_SpawnBox( sand, (b2Pos){ -1.7f, 1.4f + s }, (b2Pos){ -0.7f, 2.1f }, b2Vec2_zero );
+	b2Liquid_SpawnBox( sand, (b2Pos){ 1.15f + s, s }, (b2Pos){ 6.75f - s, 1.1f }, b2Vec2_zero );
+	return fluid;
+}
+
 // A beach: a slope of sand with water let go against it from the other side, and a crate that floats and one that sinks
 static b2FluidId CreateBeach( b2WorldId worldId, LabScene* scene, const LabDef* def )
 {
@@ -1591,6 +1659,9 @@ b2FluidId LabCreateScene( b2WorldId worldId, LabScene* scene, const LabDef* def 
 		case lab_fold:
 			fluid = CreateFold( worldId, scene, def );
 			break;
+		case lab_damp:
+			fluid = CreateDamp( worldId, scene, def );
+			break;
 		case lab_sand:
 			fluid = CreateSand( worldId, scene, def );
 			break;
@@ -1684,6 +1755,25 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 			tap.velocity = (b2Vec2){ 0.0f, -scene->control };
 			b2Emitter_SetDef( scene->emitter, &tap );
 			scene->drained += b2Fluid_Remove( fluid, b2_nullLiquidId, b2MakeShapeRegion( scene->drain ), FLT_MAX ).area;
+		}
+		break;
+
+		case lab_damp:
+		{
+			b2LiquidDef sand = b2Liquid_GetDef( scene->liquids[0] );
+			if ( sand.cohesion != scene->control )
+			{
+				sand.cohesion = scene->control;
+				b2Liquid_SetDef( scene->liquids[0], &sand );
+			}
+			b2Vec2 from = DampPress( t ), to = DampPress( scene->time );
+			b2Body_SetLinearVelocity( scene->driven, b2MulSV( 1.0f / timeStep, b2Sub( to, from ) ) );
+			if ( t < LAB_DAMP_THROW && scene->time >= LAB_DAMP_THROW )
+			{
+				b2BodyId ball = scene->bodies[scene->bodyCount - 1];
+				b2Body_SetGravityScale( ball, 1.0f );
+				b2Body_SetLinearVelocity( ball, (b2Vec2){ 9.0f, 0.0f } );
+			}
 		}
 		break;
 

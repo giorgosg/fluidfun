@@ -39,6 +39,7 @@ typedef enum LabSceneType
 	lab_sand,
 	lab_beach,
 	lab_fold,
+	lab_damp,
 	lab_heap,
 	lab_tanks,
 	lab_sceneCount
