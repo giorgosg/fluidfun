@@ -566,6 +566,9 @@ void b2RecW_LIQUIDDEF( b2RecBuffer* buf, b2LiquidDef v )
 	b2RecW_F32( buf, v.adhesion );
 	b2RecW_F32( buf, v.friction );
 	b2RecW_F32( buf, v.frictionAngle );
+	b2RecW_F32( buf, v.porosity );
+	b2RecW_F32( buf, v.soakedFrictionAngle );
+	b2RecW_F32( buf, v.wetness );
 	b2RecW_F32( buf, v.gravityScale );
 	b2RecW_F32( buf, v.springStiffness );
 	b2RecW_F32( buf, v.plasticity );
@@ -623,6 +626,7 @@ void b2RecW_PARTICLES( b2RecBuffer* buf, b2RecParticles v )
 {
 	b2RecW_I32( buf, v.count );
 	b2RecW_BOOL( buf, v.shearStresses != NULL );
+	b2RecW_BOOL( buf, v.wetness != NULL );
 	for ( int i = 0; i < v.count; ++i )
 	{
 		b2RecW_POSITION( buf, v.positions[i] );
@@ -634,6 +638,10 @@ void b2RecW_PARTICLES( b2RecBuffer* buf, b2RecParticles v )
 		{
 			b2RecW_F32( buf, v.shearStresses[i].x );
 			b2RecW_F32( buf, v.shearStresses[i].y );
+		}
+		if ( v.wetness != NULL )
+		{
+			b2RecW_F32( buf, v.wetness[i] );
 		}
 	}
 }

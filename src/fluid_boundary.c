@@ -1549,10 +1549,10 @@ static void CollideTask( int start, int end, int worker, void* context )
 			// under that the caller reads.
 			const b2fLiquid* liquid = f->liquids + f->liquid[i];
 			const b2LiquidDef* def = &liquid->def;
-			float ratio = f->size[i] / fineSize, m = liquid->mass * ratio * ratio, margin = 0.5f * b2fLatticeSize( f->size[i] );
+			float ratio = f->size[i] / fineSize, density = b2fDensity( f, i ), m = liquid->mass * ratio * ratio * ( density / def->density ), margin = 0.5f * b2fLatticeSize( f->size[i] );
 			float inset = BoundsInset( f, margin );
 			float friction = def->friction, added = def->tuning.addedMass;
-			float buoyantDensity = def->tuning.buoyancyAssist * def->density * def->gravityScale;
+			float buoyantDensity = def->tuning.buoyancyAssist * density * def->gravityScale;
 
 			const b2fContact* contacts = f->contacts + B2F_CONTACTS_PER_PARTICLE * i;
 			for ( int c = 0; c < f->contactCount[i]; ++c )

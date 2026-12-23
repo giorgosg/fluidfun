@@ -416,6 +416,19 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.controlMax = 0.15f;
 			break;
 
+		case lab_soak:
+			s.name = "Soaking Sand";
+			s.viewCenter = (b2Vec2){ 0.0f, 1.5f };
+			s.viewHalfWidth = 5.2f;
+			s.color[0] = 235.0f;
+			s.color[1] = 200.0f;
+			s.color[2] = 130.0f;
+			s.controlLabel = "First water, m^2";
+			s.control = 0.3f;
+			s.controlMin = 0.0f;
+			s.controlMax = 0.8f;
+			break;
+
 		case lab_heap:
 			s.name = "Sand Mountain";
 			s.viewCenter = (b2Vec2){ 0.0f, 1.25f * LAB_HEAP_HEIGHT };
@@ -510,6 +523,14 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 			def->liquid = b2MakeSandDef();
 			def->liquid.cohesion = 0.1f;
 			def->liquid.tuning.spawnSpacing = 1.05f;
+			break;
+
+		case lab_soak:
+			// Dry at first, and damp sand's pull once it has taken water in
+			def->liquid = b2MakeSandDef();
+			def->liquid.porosity = 0.4f;
+			def->liquid.cohesion = 0.1f;
+			def->fluid.particleSpacing = 0.06f;
 			break;
 
 		case lab_fold:
@@ -1371,6 +1392,48 @@ static b2FluidId CreateDamp( b2WorldId worldId, LabScene* scene, const LabDef* d
 	return fluid;
 }
 
+// Dry sand that takes water in. Two moulds hold the same dry sand, and a tap over the right one wets it. Then the moulds
+// drop into the floor: the dry sand runs out into a heap and the damp sand stands. After a while the tap opens again and
+// soaks it, and it slumps. The water runs on to the heap and wets that from its foot.
+#define LAB_SOAK_FIRST 1.0f
+#define LAB_SOAK_OPEN 8.0f
+#define LAB_SOAK_AGAIN 13.0f
+
+static b2FluidId CreateSoak( b2WorldId worldId, LabScene* scene, const LabDef* def )
+{
+	b2BodyId ground = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -1.0f, 5.0f, 1.0f, 0.0f, 0.0f );
+	AddBox( ground, -4.75f, 0.75f, 0.25f, 0.75f, 0.0f, 0.0f );
+	AddBox( ground, 4.75f, 0.75f, 0.25f, 0.75f, 0.0f, 0.0f );
+
+	scene->driven = AddBody( scene, worldId, b2_kinematicBody, 0.0f, 0.0f );
+	float x[2] = { -2.0f, 2.0f };
+	for ( int i = 0; i < 2; ++i )
+	{
+		AddBox( scene->driven, x[i] - 0.7f, 0.85f, 0.05f, 0.85f, 0.0f, 0.0f );
+		AddBox( scene->driven, x[i] + 0.7f, 0.85f, 0.05f, 0.85f, 0.0f, 0.0f );
+	}
+
+	b2FluidId fluid = CreateFluid( worldId, scene, def );
+	b2LiquidDef water = b2DefaultLiquidDef();
+	scene->liquids[1] = b2CreateLiquid( fluid, &water );
+	b2Liquid_SetSoaking( scene->liquids[0], scene->liquids[1], 1.0f );
+	float s = 0.5f * def->fluid.particleSpacing;
+	for ( int i = 0; i < 2; ++i )
+	{
+		b2Liquid_SpawnBox( scene->liquids[0], (b2Pos){ x[i] - 0.65f + s, s }, (b2Pos){ x[i] + 0.65f - s, 1.35f }, b2Vec2_zero );
+	}
+
+	b2EmitterDef tap = b2DefaultEmitterDef();
+	tap.bodyId = ground;
+	tap.point1 = (b2Pos){ 1.85f, 2.6f };
+	tap.point2 = (b2Pos){ 2.15f, 2.6f };
+	tap.velocity = (b2Vec2){ 0.0f, -1.0f };
+	tap.area = 0.0f;
+	scene->emitter = b2CreateEmitter( scene->liquids[1], &tap );
+	return fluid;
+}
+
 // A beach: a slope of sand with water let go against it from the other side, and a crate that floats and one that sinks
 static b2FluidId CreateBeach( b2WorldId worldId, LabScene* scene, const LabDef* def )
 {
@@ -1662,6 +1725,9 @@ b2FluidId LabCreateScene( b2WorldId worldId, LabScene* scene, const LabDef* def 
 		case lab_damp:
 			fluid = CreateDamp( worldId, scene, def );
 			break;
+		case lab_soak:
+			fluid = CreateSoak( worldId, scene, def );
+			break;
 		case lab_sand:
 			fluid = CreateSand( worldId, scene, def );
 			break;
@@ -1774,6 +1840,21 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 				b2Body_SetGravityScale( ball, 1.0f );
 				b2Body_SetLinearVelocity( ball, (b2Vec2){ 9.0f, 0.0f } );
 			}
+		}
+		break;
+
+		case lab_soak:
+		{
+			b2EmitterDef tap = b2Emitter_GetDef( scene->emitter );
+			bool first = t < LAB_SOAK_FIRST && scene->time >= LAB_SOAK_FIRST, again = t < LAB_SOAK_AGAIN && scene->time >= LAB_SOAK_AGAIN;
+			if ( first || again )
+			{
+				tap.area = first ? scene->control : 2.5f;
+				b2Emitter_SetDef( scene->emitter, &tap );
+			}
+			// Down into the floor in a second
+			bool opening = LAB_SOAK_OPEN <= t && t < LAB_SOAK_OPEN + 1.0f;
+			b2Body_SetLinearVelocity( scene->driven, (b2Vec2){ 0.0f, opening ? -1.8f : 0.0f } );
 		}
 		break;
 

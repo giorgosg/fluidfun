@@ -8,7 +8,7 @@
 #include <initializer_list>
 
 // Draws every particle. Liquid 0 is blue, then amber and red. Speed lightens each toward white, and liquid 0 coarser
-// than the finest size is drawn greener. With showAsleep, sleeping particles are drawn dark.
+// than the finest size is drawn greener. Sand that takes liquid in is drawn darker the wetter it is. With showAsleep, sleeping particles are drawn dark.
 static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, float pointSize, const float* color, bool sand, bool showAsleep )
 {
 	b2FluidParticles particles = b2Fluid_GetParticles( fluid );
@@ -24,6 +24,14 @@ static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, 
 		uint32_t red = (uint32_t)( tint[0] + ( 255.0f - tint[0] ) * speed );
 		uint32_t green = (uint32_t)( tint[1] + ( 255.0f - tint[1] ) * speed );
 		uint32_t blue = (uint32_t)( tint[2] + ( 255.0f - tint[2] ) * speed );
+		if ( liquid == 0 && sand && particles.wetness != nullptr )
+		{
+			// Dark once damp, and on to darkest when soaked
+			float wet = particles.wetness[i], dark = 1.0f - 0.45f * b2MinFloat( wet / 0.4f, 1.0f ) - 0.3f * b2MaxFloat( ( wet - 0.4f ) / 0.6f, 0.0f );
+			red = (uint32_t)( dark * (float)red );
+			green = (uint32_t)( dark * (float)green );
+			blue = (uint32_t)( dark * (float)blue );
+		}
 		// Coarse particles show greener, which sand would not look like itself in
 		if ( scale > 1.05f && liquid == 0 && sand == false )
 		{
@@ -134,8 +142,18 @@ public:
 		changed |= ImGui::SliderFloat( "Exchange rate /s", &m_def->liquid.tuning.adaptiveRate, 0.5f, 60.0f, "%.1f", ImGuiSliderFlags_Logarithmic );
 		changed |= ImGui::SliderFloat( "Contact pressure", &m_def->liquid.tuning.buoyancyAssist, 0.0f, 2.0f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Friction", &m_def->liquid.friction, 0.0f, 0.95f, "%.2f" );
-		if ( m_scene->type == lab_sand || m_scene->type == lab_heap || m_scene->type == lab_beach || m_scene->type == lab_damp )
+		if ( m_scene->type == lab_sand || m_scene->type == lab_heap || m_scene->type == lab_beach || m_scene->type == lab_damp || m_scene->type == lab_soak )
 		{
+			if ( m_scene->type == lab_soak )
+			{
+				changed |= ImGui::SliderFloat( "Porosity", &m_def->liquid.porosity, 0.0f, 0.6f, "%.2f" );
+				changed |= ImGui::SliderAngle( "Soaked angle", &m_def->liquid.soakedFrictionAngle, 0.0f, 45.0f, "%.0f deg" );
+				float speed = b2Liquid_GetSoaking( m_scene->liquids[0], m_scene->liquids[1] );
+				if ( ImGui::SliderFloat( "Soak speed", &speed, 0.0f, 3.0f, "%.2f" ) )
+				{
+					b2Liquid_SetSoaking( m_scene->liquids[0], m_scene->liquids[1], speed );
+				}
+			}
 			changed |= ImGui::SliderFloat( "Shear stiffness", &m_def->liquid.tuning.shearStiffness, 0.0f, 1.0f, "%.2f" );
 		}
 		changed |= ImGui::SliderFloat( "Added mass", &m_def->liquid.tuning.addedMass, 0.0f, 1.0f, "%.2f" );
@@ -226,6 +244,7 @@ static int sampleSand = RegisterSample( "Fluid", "Sand Pit", SampleFluid::Create
 static int sampleHeap = RegisterSample( "Fluid", "Sand Mountain", SampleFluid::Create<lab_heap> );
 static int sampleFold = RegisterSample( "Fluid", "Folding Honey", SampleFluid::Create<lab_fold> );
 static int sampleDamp = RegisterSample( "Fluid", "Damp Sand", SampleFluid::Create<lab_damp> );
+static int sampleSoak = RegisterSample( "Fluid", "Soaking Sand", SampleFluid::Create<lab_soak> );
 static int sampleBeach = RegisterSample( "Fluid", "Sand And Water", SampleFluid::Create<lab_beach> );
 static int sampleTanks = RegisterSample( "Fluid Tests", "Far Tanks", SampleFluid::Create<lab_tanks> );
 

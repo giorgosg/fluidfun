@@ -192,13 +192,13 @@ void b2fShearStressTask( int start, int end, int worker, void* context )
 			// As the pairs push: below rest density the pressure takes from the near push, down to none
 			excess = excess > 0.0f ? excess : def->tuning.tensilePressure * excess;
 			float pressure = b2MaxFloat( def->tuning.stiffness * excess + B2F_NEAR_SHARE * def->tuning.nearStiffness * f->rhoNear[i], 0.0f );
-			float limit = f->grainSine[f->liquid[i]] * pressure, size2 = xx * xx + xy * xy;
+			float sine = b2fGrainSine( f, i ), limit = sine * pressure, size2 = xx * xx + xy * xy;
 			float cut = size2 > limit * limit ? limit / sqrtf( size2 ) : 1.0f;
 			xx *= cut, xy *= cut;
 			f->shear[i] = ( b2Vec2 ){ xx, xy };
 
 			// This substep's stress is that and a damper's, which rests the spring, still within the limit
-			float damping = b2MinFloat( stiffness * damp, MostDamping( f->rho[i] * invRest, step, f->grainSine[f->liquid[i]], def->cohesion, def->tuning.stiffness, stiffness ) );
+			float damping = b2MinFloat( stiffness * damp, MostDamping( f->rho[i] * invRest, step, sine, def->cohesion * b2fBond( f, i ), def->tuning.stiffness, stiffness ) );
 			xx -= damping * stretch, xy -= damping * shear;
 			size2 = xx * xx + xy * xy;
 			cut = size2 > limit * limit ? limit / sqrtf( size2 ) : 1.0f;

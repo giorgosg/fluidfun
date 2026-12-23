@@ -29,6 +29,7 @@ B2_REC_FLUID_OP( 0x10, CreateLiquid, RET_LIQUIDID, ARG( FLUIDID, fluid ) ARG( LI
 B2_REC_FLUID_OP( 0x11, DestroyLiquid, RET_NONE, ARG( LIQUIDID, liquid ) )
 B2_REC_FLUID_OP( 0x12, LiquidSetDef, RET_NONE, ARG( LIQUIDID, liquid ) ARG( LIQUIDDEF, def ) )
 B2_REC_FLUID_OP( 0x13, LiquidSetCohesionBetween, RET_NONE, ARG( LIQUIDID, liquidA ) ARG( LIQUIDID, liquidB ) ARG( F32, cohesion ) )
+B2_REC_FLUID_OP( 0x14, LiquidSetSoaking, RET_NONE, ARG( LIQUIDID, sand ) ARG( LIQUIDID, liquid ) ARG( F32, speed ) )
 
 B2_REC_FLUID_OP( 0x20, LiquidSpawnBox, RET_I32,
 				 ARG( LIQUIDID, liquid ) ARG( POSITION, lowerBound ) ARG( POSITION, upperBound ) ARG( VEC2, velocity ) )

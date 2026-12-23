@@ -128,6 +128,8 @@ b2LiquidDef b2MakeSandDef( void )
 	// ones stood a fifth looser than fine ones
 	def.tuning.tensilePressure = 1.0f;
 	def.frictionAngle = 35.0f * B2_PI / 180.0f;
+	// Soaked sand at 35 degrees held arches over the water under it: 15 leaves a quarter of that water and still a mound
+	def.soakedFrictionAngle = 15.0f * B2_PI / 180.0f;
 	def.friction = 0.6f;
 	// Coarse grains are the stiffer, so they hold a bed 10 m deep still, where fine ones alone churn, but they also bridge
 	// holes: at water's ratio of 10 a bed 4 m deep stopped over a hole half a metre wide, and at 5 it runs out
@@ -171,6 +173,9 @@ static bool IsValidLiquidDef( const b2LiquidDef* def )
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->adhesion ) && def->adhesion >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->friction ) && 0.0f <= def->friction && def->friction <= 1.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->frictionAngle ) && 0.0f <= def->frictionAngle && def->frictionAngle < 0.5f * B2_PI, false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->porosity ) && 0.0f <= def->porosity && def->porosity <= 1.0f, false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->soakedFrictionAngle ) && 0.0f <= def->soakedFrictionAngle && def->soakedFrictionAngle < 0.5f * B2_PI, false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->wetness ) && 0.0f <= def->wetness && def->wetness <= 1.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->gravityScale ), false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->springStiffness ) && def->springStiffness >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->plasticity ) && def->plasticity >= 0.0f, false );
@@ -312,6 +317,8 @@ void b2fUpdateLiquids( b2fFluid* f )
 	f->springy = false;
 	f->springLiquids = 0;
 	f->grainLiquids = 0;
+	f->porousLiquids = 0;
+	f->soakingLiquids = 0;
 	bool fastSpeed = false;
 	for ( int a = 0; a < f->liquidCount; ++a )
 	{
@@ -327,6 +334,21 @@ void b2fUpdateLiquids( b2fFluid* f )
 			f->springLiquids |= liquid->def.springStiffness > 0.0f ? 1u << a : 0u;
 			f->grainLiquids |= liquid->def.frictionAngle > 0.0f ? 1u << a : 0u;
 			f->grainSine[a] = b2ComputeCosSin( liquid->def.frictionAngle ).sine;
+			f->soakedSine[a] = b2ComputeCosSin( liquid->def.soakedFrictionAngle ).sine;
+			f->porousLiquids |= liquid->def.frictionAngle > 0.0f && liquid->def.porosity > 0.0f ? 1u << a : 0u;
+		}
+	}
+
+	for ( int a = 0; a < f->liquidCount; ++a )
+	{
+		f->passSpeed[a] = 0.0f;
+		for ( int b = 0; b < f->liquidCount && ( f->porousLiquids >> a & 1u ) != 0; ++b )
+		{
+			if ( f->liquids[b].alive && ( f->grainLiquids >> b & 1u ) == 0 && f->soakSpeed[a][b] > 0.0f )
+			{
+				f->soakingLiquids |= 1u << b;
+				f->passSpeed[a] = b2MaxFloat( f->passSpeed[a], f->soakSpeed[a][b] );
+			}
 		}
 	}
 
@@ -925,7 +947,7 @@ static b2FluidAmount MarkInside( b2fFluid* f, int liquid, const b2fOutline* outl
 			continue;
 		}
 
-		double a = b2fRestArea( f->size[i] );
+		double a = b2fAreaLeft( f, i );
 		if ( (float)( area + a ) > maxArea )
 		{
 			break;
@@ -938,7 +960,7 @@ static b2FluidAmount MarkInside( b2fFluid* f, int liquid, const b2fOutline* outl
 		upper.y = count == 0 || p.y > upper.y ? p.y : upper.y;
 		count += 1;
 		area += a;
-		mass += a * f->liquids[f->liquid[i]].def.density;
+		mass += a * b2fDensity( f, i );
 	}
 	if ( count > 0 )
 	{
@@ -1038,6 +1060,8 @@ b2LiquidId b2CreateLiquid( b2FluidId fluidId, const b2LiquidDef* def )
 	{
 		f->cohesionBetween[index][other] = 0.0f;
 		f->cohesionBetween[other][index] = 0.0f;
+		f->soakSpeed[index][other] = 0.0f;
+		f->soakSpeed[other][index] = 0.0f;
 	}
 	b2fUpdateLiquids( f );
 	b2fWakeAll( f );
@@ -1186,6 +1210,30 @@ float b2Liquid_GetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB )
 	return a == b ? f->liquids[a].def.cohesion : f->cohesionBetween[a][b];
 }
 
+void b2Liquid_SetSoaking( b2LiquidId sandId, b2LiquidId liquidId, float speed )
+{
+	b2fFluid *f, *other;
+	int a = b2fGetLiquid( sandId, &f ), b = b2fGetLiquid( liquidId, &other );
+	B2_ASSERT( f == other );
+	B2_CHECK_INPUT( b2IsValidFloat( speed ) && speed >= 0.0f );
+	// The same value again wakes nothing, as with b2Liquid_SetCohesionBetween
+	if ( f == other && a != b && f->soakSpeed[a][b] != speed )
+	{
+		f->soakSpeed[a][b] = speed;
+		b2fUpdateLiquids( f );
+		b2fWakeAll( f );
+		B2_REC( f->world, LiquidSetSoaking, sandId, liquidId, speed );
+	}
+}
+
+float b2Liquid_GetSoaking( b2LiquidId sandId, b2LiquidId liquidId )
+{
+	b2fFluid *f, *other;
+	int a = b2fGetLiquid( sandId, &f ), b = b2fGetLiquid( liquidId, &other );
+	B2_ASSERT( f == other );
+	return f == other ? f->soakSpeed[a][b] : 0.0f;
+}
+
 int b2Fluid_GetParticleCount( b2FluidId fluidId )
 {
 	b2fFluid* f = b2fGetFluid( fluidId );
@@ -1208,6 +1256,7 @@ b2FluidParticles b2Fluid_GetParticles( b2FluidId fluidId )
 		.asleep = f->asleep,
 		.springsFormed = f->springFormed,
 		.shearStresses = f->shear,
+		.wetness = f->wetness,
 		.restDensity = f->restDensity,
 	};
 }
@@ -1286,6 +1335,7 @@ void b2FinishFluid( b2fFluid* f )
 		f->profile.sizeChanges = f->sizeChanges;
 		f->profile.measure = f->measureTime;
 	}
+	b2fRemoveSoaked( f );
 
 	// The world's profile: the step timer starts after the prepare and stops before this, and the substeps ran inside
 	// solve and its constraints (or in solve alone while no body is awake), so the prepare and the end of the step go
@@ -1392,6 +1442,7 @@ void b2FluidSubStep( b2SubStepContext* context, int subStepIndex, float h, b2fFl
 	// The size pass's first half, on the workers, once the last substep has moved the particles
 	if ( f->stepSubSteps == f->stepSubStepCount )
 	{
+		b2fSoak( f, context );
 		b2fSizeTargets( f, context );
 	}
 	float time = b2GetMilliseconds( start );

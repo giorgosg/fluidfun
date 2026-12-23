@@ -106,6 +106,7 @@ def.velocitiesY = p.velocitiesY;
 def.sizes = p.sizes;
 // For sand
 def.shearStresses = p.shearStresses;
+def.wetness = p.wetness;
 // For jelly, dough and other elastic liquids
 def.ids = p.ids;
 def.springsFormed = p.springsFormed;

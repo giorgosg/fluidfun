@@ -699,6 +699,9 @@ b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr )
 	def.adhesion = b2RecR_F32( rdr );
 	def.friction = b2RecR_F32( rdr );
 	def.frictionAngle = b2RecR_F32( rdr );
+	def.porosity = b2RecR_F32( rdr );
+	def.soakedFrictionAngle = b2RecR_F32( rdr );
+	def.wetness = b2RecR_F32( rdr );
 	def.gravityScale = b2RecR_F32( rdr );
 	def.springStiffness = b2RecR_F32( rdr );
 	def.plasticity = b2RecR_F32( rdr );
@@ -783,7 +786,8 @@ b2RecParticles b2RecR_PARTICLES( b2RecReader* rdr )
 	b2RecParticles v = { 0 };
 	int count = b2RecR_I32( rdr );
 	bool stressed = b2RecR_BOOL( rdr );
-	int floats = stressed ? 5 : 3;
+	bool wetted = b2RecR_BOOL( rdr );
+	int floats = 3 + ( stressed ? 2 : 0 ) + ( wetted ? 1 : 0 );
 	int64_t bytes = (int64_t)count * (int64_t)( sizeof( b2Pos ) + (size_t)floats * sizeof( float ) + 1 ) + 4;
 	if ( rdr->ok == false || count < 0 || bytes != rdr->size - rdr->cursor )
 	{
@@ -798,6 +802,7 @@ b2RecParticles b2RecR_PARTICLES( b2RecReader* rdr )
 	}
 	float *vx = rdr->particleFloats, *vy = vx + count, *sizes = vy + count;
 	b2Vec2* stresses = stressed ? (b2Vec2*)( sizes + count ) : NULL;
+	float* wetness = wetted ? rdr->particleFloats + ( floats - 1 ) * count : NULL;
 	for ( int i = 0; i < count; ++i )
 	{
 		rdr->particlePositions[i] = b2RecR_POSITION( rdr );
@@ -810,8 +815,12 @@ b2RecParticles b2RecR_PARTICLES( b2RecReader* rdr )
 			stresses[i].x = b2RecR_F32( rdr );
 			stresses[i].y = b2RecR_F32( rdr );
 		}
+		if ( wetted )
+		{
+			wetness[i] = b2RecR_F32( rdr );
+		}
 	}
-	return ( b2RecParticles ){ count, rdr->particlePositions, vx, vy, sizes, rdr->particleFormed, stresses };
+	return ( b2RecParticles ){ count, rdr->particlePositions, vx, vy, sizes, rdr->particleFormed, stresses, wetness };
 }
 
 // The springs fill the rest of their record too. One the call would have refused fails the read.
@@ -2365,6 +2374,15 @@ static void b2RecDispatch_LiquidSetCohesionBetween( const b2RecArgs_LiquidSetCoh
 	}
 }
 
+static void b2RecDispatch_LiquidSetSoaking( const b2RecArgs_LiquidSetSoaking* a, b2RecReader* rdr )
+{
+	b2LiquidId idA = b2RecMakeLiquidId( rdr, a->sand ), idB = b2RecMakeLiquidId( rdr, a->liquid );
+	if ( b2RecLiquidOk( rdr, idA ) && b2RecLiquidOk( rdr, idB ) )
+	{
+		b2Liquid_SetSoaking( idA, idB, a->speed );
+	}
+}
+
 static void b2RecDispatch_LiquidSpawnBox( const b2RecArgs_LiquidSpawnBox* a, b2RecReader* rdr )
 {
 	b2LiquidId id = b2RecMakeLiquidId( rdr, a->liquid );
@@ -2415,6 +2433,7 @@ static void b2RecDispatch_LiquidSpawnParticles( const b2RecArgs_LiquidSpawnParti
 		def.sizes = p->sizes;
 		def.springsFormed = p->springsFormed;
 		def.shearStresses = p->shearStresses;
+		def.wetness = p->wetness;
 		b2RecCheckCount( rdr, "spawn", b2Liquid_SpawnParticles( id, &def ) );
 	}
 }

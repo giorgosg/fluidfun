@@ -194,15 +194,19 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		given.sizes = same;
 		given.springCount = 1;
 		b2Liquid_SpawnParticles( s->jelly, &given );
-		// Sand with the stress it held
+		// Sand with the stress and the water it held
 		b2LiquidDef sand = b2MakeSandDef();
+		sand.porosity = 0.4f;
+		float wetness[3] = { 0.0f, 0.4f, 1.0f };
 		b2Vec2 stresses[3] = { { 0.002f, 0.0f }, { 0.0f, -0.003f }, { 0.001f, 0.001f } };
 		b2Pos grains[3] = { { 0.5f, 1.0f }, { 0.58f, 1.0f }, { 0.54f, 1.07f } };
 		b2ParticleSpawnDef heap = b2DefaultParticleSpawnDef();
 		heap.count = 3;
 		heap.positions = grains;
 		heap.shearStresses = stresses;
+		heap.wetness = wetness;
 		s->sand = b2CreateLiquid( s->fluid, &sand );
+		b2Liquid_SetSoaking( s->sand, s->water, 0.5f );
 		b2Liquid_SpawnParticles( s->sand, &heap );
 	}
 	if ( frame == 14 )
@@ -512,10 +516,75 @@ static int NoFluid( void )
 	return 0;
 }
 
+// Water on dry sand goes into it, none lost but for the last thousandth of a particle, and a snapshot taken while it does
+// carries on the same
+static int SoakingContinues( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	b2ShapeDef shapeDef = b2DefaultShapeDef();
+	b2Polygon box = b2MakeOffsetBox( 10.0f, 0.5f, ( b2Vec2 ){ 0.0f, -0.5f }, b2Rot_identity );
+	b2CreatePolygonShape( b2CreateBody( worldId, &bodyDef ), &shapeDef, &box );
+	b2FluidDef fluidDef = b2DefaultFluidDef();
+	b2FluidId fluid = b2CreateFluid( worldId, &fluidDef );
+	b2LiquidDef waterDef = b2DefaultLiquidDef();
+	b2LiquidId liquid = b2CreateLiquid( fluid, &waterDef );
+	b2LiquidDef def = b2MakeSandDef();
+	def.porosity = 0.4f;
+	b2LiquidId sand = b2CreateLiquid( fluid, &def );
+	b2Liquid_SetSoaking( sand, liquid, 1.0f );
+	b2Liquid_SpawnBox( sand, ( b2Pos ){ -0.5f, 0.1f }, ( b2Pos ){ 0.5f, 0.7f }, b2Vec2_zero );
+	int water = b2Liquid_SpawnBox( liquid, ( b2Pos ){ -0.2f, 0.8f }, ( b2Pos ){ 0.2f, 1.0f }, b2Vec2_zero );
+	ENSURE( water > 0 );
+	b2FluidRegion all = b2MakeBoxRegion( ( b2Pos ){ -100.0f, -100.0f }, ( b2Pos ){ 100.0f, 100.0f } );
+	float mass = b2Fluid_Measure( fluid, b2_nullLiquidId, all ).mass;
+	int size = 0;
+	uint8_t* image = NULL;
+	uint64_t hash = 0;
+	for ( int frame = 0; frame < 240; ++frame )
+	{
+		if ( frame == 20 )
+		{
+			size = b2World_GetSnapshot( worldId, NULL, 0 );
+			image = malloc( (size_t)size );
+			ENSURE( b2World_GetSnapshot( worldId, image, size ) == size );
+		}
+		b2World_Step( worldId, DT, SUBSTEPS );
+		hash = frame == 60 ? b2HashWorldStateDeep( b2GetWorldFromId( worldId ) ) : hash;
+	}
+
+	// The sand weighs more by what it took in
+	ENSURE( b2AbsFloat( b2Fluid_Measure( fluid, b2_nullLiquidId, all ).mass - mass ) < 0.001f * mass );
+
+	b2FluidParticles p = b2Fluid_GetParticles( fluid );
+	float spacing = b2Fluid_GetParticleSpacing( fluid ), left = 0.0f, held = 0.0f;
+	for ( int i = 0; i < p.count; ++i )
+	{
+		float area = p.sizes[i] * p.sizes[i] / ( spacing * spacing );
+		bool grain = p.liquids[i] == b2Liquid_GetIndex( sand );
+		held += grain ? 0.4f * area * p.wetness[i] : 0.0f;
+		left += grain ? 0.0f : area * ( 1.0f - p.wetness[i] );
+	}
+	ENSURE( left < 0.5f * (float)water );
+	ENSURE( b2AbsFloat( left + held - (float)water ) < 0.002f * (float)water );
+
+	ENSURE( b2World_RestoreFromSnapshot( worldId, image, size ) );
+	for ( int frame = 20; frame <= 60; ++frame )
+	{
+		b2World_Step( worldId, DT, SUBSTEPS );
+	}
+	ENSURE( b2HashWorldStateDeep( b2GetWorldFromId( worldId ) ) == hash );
+	free( image );
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
 int FluidRecordingTest( void )
 {
 	RUN_SUBTEST( RecordAndSeek );
 	RUN_SUBTEST( SnapshotContinues );
+	RUN_SUBTEST( SoakingContinues );
 	RUN_SUBTEST( NoFluid );
 	return 0;
 }
