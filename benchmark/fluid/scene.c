@@ -160,6 +160,7 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.control = 0.8f;
 			s.controlMin = 0.3f;
 			s.controlMax = 3.0f;
+			s.controlRebuilds = true;
 			break;
 
 		case lab_boat:
@@ -210,6 +211,7 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.control = 0.7f;
 			s.controlMin = 0.005f;
 			s.controlMax = 4.0f;
+			s.controlRebuilds = true;
 			break;
 
 		case lab_drain:
@@ -220,6 +222,7 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.control = 0.8f;
 			s.controlMin = 0.3f;
 			s.controlMax = 3.0f;
+			s.controlRebuilds = true;
 			break;
 
 		case lab_pool:
@@ -230,6 +233,7 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.control = 10.0f;
 			s.controlMin = 5.0f;
 			s.controlMax = 100.0f;
+			s.controlRebuilds = true;
 			break;
 
 		case lab_drop:
@@ -266,6 +270,7 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.control = 0.4f;
 			s.controlMin = 0.2f;
 			s.controlMax = 0.8f;
+			s.controlRebuilds = true;
 			break;
 
 		case lab_lava:
@@ -286,6 +291,7 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.control = 0.8f;
 			s.controlMin = 0.0f;
 			s.controlMax = 4.0f;
+			s.controlRebuilds = true;
 			break;
 
 		case lab_plunge:
@@ -350,6 +356,7 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.control = 40.0f;
 			s.controlMin = 1.0f;
 			s.controlMax = 2000.0f;
+			s.controlRebuilds = true;
 			break;
 
 		case lab_tiles:
@@ -407,6 +414,7 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.control = 0.3f;
 			s.controlMin = 0.0f;
 			s.controlMax = 0.8f;
+			s.controlRebuilds = true;
 			break;
 
 		case lab_vat:
@@ -420,6 +428,7 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.control = 0.36f;
 			s.controlMin = 0.1f;
 			s.controlMax = 0.8f;
+			s.controlRebuilds = true;
 			// From the plate to the hole, and the honey kept in the tank
 			s.tankHeight = 2.0f;
 			s.liquidHeight = 0.7f;

@@ -13,6 +13,18 @@
 // The pool at the top of the page, after the library's own scenes
 #define LETTERS_SCENE -1
 
+// The scenes main.js lists, in its order. build.sh writes scenes.inc from that list, by name, so a scene that is renamed or
+// removed stops the build rather than leaving the page to show another in its place.
+#define SCENE( name ) { #name, lab_##name },
+static const struct
+{
+	const char* key;
+	LabSceneType type;
+} shownScenes[] = {
+#include "scenes.inc"
+};
+#define SHOWN_COUNT ( (int)( sizeof( shownScenes ) / sizeof( shownScenes[0] ) ) )
+
 enum PointerMode
 {
 	pointer_none,
@@ -29,6 +41,8 @@ typedef struct Demo
 	b2LiquidId liquid;
 	bool hasScene;
 	LabScene scene;
+	// A bit for each liquid that is sand, by its index
+	unsigned sand;
 	b2AABB view;
 
 	// Pouring stops at this many particles, so that a page left pouring does not slow down
@@ -44,7 +58,7 @@ typedef struct Demo
 
 static Demo demos[MAX_DEMOS];
 
-// Six floats a particle: x, y, size, liquid, speed, unused
+// Six floats a particle: x, y, size, liquid, speed, shade
 static float* particleData;
 static int particleRoom;
 
@@ -108,8 +122,20 @@ static void OpenLetters( Demo* demo, float aspect, int letterCount )
 	}
 }
 
-// scene is a LabSceneType, or LETTERS_SCENE. aspect is the canvas's width over its height. control below -1e6 keeps the
-// scene's own.
+// The name main.js has for a scene, or null past the last
+EMSCRIPTEN_KEEPALIVE const char* demo_scene_key( int scene )
+{
+	return 0 <= scene && scene < SHOWN_COUNT ? shownScenes[scene].key : NULL;
+}
+
+// The name the samples show it by
+EMSCRIPTEN_KEEPALIVE const char* demo_scene_name( int scene )
+{
+	return LabDefaultScene( shownScenes[scene].type ).name;
+}
+
+// scene is an index in shownScenes, or LETTERS_SCENE. aspect is the canvas's width over its height. control below -1e6
+// keeps the scene's own.
 EMSCRIPTEN_KEEPALIVE void demo_open( int slot, int scene, float aspect, int letterCount, float control )
 {
 	demo_close( slot );
@@ -123,15 +149,29 @@ EMSCRIPTEN_KEEPALIVE void demo_open( int slot, int scene, float aspect, int lett
 	else
 	{
 		demo->hasScene = true;
-		demo->scene = LabDefaultScene( (LabSceneType)scene );
+		LabSceneType type = shownScenes[scene].type;
+		demo->scene = LabDefaultScene( type );
 		if ( control > -1e6f )
 		{
 			demo->scene.control = control;
 		}
 		LabDef def = LabDefaultDef();
-		LabSceneSettings( (LabSceneType)scene, &def );
+		LabSceneSettings( type, &def );
 		demo->fluid = LabCreateScene( demo->world, &demo->scene, &def );
 		demo->liquid = demo->scene.liquids[0];
+		for ( int i = 0; i < 3; ++i )
+		{
+			b2LiquidId liquid = demo->scene.liquids[i];
+			if ( b2Liquid_IsValid( liquid ) && b2Liquid_GetDef( liquid ).frictionAngle > 0.0f )
+			{
+				demo->sand |= 1u << b2Liquid_GetIndex( liquid );
+			}
+			else if ( b2Liquid_IsValid( liquid ) && demo->sand == 1u )
+			{
+				// Beside sand, pour what wets it
+				demo->liquid = liquid;
+			}
+		}
 	}
 	demo->pourLimit = b2Fluid_GetParticleCount( demo->fluid ) + 1500;
 	demo->open = true;
@@ -296,6 +336,13 @@ EMSCRIPTEN_KEEPALIVE float demo_step( int slot )
 	return (float)( emscripten_get_now() - start );
 }
 
+// Each grain of sand a little lighter or darker than the next, and darker the wetter it is, as the samples have it
+static float GrainShade( int id, float wetness )
+{
+	float vary = (float)( ( (uint32_t)id * 2654435761u ) >> 24 ) / 255.0f;
+	return ( 0.8f + 0.28f * vary ) * ( 1.0f - 0.4f * b2MinFloat( wetness / 0.4f, 1.0f ) - 0.15f * b2MaxFloat( ( wetness - 0.4f ) / 0.6f, 0.0f ) );
+}
+
 // How many particles there are, with demo_particle_data filled for them
 EMSCRIPTEN_KEEPALIVE int demo_particles( int slot )
 {
@@ -317,8 +364,10 @@ EMSCRIPTEN_KEEPALIVE int demo_particles( int slot )
 		out[1] = particles.positions[i].y;
 		out[2] = particles.sizes[i];
 		out[3] = (float)particles.liquids[i];
-		out[4] = b2Length( (b2Vec2){ particles.velocitiesX[i], particles.velocitiesY[i] } );
-		out[5] = 0.0f;
+		bool sand = ( demo->sand >> particles.liquids[i] & 1u ) != 0;
+		// Water whitens with speed, and sand does not
+		out[4] = sand ? 0.0f : b2Length( (b2Vec2){ particles.velocitiesX[i], particles.velocitiesY[i] } );
+		out[5] = sand ? GrainShade( particles.ids[i], particles.wetness != NULL ? particles.wetness[i] : 0.0f ) : 1.0f;
 	}
 	return particles.count;
 }
@@ -442,6 +491,12 @@ EMSCRIPTEN_KEEPALIVE float demo_control( int slot, int which )
 {
 	const LabScene* scene = &demos[slot].scene;
 	return which == 0 ? scene->control : which == 1 ? scene->controlMin : scene->controlMax;
+}
+
+// Whether a change to the slider shows only once the scene is made again
+EMSCRIPTEN_KEEPALIVE bool demo_control_rebuilds( int slot )
+{
+	return demos[slot].scene.controlRebuilds;
 }
 
 EMSCRIPTEN_KEEPALIVE void demo_set_control( int slot, float value )
