@@ -38,6 +38,10 @@ b2LiquidId oilId = b2CreateLiquid( fluidId, &oil );
 Destroying the world destroys its fluid, with every liquid, particle and emitter in it. You can also use
 `b2DestroyFluid` and `b2DestroyLiquid`.
 
+In a large world, create all the liquids at the start. Creating or destroying one later wakes all the liquid in the
+world, which can make the next steps many times slower. See
+[Calls that wake the whole world](@ref waking-the-world).
+
 If you did not keep the ids, `b2World_GetFluid`, `b2Fluid_GetLiquids` and `b2Fluid_GetEmitters` give them
 again, and `b2Emitter_GetLiquid` tells which liquid an emitter pours. You need them after
 [loading a snapshot](@ref recording-fluid-ids).

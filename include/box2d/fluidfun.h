@@ -349,13 +349,15 @@ B2_API void b2DestroyFluid( b2FluidId fluidId );
 B2_API bool b2Fluid_IsValid( b2FluidId fluidId );
 
 /// Change b2FluidDef::adaptiveDepth from the next step on. The spacing and the starting capacity cannot change after
-/// the fluid is made, since every particle and the solver's lengths are made from them.
+/// the fluid is made, since every particle and the solver's lengths are made from them. A new value wakes all the
+/// fluid's liquid, as b2Liquid_SetDef does.
 B2_API void b2Fluid_SetAdaptiveDepth( b2FluidId fluidId, float adaptiveDepth );
 
 /// The fluid's b2FluidDef::adaptiveDepth
 B2_API float b2Fluid_GetAdaptiveDepth( b2FluidId fluidId );
 
-/// Change b2FluidDef::adaptiveFullBox from the next step on
+/// Change b2FluidDef::adaptiveFullBox from the next step on. A new value wakes all the fluid's liquid, as
+/// b2Liquid_SetDef does.
 B2_API void b2Fluid_SetAdaptiveFullBox( b2FluidId fluidId, float adaptiveFullBox );
 
 /// The fluid's b2FluidDef::adaptiveFullBox
@@ -406,10 +408,17 @@ B2_API b2FluidProfile b2Fluid_GetProfile( b2FluidId fluidId );
  */
 
 /// Add a liquid to a fluid, which starts with none. Returns b2_nullLiquidId if the fluid already holds
-/// B2_MAX_LIQUIDS. Wakes all the fluid's liquid, as b2Liquid_SetDef does. Call between steps.
+/// B2_MAX_LIQUIDS. Call between steps.
+///
+/// This wakes every particle of every liquid in the world, however far away, so in a large world that is mostly asleep
+/// the next steps can take many times as long. Create all the liquids at the start there, also those needed only later:
+/// one without particles costs next to nothing, and spawning into it wakes only the liquid near the new particles.
 B2_API b2LiquidId b2CreateLiquid( b2FluidId fluidId, const b2LiquidDef* def );
 
-/// Remove a liquid and every particle of it. Wakes all the fluid's liquid, as b2Liquid_SetDef does. Call between steps.
+/// Remove a liquid and every particle of it. Call between steps.
+///
+/// This wakes every particle of every liquid in the world, as b2CreateLiquid does, also if the liquid had none. In a
+/// large world keep the liquid and take out its particles with b2Fluid_Remove, which wakes only the liquid near them.
 B2_API void b2DestroyLiquid( b2LiquidId liquidId );
 
 /// Whether the id names a liquid that still exists
@@ -423,9 +432,9 @@ B2_API bool b2Liquid_IsValid( b2LiquidId liquidId );
 /// Setting springStiffness to zero drops the liquid's springs in the next step. Raised from zero, its particles form
 /// springs in the next step as after a spawn, so jelly takes the shape it has then as its rest shape.
 ///
-/// Every call wakes all the fluid's liquid, of every liquid in it and however far away, also with settings that are the
-/// same. While it is called every step, as to fade a density, no liquid in the world sleeps. It falls asleep again about
-/// half a second after the last call, where it is still. So in a large world call it only when something changes.
+/// Every call wakes every particle of every liquid in the world, as b2CreateLiquid does, also with the same settings.
+/// While it is called every step, as to fade a density, no liquid in the world sleeps. Still liquid falls asleep again
+/// half a second or more after the last call.
 B2_API void b2Liquid_SetDef( b2LiquidId liquidId, const b2LiquidDef* def );
 
 /// A liquid's settings as they are now
@@ -1067,7 +1076,8 @@ B2_API b2FluidSurface b2Fluid_BuildSurface( b2FluidId fluidId, const b2FluidSurf
 /// as each solid has its own adhesion coefficient in Akinci et al. 2013. Zero, no pull; 1, the liquid's own adhesion.
 /// Until set, it is 1 on static and kinematic bodies and 0 on bodies moved by forces, and follows the body's type if
 /// that changes. At a dynamic body the pull acts on the body too and draws it into the liquid: a light crate floats
-/// deeper than its density alone gives. It wakes the fluid when it changes. It may be set without a fluid.
+/// deeper than its density alone gives. A new value wakes all the
+/// fluid's liquid, as b2Liquid_SetDef does; the same value again wakes none. It may be set without a fluid.
 B2_API void b2Shape_SetLiquidAdhesion( b2ShapeId shapeId, float adhesion );
 /// The shape's factor on the liquids' adhesion, as set, or as its body's type gives it until set
 B2_API float b2Shape_GetLiquidAdhesion( b2ShapeId shapeId );
