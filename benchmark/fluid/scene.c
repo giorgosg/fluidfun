@@ -74,6 +74,9 @@ static b2BodyId AddWheel( LabScene* scene, b2WorldId worldId, b2BodyId anchorBod
 	return wheel;
 }
 
+// The category of the Paddle Boat's liquid, which the arm's filter leaves out
+#define LAB_BOAT_LIQUID ( (uint64_t)2 )
+
 #define LAB_WHEEL_GAP 0.8f
 #define LAB_WHEEL_SINK_END 22.0f
 #define LAB_WHEEL_MOUTH 1.2f
@@ -455,6 +458,11 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 {
 	switch ( type )
 	{
+		case lab_boat:
+			// Its own category, so that the arm can let it through (CreateBoat)
+			def->liquid.categoryBits = LAB_BOAT_LIQUID;
+			break;
+
 		case lab_tap:
 			// Thick enough that the stream breaks into drops. From about 0.15 the liquid holds in the nozzle like a gel.
 			def->liquid.cohesion = 0.1f;
@@ -681,7 +689,12 @@ static b2FluidId CreateBoat( b2WorldId worldId, LabScene* scene, const LabDef* d
 	shapeDef.density = 0.1f;
 	b2CreatePolygonShape( hull, &shapeDef, &polygon );
 	AddBox( hull, 0.0f, 0.9f, 1.4f, 0.5f, 0.0f, 0.05f );
-	AddBox( hull, -4.0f, 0.25f, 0.9f, 0.1f, 0.0f, 0.1f );
+
+	// The arm that holds the wheel lets the liquid through, since the blades sweep through the arm and would crush what is
+	// between them
+	b2Polygon arm = b2MakeOffsetBox( 0.9f, 0.1f, (b2Vec2){ -4.0f, 0.25f }, b2Rot_identity );
+	shapeDef.filter.maskBits &= ~LAB_BOAT_LIQUID;
+	b2CreatePolygonShape( hull, &shapeDef, &arm );
 
 	// The blade tips must clear the stern. Joined bodies do not collide, so overlapping blades would crush
 	// water against the hull, and that jams the motor.
