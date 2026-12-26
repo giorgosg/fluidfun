@@ -221,6 +221,9 @@ These come from the method itself. Each has a way round it.
 
 - **Small gaps stay dry.** Liquid does not fill a gap narrower than a few particles, such as the one under a
   crate resting on the floor. *Widen the gap, or use a finer spacing.*
+- **Shapes that pass through each other squirt out the liquid between them.** Bodies joined by a joint do not collide,
+  so a wheel's blades can sweep through the arm that carries it. Liquid caught there leaves at up to about 17 m/s.
+  *Leave room between parts that move past each other, or let the liquid through one of them with its filter.*
 - **Fast thin shapes let liquid through.** At the defaults, a wall 4 cm thick holds liquid up to about 50
   m/s. *Make it thicker or slower, or use more sub-steps.*
 - **A shape that appears inside liquid throws it.** This happens when you create a body in a pool, move one
