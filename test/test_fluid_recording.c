@@ -101,8 +101,8 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		// A thin layer of honey behind the wall, which falls asleep while the water still moves
 		b2LiquidDef honey = b2MakeHoneyDef();
 		honey.tuning.adaptiveRatio = 1.0f;
-		// Laid at water's spacing: how soon so thin a layer first sleeps swings with it (first asleep at frame 53 at
-		// 1.09, 222 at honey's 0.99, 60 at 0.97), and here it must be by SNAPSHOT_FRAME
+		// Laid at water's spacing: how soon so thin a layer first sleeps swings with it, and here it must be by
+		// SNAPSHOT_FRAME
 		honey.tuning.spawnSpacing = b2DefaultLiquidDef().tuning.spawnSpacing;
 		s->honey = b2CreateLiquid( s->fluid, &honey );
 		b2Liquid_SpawnBox( s->honey, ( b2Pos ){ 0.7f, 0.05f }, ( b2Pos ){ 1.95f, 0.2f }, b2Vec2_zero );
@@ -348,7 +348,15 @@ static int SensorContinues( b2WorldId worldId, b2ShapeId sensorId, int water, in
 	ENSURE( areas[1] > 0.0f && b2Fluid_GetSensorArea( fluidId, sensorId, liquids[honey] ) == areas[1] );
 	b2World_Step( worldId, DT, SUBSTEPS );
 	b2FluidEvents events = b2Fluid_GetEvents( fluidId );
-	ENSURE( events.sensorBeginCount == 0 && events.sensorEndCount == 0 );
+	// Other liquid may reach the other sensor in this step
+	for ( int i = 0; i < events.sensorBeginCount; ++i )
+	{
+		ENSURE( B2_ID_EQUALS( events.sensorBeginEvents[i].sensorShapeId, sensorId ) == false );
+	}
+	for ( int i = 0; i < events.sensorEndCount; ++i )
+	{
+		ENSURE( B2_ID_EQUALS( events.sensorEndEvents[i].sensorShapeId, sensorId ) == false );
+	}
 
 	b2DestroyLiquid( liquids[honey] );
 	b2World_Step( worldId, DT, SUBSTEPS );
