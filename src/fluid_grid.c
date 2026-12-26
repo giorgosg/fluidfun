@@ -879,6 +879,10 @@ static void ReorderTask( int start, int end, int worker, void* context )
 		{
 			B2F_SLEEP_FIELDS( B2F_REORDER_FIELD )
 		}
+		if ( f->depthsReady )
+		{
+			B2F_DEPTH_FIELDS( B2F_REORDER_FIELD )
+		}
 		if ( f->speedMemory != NULL )
 		{
 			B2F_SPEED_FIELDS( B2F_REORDER_FIELD )
@@ -938,6 +942,10 @@ static void FinishReorder( b2fFluid* f, int first, int last, bool sleepFields )
 		{
 			B2F_SLEEP_FIELDS( B2F_SWAP_FIELD )
 		}
+		if ( f->depthsReady )
+		{
+			B2F_DEPTH_FIELDS( B2F_SWAP_FIELD )
+		}
 		if ( f->speedMemory != NULL )
 		{
 			B2F_SPEED_FIELDS( B2F_SWAP_FIELD )
@@ -964,6 +972,10 @@ static void FinishReorder( b2fFluid* f, int first, int last, bool sleepFields )
 	if ( sleepFields )
 	{
 		B2F_SLEEP_FIELDS( B2F_COPY_BACK )
+	}
+	if ( f->depthsReady )
+	{
+		B2F_DEPTH_FIELDS( B2F_COPY_BACK )
 	}
 	if ( f->speedMemory != NULL )
 	{

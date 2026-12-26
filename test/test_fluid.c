@@ -1648,6 +1648,81 @@ static CircleRun RunCircleAndCrate( float hz, int subSteps, bool coarsen, int st
 	return run;
 }
 
+// b2FluidDef::adaptiveSteps: sizes change in one step of each round, half a round after the step that measures, and the
+// other steps leave them. Particles spawned between the two do not upset it, a snapshot between them goes on the same,
+// and a round made shorter takes effect.
+static int FluidSizeSteps( void )
+{
+	const int rounds[] = { 1, 2, 3, 8 };
+	for ( int k = 0; k < 4; ++k )
+	{
+		int round = rounds[k];
+		b2WorldDef worldDef = b2DefaultWorldDef();
+		b2WorldId worldId = b2CreateWorld( &worldDef );
+		b2BodyDef bodyDef = b2DefaultBodyDef();
+		b2BodyId groundId = b2CreateBody( worldId, &bodyDef );
+		b2ShapeDef shapeDef = b2DefaultShapeDef();
+		b2Polygon floor = b2MakeOffsetBox( 12.0f, 0.5f, ( b2Vec2 ){ 0.0f, -0.5f }, b2Rot_identity );
+		b2CreatePolygonShape( groundId, &shapeDef, &floor );
+		b2FluidDef def = b2DefaultFluidDef();
+		def.adaptiveSteps = round;
+		b2FluidId fluidId = b2CreateFluid( worldId, &def );
+		b2LiquidDef water = b2DefaultLiquidDef();
+		b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
+		b2Liquid_SpawnBox( waterId, ( b2Pos ){ -2.0f, 0.1f }, ( b2Pos ){ 2.0f, 2.0f }, b2Vec2_zero );
+		int changed = 0;
+		for ( int i = 0; i < 6 * round; ++i )
+		{
+			if ( i == round && round > 1 )
+			{
+				// The first step of this round measures, and these come after it, before the change
+				b2World_Step( worldId, 1.0f / 60.0f, 4 );
+				b2Liquid_SpawnCircle( waterId, ( b2Pos ){ 0.0f, 5.0f }, 0.3f, b2Vec2_zero );
+				continue;
+			}
+			b2World_Step( worldId, 1.0f / 60.0f, 4 );
+			int changes = b2Fluid_GetProfile( fluidId ).sizeChanges;
+			int place = i % round;
+			ENSURE( changes == 0 || place == round / 2 );
+			changed += changes > 0 ? 1 : 0;
+		}
+		ENSURE( changed >= 4 );
+
+		// A snapshot taken after any step of the round goes on as the world did
+		uint8_t* image = NULL;
+		for ( int i = 0; i < round; ++i )
+		{
+			int size = b2World_GetSnapshot( worldId, NULL, 0 );
+			image = realloc( image, (size_t)size );
+			ENSURE( b2World_GetSnapshot( worldId, image, size ) == size );
+			uint64_t hashes[2];
+			for ( int run = 0; run < 2; ++run )
+			{
+				for ( int step = 0; step < round + 1; ++step )
+				{
+					b2World_Step( worldId, 1.0f / 60.0f, 4 );
+				}
+				hashes[run] = b2HashWorldStateDeep( b2GetWorldFromId( worldId ) );
+				ENSURE( b2World_RestoreFromSnapshot( worldId, image, size ) );
+			}
+			ENSURE( hashes[0] == hashes[1] );
+			b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		}
+		free( image );
+
+		// Halfway through a round the steps change, so the next step starts a new round: with 1, it changes sizes itself
+		for ( int i = 0; i < round - 1; ++i )
+		{
+			b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		}
+		b2Fluid_SetAdaptiveSteps( fluidId, 1 );
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		ENSURE( b2Fluid_GetProfile( fluidId ).sizeChanges > 0 );
+		b2DestroyWorld( worldId );
+	}
+	return 0;
+}
+
 // Adaptive sizes and spawns. Size changes and a body's inLiquid go by seconds, not steps: at 120 Hz with the same
 // substep, liquid coarsens about as fast as at 60 Hz, and a crate begins in it at the same time, the step it comes in
 // reach. Before, 120 Hz coarsened about twice as fast. With adaptive sizes a spawn coarsens before its first step, keeping its area; spawned
@@ -1872,8 +1947,8 @@ static int FluidMemory( void )
 	// b2EndStep checks the arena is empty
 	ENSURE( b2GetStackAllocation( &world->stack ) == 0 );
 
-	// Each particle of room takes 356 bytes with adaptive sizes and springs, as b2FluidDef::maxCapacity says, and with
-	// the pairs, springs and grids a step makes, 716 here
+	// Each particle of room takes 360 bytes with adaptive sizes and springs, as b2FluidDef::maxCapacity says, and with
+	// the pairs, springs and grids a step makes, 720 here
 	size_t withFluid = b2GetByteCount();
 	ENSURE( withFluid - worldOnly > (size_t)b2Fluid_GetCapacity( fluidId ) * 650 );
 
@@ -1959,8 +2034,8 @@ static int FluidLateAdaptive( void )
 	ENSURE( memcmp( small.positions, large.positions, (size_t)smallCount * sizeof( b2Pos ) ) == 0 );
 	ENSURE( memcmp( small.sizes, large.sizes, (size_t)smallCount * sizeof( float ) ) == 0 );
 
-	// Eight adaptive fields of 26 bytes a particle, and speed memory, sorted, of 8
-	ENSURE( smallBytes == 34 && largeBytes == 34 );
+	// Eight adaptive fields of 26 bytes a particle, with depth sorted, 4 more, and speed memory, sorted, of 8
+	ENSURE( smallBytes == 38 && largeBytes == 38 );
 	free( (void*)small.positions );
 	free( (void*)small.sizes );
 	free( (void*)large.positions );
@@ -2352,9 +2427,12 @@ static int FluidInvalidDefs( void )
 	badFluid.adaptiveFullBox = 0.0f;
 	FLUID_REJECTS( b2CreateFluid( worldId, &badFluid ) );
 	badFluid = b2DefaultFluidDef();
+	badFluid.adaptiveSteps = 0;
+	FLUID_REJECTS( b2CreateFluid( worldId, &badFluid ) );
+	badFluid = b2DefaultFluidDef();
 	badFluid.capacity = -1;
 	FLUID_REJECTS( b2CreateFluid( worldId, &badFluid ) );
-	ENSURE( rejectLogs == 5 );
+	ENSURE( rejectLogs == 6 );
 
 	b2FluidDef def = b2DefaultFluidDef();
 	def.capacity = 1000;
@@ -2370,7 +2448,7 @@ static int FluidInvalidDefs( void )
 		ENSURE( b2Liquid_IsValid( presetId ) );
 		b2DestroyLiquid( presetId );
 	}
-	ENSURE( rejectLogs == 5 );
+	ENSURE( rejectLogs == 6 );
 
 	b2LiquidDef badLiquid[12];
 	for ( int k = 0; k < 12; ++k )
@@ -2409,9 +2487,11 @@ static int FluidInvalidDefs( void )
 	ENSURE( b2Liquid_GetCohesionBetween( waterId, waterId ) == water.cohesion );
 	FLUID_REJECTS( b2Fluid_SetAdaptiveDepth( fluidId, -1.0f ) );
 	FLUID_REJECTS( b2Fluid_SetAdaptiveFullBox( fluidId, NAN ) );
+	FLUID_REJECTS( b2Fluid_SetAdaptiveSteps( fluidId, 0 ) );
 	FLUID_REJECTS( b2Fluid_SetMaxCapacity( fluidId, -1 ) );
 	ENSURE( b2Fluid_GetAdaptiveDepth( fluidId ) == def.adaptiveDepth );
 	ENSURE( b2Fluid_GetAdaptiveFullBox( fluidId ) == def.adaptiveFullBox );
+	ENSURE( b2Fluid_GetAdaptiveSteps( fluidId ) == def.adaptiveSteps );
 	ENSURE( b2Fluid_GetMaxCapacity( fluidId ) == def.maxCapacity );
 
 	// Shapes to fill, each bad in one way, for the spawns and their previews alike
@@ -3162,6 +3242,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidEmitterOnBody );
 	RUN_SUBTEST( FluidLengthUnits );
 	RUN_SUBTEST( FluidWallTable );
+	RUN_SUBTEST( FluidSizeSteps );
 	RUN_SUBTEST( FluidSand );
 	return 0;
 }

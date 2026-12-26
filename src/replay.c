@@ -684,6 +684,7 @@ b2FluidDef b2RecR_FLUIDDEF( b2RecReader* rdr )
 	def.particleSpacing = b2RecR_F32( rdr );
 	def.adaptiveDepth = b2RecR_F32( rdr );
 	def.adaptiveFullBox = b2RecR_F32( rdr );
+	def.adaptiveSteps = b2RecR_I32( rdr );
 	def.capacity = b2RecR_I32( rdr );
 	def.maxCapacity = b2RecR_I32( rdr );
 	def.enableSleep = b2RecR_BOOL( rdr );
@@ -2311,6 +2312,15 @@ static void b2RecDispatch_FluidSetAdaptiveFullBox( const b2RecArgs_FluidSetAdapt
 	if ( b2RecFluidOk( rdr, id ) )
 	{
 		b2Fluid_SetAdaptiveFullBox( id, a->adaptiveFullBox );
+	}
+}
+
+static void b2RecDispatch_FluidSetAdaptiveSteps( const b2RecArgs_FluidSetAdaptiveSteps* a, b2RecReader* rdr )
+{
+	b2FluidId id = b2RecMakeFluidId( rdr, a->fluid );
+	if ( b2RecFluidOk( rdr, id ) )
+	{
+		b2Fluid_SetAdaptiveSteps( id, a->adaptiveSteps );
 	}
 }
 

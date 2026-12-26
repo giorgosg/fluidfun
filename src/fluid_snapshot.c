@@ -13,6 +13,7 @@
 //   to wake by) and whether it is asleep, its speedMemory, shear, viscousChange and springFormed where those arrays
 //   have been made, in the fluid's order, which the next sort keeps within a cell. prev is set at the start of every
 //   substep before anything reads it, so it is not written.
+// - Where the size pass is in its round of steps, and between its measuring and its change of sizes each particle's depth.
 // - The spring table, in its order, springs to particles that have gone included: the next spring pass removes them.
 // - maxRadius, which the last sort of a step set from sizes that the size pass has changed since, and which the next
 //   step's gather reads before it sorts.
@@ -32,7 +33,7 @@
 #include "recording.h"
 
 #define B2F_SNAP_MAGIC 0x444C4646u // 'FFLD'
-#define B2F_SNAP_VERSION 15u
+#define B2F_SNAP_VERSION 16u
 
 // The structs written whole. A change to any of them changes this, and an image of another layout is refused.
 static uint32_t FluidLayoutHash( void )
@@ -97,6 +98,11 @@ void b2fSerializeFluid( const b2World* world, b2RecBuffer* buf )
 	W( buf, &f->maxRadius, sizeof( float ) );
 	W( buf, &f->h, sizeof( float ) );
 	W( buf, &f->worldGravity, sizeof( b2Vec2 ) );
+	WI( buf, f->sizeStep );
+	W( buf, &f->measureElapsed, sizeof( float ) );
+	W( buf, &f->changeElapsed, sizeof( float ) );
+	uint8_t depthsReady = f->depthsReady;
+	W( buf, &depthsReady, 1 );
 	W( buf, &f->coarsenLiquids, sizeof( uint32_t ) );
 	W( buf, f->coarsenFrom, sizeof( f->coarsenFrom ) );
 	WI( buf, f->coarsenNot.count );
@@ -125,6 +131,10 @@ void b2fSerializeFluid( const b2World* world, b2RecBuffer* buf )
 	W( buf, f->sleepTime, n * sizeof( float ) );
 	W( buf, f->calm, n * sizeof( b2Vec2 ) );
 	W( buf, f->asleep, n );
+	if ( f->depthsReady )
+	{
+		W( buf, f->adaptDepth, n * sizeof( float ) );
+	}
 	if ( f->speedMemory != NULL )
 	{
 		W( buf, f->speedMemory, n * sizeof( float ) );
@@ -268,6 +278,11 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 	R( r, &f->maxRadius, sizeof( float ) );
 	R( r, &f->h, sizeof( float ) );
 	R( r, &f->worldGravity, sizeof( b2Vec2 ) );
+	f->sizeStep = RI( r );
+	R( r, &f->measureElapsed, sizeof( float ) );
+	R( r, &f->changeElapsed, sizeof( float ) );
+	uint8_t depthsReady = 0;
+	R( r, &depthsReady, 1 );
 	R( r, &f->coarsenLiquids, sizeof( uint32_t ) );
 	R( r, f->coarsenFrom, sizeof( f->coarsenFrom ) );
 	int notCount = RCount( r, INT_MAX / (int)sizeof( b2fIdRange ), sizeof( b2fIdRange ) );
@@ -281,11 +296,13 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 	R( r, f->emitters, sizeof( f->emitters ) );
 	uint8_t made[5];
 	R( r, made, sizeof( made ) );
+	r->ok = r->ok && f->sizeStep >= 0 && ( depthsReady == 0 || made[0] != 0 );
 	if ( r->ok == false )
 	{
 		b2fClearFluidState( world );
 		return false;
 	}
+	f->depthsReady = depthsReady != 0;
 
 	// A body an emitter rides is in this world, wherever the image came from
 	uint16_t world0 = world->worldId;
@@ -323,6 +340,10 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 	R( r, f->sleepTime, n * sizeof( float ) );
 	R( r, f->calm, n * sizeof( b2Vec2 ) );
 	R( r, f->asleep, n );
+	if ( f->depthsReady )
+	{
+		R( r, f->adaptDepth, n * sizeof( float ) );
+	}
 	memcpy( f->prev, f->pos, n * sizeof( b2Pos ) );
 	for ( int i = 0; i < count; ++i )
 	{
@@ -469,6 +490,13 @@ uint64_t b2fHashFluid( const b2World* world, uint64_t hash, bool deep )
 	}
 
 	hash = MixBits( hash, f->calm, (size_t)f->count * sizeof( b2Vec2 ) );
+	hash = MixBits( hash, &f->sizeStep, sizeof( int ) );
+	hash = MixBits( hash, &f->measureElapsed, sizeof( float ) );
+	hash = MixBits( hash, &f->changeElapsed, sizeof( float ) );
+	if ( f->depthsReady )
+	{
+		hash = MixBits( hash, f->adaptDepth, (size_t)f->count * sizeof( float ) );
+	}
 	if ( f->speedMemory != NULL )
 	{
 		hash = MixBits( hash, f->speedMemory, (size_t)f->count * sizeof( float ) );
