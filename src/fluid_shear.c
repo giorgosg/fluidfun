@@ -113,13 +113,14 @@ static void AsleepGradient( const b2fFluid* f, int i, b2Vec2 move, b2fShearSum* 
 	const b2fGrid* grid = &f->sleepGrid;
 	const int* start = grid->start.data;
 	int cell = f->sleepCell[i], r = f->sleepWindow[i];
+	uint32_t sees = f->liquidSees[f->liquid[i]];
 	for ( int row = -r; row <= r; ++row )
 	{
 		for ( int j = start[cell + row * grid->width - r], end = start[cell + row * grid->width + r + 1]; j < end; ++j )
 		{
 			float x = (float)( f->pos[j].x - f->pos[i].x ), y = (float)( f->pos[j].y - f->pos[i].y ), d2 = x * x + y * y;
 			float h = b2fLatticeSize( f->size[i] + f->size[j] ), t = 2.0f * f->size[j] / ( f->size[i] + f->size[j] );
-			if ( d2 < h * h && IsGrain( f, j ) )
+			if ( d2 < h * h && IsGrain( f, j ) && ( sees >> f->liquid[j] & 1u ) != 0 )
 			{
 				AddGradient( sum, ( 1.0f - sqrtf( d2 ) / h ) * t * t, x, y, -move.x, -move.y );
 			}

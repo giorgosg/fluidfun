@@ -1245,7 +1245,9 @@ static void ContactTask( int start, int end, int worker, void* context )
 		int foundCount = 0;
 		// Near an awake body, a particle may not sleep (MarkHeld). Asleep ones near one woke before the substep
 		// (b2fWakeHeld), and their cells in the awake particles' grid can be clamped from far off.
-		unsigned char wake = awake && f->holdMarked && f->cellHold.data[f->cell[i]] == f->holdSerial ? B2F_WAKE_HELD : 0;
+		bool held = awake && f->holdMarked && f->cellHold.data[f->cell[i]] == f->holdSerial &&
+					( f->cellHoldLiquids.data[f->cell[i]] >> f->liquid[i] & 1u ) != 0;
+		unsigned char wake = held ? B2F_WAKE_HELD : 0;
 		int bin = BinOf( bins, x, y );
 		for ( int k = bins->start.data[bin], binEnd = bins->start.data[bin + 1]; k < binEnd && foundCount < 2 * B2F_CONTACTS_PER_PARTICLE; ++k )
 		{
@@ -2379,7 +2381,8 @@ static void SetShapeBounds( b2fFluid* f )
 // Marks the grid cells near each awake body that forces or a motion move: those within its shapes' bounds, grown by
 // half the larger side of those bounds. Liquid there stays awake while the body is. Holding only the liquid touching a
 // body left a crate floating in a gap of awake liquid a few particles wide between it and sleeping liquid, as stiff
-// as a narrow tank, where it rocked without end, as it does in a real tank narrower than about twice its width.
+// as a narrow tank, where it rocked without end, as it does in a real tank narrower than about twice its width. A cell
+// is marked for the liquids the shapes near it collide with, so liquid a body passes through sleeps on around it.
 static void MarkHeld( b2fFluid* f )
 {
 	f->holdMarked = false;
@@ -2400,6 +2403,7 @@ static void MarkHeld( b2fFluid* f )
 		if ( f->holdMarked == false )
 		{
 			b2fGrowTable( &f->cellHold, cells - 1, 0 );
+			b2fArray_ResizeGrow( f->cellHoldLiquids, f->cellHold.count );
 			f->holdSerial += 1;
 			f->holdMarked = true;
 		}
@@ -2431,7 +2435,10 @@ static void MarkHeld( b2fFluid* f )
 		{
 			for ( int x = cx0; x <= cx1; ++x )
 			{
-				f->cellHold.data[y * width + x] = f->holdSerial;
+				int c = y * width + x;
+				bool marked = f->cellHold.data[c] == f->holdSerial;
+				f->cellHoldLiquids.data[c] = marked ? f->cellHoldLiquids.data[c] | s->liquids : s->liquids;
+				f->cellHold.data[c] = f->holdSerial;
 			}
 		}
 	}

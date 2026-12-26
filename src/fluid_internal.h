@@ -170,7 +170,7 @@ extern const float b2fWallMoments[B2F_WALL_TABLE_SIZE + 1][3];
 // B2F_WAKE_ bits of this substep. sleepCell and sleepWindow are a particle's cell in the sleep grid and how many cells
 // round it to search there (-1 for none), of awake particles from each sort and of asleep ones from when they were
 // filed; shell lists the asleep particles that take part in this substep, those with inShell set (fluid_sleep.c). order
-// is the order filing puts the particles in (b2fFileAsleep).
+// is the awake particles and then the asleep ones, as filing finds them (b2fFileAsleep).
 #define B2F_WORK_FIELDS( X )                                                                                            \
 	X( float, dx ) X( float, dy ) X( float, viscX ) X( float, viscY ) X( float, rhoNear ) X( float, wallDensity )      \
 		X( float, wallNearDensity ) X( int, contactCount )                                                             \
@@ -974,6 +974,8 @@ struct b2fFluid
 	b2fPairPressure pairPressure[B2F_MAX_LIQUIDS];
 	// The cells near an awake body this substep are those marked with holdSerial, when holdMarked
 	b2Array( int ) cellHold;
+	// The liquids that collide with those bodies' shapes, a bit each, in the cells marked
+	b2Array( b2fLiquidSet ) cellHoldLiquids;
 	int holdSerial;
 	bool holdMarked;
 
@@ -1597,8 +1599,8 @@ void b2fWakeAll( b2fFluid* f );
 struct b2Shape;
 float b2fShapeAdhesion( struct b2World* world, const struct b2Shape* shape );
 
-// Wakes the particles whose centres are in a box
-void b2fWakeBox( b2fFluid* f, b2fCoord minX, b2fCoord minY, b2fCoord maxX, b2fCoord maxY );
+// Wakes the particles of the liquids in liquids, a bit each, whose centres are in a box
+void b2fWakeBox( b2fFluid* f, uint32_t liquids, b2fCoord minX, b2fCoord minY, b2fCoord maxX, b2fCoord maxY );
 // Fills the id table for this substep's order (fluid_solver.c)
 void b2fBuildIdMap( b2fFluid* f );
 // Keeps particles joined by springs asleep or awake together, reading the id table: wakes every asleep particle whose

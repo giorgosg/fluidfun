@@ -1358,6 +1358,254 @@ static int FluidFilterApart( void )
 	return 0;
 }
 
+static b2FluidId MakeFilterTank( b2WorldId worldId, float spacing )
+{
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	b2BodyId groundId = b2CreateBody( worldId, &bodyDef );
+	b2ShapeDef shapeDef = b2DefaultShapeDef();
+	b2Polygon floor = b2MakeOffsetBox( 0.9f, 0.1f, ( b2Vec2 ){ 0.0f, -0.1f }, b2Rot_identity );
+	b2Polygon left = b2MakeOffsetBox( 0.1f, 1.0f, ( b2Vec2 ){ -0.8f, 1.0f }, b2Rot_identity );
+	b2Polygon right = b2MakeOffsetBox( 0.1f, 1.0f, ( b2Vec2 ){ 0.8f, 1.0f }, b2Rot_identity );
+	b2CreatePolygonShape( groundId, &shapeDef, &floor );
+	b2CreatePolygonShape( groundId, &shapeDef, &left );
+	b2CreatePolygonShape( groundId, &shapeDef, &right );
+	b2FluidDef def = b2DefaultFluidDef();
+	def.particleSpacing = spacing;
+	def.capacity = 2000;
+	return b2CreateFluid( worldId, &def );
+}
+
+static int CountAwake( b2FluidId fluidId, b2LiquidId liquidId )
+{
+	b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+	int awake = 0;
+	for ( int i = 0; i < particles.count; ++i )
+	{
+		awake += particles.liquids[i] == b2Liquid_GetIndex( liquidId ) && particles.asleep[i] == 0 ? 1 : 0;
+	}
+	return awake;
+}
+
+// What passes through still liquid does not wake it: a paddle, another liquid poured in and drained again, and one spawned
+// a particle at a time. A paddle that pushes on it does, and so does more of the same liquid. Liquid settles and falls
+// asleep round a paddle that passes through it, too.
+static int FluidFilterWakes( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidId fluidId = MakeFilterTank( worldId, 0.05f );
+	b2LiquidDef still = b2DefaultLiquidDef(), other = b2DefaultLiquidDef();
+	still.categoryBits = 0x2;
+	still.maskBits = ~(uint64_t)0x4;
+	other.categoryBits = 0x4;
+	other.maskBits = ~(uint64_t)0x2;
+	b2LiquidId stillId = b2CreateLiquid( fluidId, &still ), otherId = b2CreateLiquid( fluidId, &other );
+	b2Liquid_SpawnBox( stillId, ( b2Pos ){ -0.65f, 0.05f }, ( b2Pos ){ 0.65f, 0.6f }, b2Vec2_zero );
+
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	bodyDef.type = b2_kinematicBody;
+	bodyDef.position = ( b2Pos ){ 0.0f, 0.3f };
+	b2BodyId paddleId = b2CreateBody( worldId, &bodyDef );
+	b2ShapeDef shapeDef = b2DefaultShapeDef();
+	shapeDef.filter.maskBits = ~(uint64_t)0x2;
+	b2Polygon paddle = b2MakeBox( 0.05f, 0.15f );
+	b2ShapeId shapeId = b2CreatePolygonShape( paddleId, &shapeDef, &paddle );
+
+	float dt = 1.0f / 60.0f;
+	int steps = 0;
+	do
+	{
+		b2Body_SetLinearVelocity( paddleId, ( b2Vec2 ){ steps / 20 % 2 == 0 ? 1.0f : -1.0f, 0.0f } );
+		b2World_Step( worldId, dt, 4 );
+		steps += 1;
+	}
+	while ( steps < 1200 && CountAwake( fluidId, stillId ) > 0 );
+	ENSURE( CountAwake( fluidId, stillId ) == 0 );
+
+	b2EmitterDef emitterDef = b2DefaultEmitterDef();
+	emitterDef.point1 = ( b2Pos ){ -0.1f, 0.5f };
+	emitterDef.point2 = ( b2Pos ){ 0.1f, 0.5f };
+	emitterDef.velocity = ( b2Vec2 ){ 0.0f, -1.0f };
+	b2EmitterId emitterId = b2CreateEmitter( otherId, &emitterDef );
+	b2FluidRegion tank = b2MakeBoxRegion( ( b2Pos ){ -1.0f, 0.0f }, ( b2Pos ){ 1.0f, 2.0f } );
+	for ( int i = 0; i < 120; ++i )
+	{
+		b2Body_SetLinearVelocity( paddleId, ( b2Vec2 ){ i / 20 % 2 == 0 ? 1.0f : -1.0f, 0.0f } );
+		if ( i == 60 )
+		{
+			b2DestroyEmitter( emitterId );
+			b2Pos at = { 0.2f, 0.3f };
+			b2ParticleSpawnDef spawn = b2DefaultParticleSpawnDef();
+			spawn.count = 1;
+			spawn.positions = &at;
+			ENSURE( b2Liquid_SpawnParticles( otherId, &spawn ) == 1 );
+			ENSURE( b2Liquid_SpawnBox( otherId, ( b2Pos ){ -0.4f, 0.1f }, ( b2Pos ){ -0.2f, 0.3f }, b2Vec2_zero ) > 0 );
+		}
+		if ( i == 90 )
+		{
+			ENSURE( b2Fluid_Remove( fluidId, otherId, tank, FLT_MAX ).count > 0 );
+		}
+		b2World_Step( worldId, dt, 4 );
+		ENSURE( i < 30 || i >= 90 || CountAwake( fluidId, otherId ) > 0 );
+		ENSURE( CountAwake( fluidId, stillId ) == 0 );
+	}
+
+	// What pushes on it wakes it
+	b2FluidAmount taken = b2Fluid_Remove( fluidId, b2_nullLiquidId, b2MakeBoxRegion( ( b2Pos ){ 0.4f, 0.0f }, ( b2Pos ){ 0.5f, 0.1f } ), FLT_MAX );
+	ENSURE( taken.count > 0 && CountAwake( fluidId, stillId ) > 0 );
+	b2Body_SetLinearVelocity( paddleId, b2Vec2_zero );
+	for ( int i = 0; i < 1200 && CountAwake( fluidId, stillId ) > 0; ++i )
+	{
+		b2World_Step( worldId, dt, 4 );
+	}
+	ENSURE( CountAwake( fluidId, stillId ) == 0 );
+	b2Shape_SetFilter( shapeId, b2DefaultFilter() );
+	b2Body_SetLinearVelocity( paddleId, ( b2Vec2 ){ 0.5f, 0.0f } );
+	b2World_Step( worldId, dt, 4 );
+	ENSURE( CountAwake( fluidId, stillId ) > 0 );
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
+// A moving body put into still liquid wakes all the liquid near it in the next substep, also just after part of the liquid
+// fell asleep beside the rest, when that substep files the particles and they are not yet where the grid of sleeping ones
+// holds them
+static int FluidWakeFiled( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidId fluidId = MakeFilterTank( worldId, 0.05f );
+	b2LiquidDef def = b2DefaultLiquidDef();
+	def.tuning.adaptiveRatio = 1.0f;
+	b2LiquidId liquidId = b2CreateLiquid( fluidId, &def );
+	b2Liquid_SpawnBox( liquidId, ( b2Pos ){ -0.65f, 0.05f }, ( b2Pos ){ 0.65f, 0.6f }, b2Vec2_zero );
+	for ( int round = 0; round < 2; ++round )
+	{
+		for ( int i = 0; i < 6000 && ( i == 0 || CountAwake( fluidId, liquidId ) > 0 ); ++i )
+		{
+			b2World_Step( worldId, 1.0f / 240.0f, 1 );
+		}
+		ENSURE( CountAwake( fluidId, liquidId ) == 0 && b2fNeedsFiling( b2fGetFluid( fluidId ) ) );
+		if ( round == 0 )
+		{
+			// Filed, then part of it woken, too gently to wake the rest
+			b2World_Step( worldId, 1.0f / 240.0f, 1 );
+			b2FluidRegion part = b2MakeBoxRegion( ( b2Pos ){ -0.7f, 0.0f }, ( b2Pos ){ 0.1f, 1.0f } );
+			b2Fluid_Accelerate( fluidId, liquidId, part, ( b2Vec2 ){ 0.001f, 0.0f } );
+			b2World_Step( worldId, 1.0f / 240.0f, 1 );
+			int woken = CountAwake( fluidId, liquidId );
+			ENSURE( woken > 0 && woken < b2Fluid_GetParticleCount( fluidId ) );
+		}
+	}
+
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	bodyDef.type = b2_kinematicBody;
+	bodyDef.position = ( b2Pos ){ -0.1f, 0.25f };
+	bodyDef.linearVelocity = ( b2Vec2 ){ 0.1f, 0.0f };
+	b2BodyId bodyId = b2CreateBody( worldId, &bodyDef );
+	b2ShapeDef shapeDef = b2DefaultShapeDef();
+	b2Polygon box = b2MakeSquare( 0.05f );
+	b2CreatePolygonShape( bodyId, &shapeDef, &box );
+	b2World_Step( worldId, 1.0f / 1000.0f, 1 );
+
+	// Near is within the bounds the solver has for the box, grown by half their side (b2fWakeHeld), less a little for
+	// what moved in this step
+	const b2fFluid* f = b2fGetFluid( fluidId );
+	const b2fShape* shape = NULL;
+	for ( int i = 0; i < f->shapes.count; ++i )
+	{
+		shape = f->bodies.data[f->shapes.data[i].bodyIndex].awake ? f->shapes.data + i : shape;
+	}
+	ENSURE( shape != NULL );
+	float grow = 0.5f * (float)( shape->maxX - shape->minX ) - 0.01f;
+	b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+	int near = 0, awake = 0;
+	for ( int i = 0; i < particles.count; ++i )
+	{
+		b2Pos p = particles.positions[i];
+		if ( shape->minX - grow < p.x && p.x < shape->maxX + grow && shape->minY - grow < p.y && p.y < shape->maxY + grow )
+		{
+			near += 1;
+			awake += particles.asleep[i] == 0 ? 1 : 0;
+		}
+	}
+	ENSURE( near > 10 && awake == near );
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
+// Two beds of sand asleep in one place that pass through each other. A lump thrown into one of them holds the same
+// stresses as with the other bed gone, which it leaves asleep.
+static int FluidFilterSand( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidId fluidId = MakeFilterTank( worldId, 0.05f );
+	b2LiquidId sands[2];
+	for ( int l = 0; l < 2; ++l )
+	{
+		b2LiquidDef sand = b2MakeSandDef();
+		sand.categoryBits = l == 0 ? 0x2 : 0x4;
+		sand.maskBits = ~(uint64_t)( l == 0 ? 0x4 : 0x2 );
+		sands[l] = b2CreateLiquid( fluidId, &sand );
+		b2Liquid_SpawnBox( sands[l], ( b2Pos ){ -0.65f, 0.03f }, ( b2Pos ){ 0.65f, 0.4f }, b2Vec2_zero );
+	}
+	b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+	for ( int i = 0; i < 1500 && memchr( particles.asleep, 0, (size_t)particles.count ) != NULL; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		particles = b2Fluid_GetParticles( fluidId );
+	}
+	ENSURE( memchr( particles.asleep, 0, (size_t)particles.count ) == NULL );
+	int size = b2World_GetSnapshot( worldId, NULL, 0 );
+	uint8_t* image = malloc( (size_t)size );
+	ENSURE( b2World_GetSnapshot( worldId, image, size ) == size );
+
+	b2Vec2 stresses[2][100];
+	int counts[2] = { 0, 0 };
+	for ( int run = 0; run < 2; ++run )
+	{
+		ENSURE( b2World_RestoreFromSnapshot( worldId, image, size ) );
+		if ( run == 1 )
+		{
+			b2Fluid_Remove( fluidId, sands[0], b2MakeBoxRegion( ( b2Pos ){ -2.0f, -1.0f }, ( b2Pos ){ 2.0f, 2.0f } ), FLT_MAX );
+			ENSURE( CountAwake( fluidId, sands[1] ) == 0 );
+		}
+		particles = b2Fluid_GetParticles( fluidId );
+		int first = 0;
+		for ( int i = 0; i < particles.count; ++i )
+		{
+			first = b2MaxInt( first, particles.ids[i] + 1 );
+		}
+		ENSURE( b2Liquid_SpawnBox( sands[1], ( b2Pos ){ -0.1f, 0.3f }, ( b2Pos ){ 0.1f, 0.45f }, ( b2Vec2 ){ 2.0f, -1.0f } ) > 0 );
+		b2World_Step( worldId, 1.0f / 240.0f, 1 );
+		b2World_Step( worldId, 1.0f / 240.0f, 1 );
+		ENSURE( CountAwake( fluidId, sands[0] ) == 0 );
+		particles = b2Fluid_GetParticles( fluidId );
+		for ( int i = 0; i < particles.count; ++i )
+		{
+			int at = particles.ids[i] - first;
+			if ( at >= 0 )
+			{
+				ENSURE( at < 100 );
+				stresses[run][at] = particles.shearStresses[i];
+				counts[run] += 1;
+			}
+		}
+	}
+	free( image );
+	b2DestroyWorld( worldId );
+	ENSURE( counts[0] == counts[1] && counts[0] > 5 );
+	float most = 0.0f, apart = 0.0f;
+	for ( int i = 0; i < counts[0]; ++i )
+	{
+		most = b2MaxFloat( most, b2Length( stresses[0][i] ) );
+		apart = b2MaxFloat( apart, b2Distance( stresses[0][i], stresses[1][i] ) );
+	}
+	ENSURE( most > 0.0f && apart < 0.001f * most );
+	return 0;
+}
+
 // What the liquid collides with: a grate it falls through, a crate it ignores and then lifts, two liquids that pass
 // through each other, a sensor that counts one of them, and an explosion that throws only one
 static int FluidFilter( void )
@@ -4052,6 +4300,9 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidPush );
 	RUN_SUBTEST( FluidFilter );
 	RUN_SUBTEST( FluidFilterApart );
+	RUN_SUBTEST( FluidFilterWakes );
+	RUN_SUBTEST( FluidFilterSand );
+	RUN_SUBTEST( FluidWakeFiled );
 	RUN_SUBTEST( FluidCrowdedSprings );
 	RUN_SUBTEST( FluidAdaptiveGravity );
 	RUN_SUBTEST( FluidCoarsenSpawns );
