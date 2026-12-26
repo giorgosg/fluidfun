@@ -35,6 +35,11 @@ Still liquid falls asleep and costs almost nothing. Once the pool of 10,000 abov
 0.19 ms on one worker and 0.14 ms on six. Anything that keeps the liquid moving, such as a running emitter or
 a body pushing through it, keeps the liquid near it awake.
 
+Changing settings wakes all the liquid in the world, however far away: `b2Liquid_SetDef`, also with the same
+settings, a new gravity, and adding or removing a liquid. A scene that changes a liquid's density a little every
+step, like the *Lava Lamp* sample while its waxes swap, keeps every pool awake for as long as it does. They fall
+asleep again about half a second after the last change. In a large world, change settings only when you need to.
+
 ## Bodies in the liquid
 
 Particles near a body stay fine, so bodies add particles. With 20 crates dropped into the pool of 10,000, the

@@ -264,7 +264,8 @@ typedef struct b2FluidDef
 	int maxCapacity;
 	/// Let still liquid fall asleep, as bodies do: a particle slower than 3 cm/s for half a second holds still and
 	/// costs much less until something wakes it. Bodies in liquid that is asleep around them may sleep too. It also
-	/// needs the world's sleep, b2World_EnableSleeping. On by default.
+	/// needs the world's sleep, b2World_EnableSleeping. On by default. A change of settings or of gravity wakes all the
+	/// fluid's liquid, wherever it is: see b2Liquid_SetDef.
 	bool enableSleep;
 
 	/// Used internally to detect a valid definition. DO NOT SET.
@@ -405,10 +406,10 @@ B2_API b2FluidProfile b2Fluid_GetProfile( b2FluidId fluidId );
  */
 
 /// Add a liquid to a fluid, which starts with none. Returns b2_nullLiquidId if the fluid already holds
-/// B2_MAX_LIQUIDS. Call between steps.
+/// B2_MAX_LIQUIDS. Wakes all the fluid's liquid, as b2Liquid_SetDef does. Call between steps.
 B2_API b2LiquidId b2CreateLiquid( b2FluidId fluidId, const b2LiquidDef* def );
 
-/// Remove a liquid and every particle of it. Call between steps.
+/// Remove a liquid and every particle of it. Wakes all the fluid's liquid, as b2Liquid_SetDef does. Call between steps.
 B2_API void b2DestroyLiquid( b2LiquidId liquidId );
 
 /// Whether the id names a liquid that still exists
@@ -421,6 +422,10 @@ B2_API bool b2Liquid_IsValid( b2LiquidId liquidId );
 ///
 /// Setting springStiffness to zero drops the liquid's springs in the next step. Raised from zero, its particles form
 /// springs in the next step as after a spawn, so jelly takes the shape it has then as its rest shape.
+///
+/// Every call wakes all the fluid's liquid, of every liquid in it and however far away, also with settings that are the
+/// same. While it is called every step, as to fade a density, no liquid in the world sleeps. It falls asleep again about
+/// half a second after the last call, where it is still. So in a large world call it only when something changes.
 B2_API void b2Liquid_SetDef( b2LiquidId liquidId, const b2LiquidDef* def );
 
 /// A liquid's settings as they are now
@@ -439,7 +444,8 @@ B2_API int b2Fluid_GetLiquidCount( b2FluidId fluidId );
 B2_API int b2Fluid_GetLiquids( b2FluidId fluidId, b2LiquidId* liquidArray, int capacity );
 
 /// Pull between particles of two different liquids of one fluid, in the units of b2LiquidDef::cohesion. It starts
-/// at zero, so liquids keep apart; a value near their own cohesion lets them cling to each other.
+/// at zero, so liquids keep apart; a value near their own cohesion lets them cling to each other. A new value wakes all
+/// the fluid's liquid, as b2Liquid_SetDef does; the same value again wakes none.
 B2_API void b2Liquid_SetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB, float cohesion );
 
 /// Pull between particles of two liquids of one fluid, as b2Liquid_SetCohesionBetween last set it, in either order.
@@ -453,7 +459,8 @@ B2_API float b2Liquid_GetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB
 /// A particle of the liquid beside sand with room gives itself up to it, and is removed once it is all gone. A grain keeps
 /// what it can hold, 0.4 of its room, and passes on the rest, mostly down, at the fastest of the speeds of the liquids that
 /// soak into its sand. It gets heavier by what it took in. The liquid does not come out again. A grain has one wetness, whatever
-/// it took in. The two have to collide (b2LiquidDef::categoryBits), and sand does not soak into sand.
+/// it took in. The two have to collide (b2LiquidDef::categoryBits), and sand does not soak into sand. A new speed wakes all
+/// the fluid's liquid, as b2Liquid_SetDef does; the same speed again wakes none.
 B2_API void b2Liquid_SetSoaking( b2LiquidId sandId, b2LiquidId liquidId, float speed );
 
 /// How fast a liquid soaks into sand, as b2Liquid_SetSoaking last set it
