@@ -136,7 +136,13 @@ public:
 		changed |= ImGui::SliderFloat( "Thickness, m^2/s", &m_def->liquid.kinematicViscosity, 0.0f, 50.0f, "%.2f", ImGuiSliderFlags_Logarithmic );
 		changed |= ImGui::SliderFloat( "Quad viscosity", &m_def->liquid.tuning.quadraticViscosity, 0.0f, 5.0f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Fast speed (0 off)", &m_def->liquid.tuning.adaptiveSpeed, 0.0f, 12.0f, "%.1f" );
-		ImGui::Text( "Size changes %d", p.sizeChanges );
+		// Only some steps change sizes, so the last count that was not zero
+		m_sizeChanges = p.sizeChanges > 0 ? p.sizeChanges : m_sizeChanges;
+		ImGui::Text( "Size changes %d", m_sizeChanges );
+		if ( ImGui::SliderInt( "Steps a size change", &m_def->fluid.adaptiveSteps, 1, 16 ) )
+		{
+			b2Fluid_SetAdaptiveSteps( m_fluid, m_def->fluid.adaptiveSteps );
+		}
 		changed |= ImGui::SliderFloat( "Full box", &m_def->fluid.adaptiveFullBox, 0.5f, 1.2f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Size tolerance", &m_def->liquid.tuning.adaptiveTolerance, 0.0f, 0.45f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Split/merge limit", &m_def->liquid.tuning.adaptiveLimit, 1.5f, 4.0f, "%.2f" );
@@ -219,6 +225,7 @@ public:
 	LabDef* m_def;
 	b2FluidId m_fluid;
 	float m_pointSize = 4.0f;
+	int m_sizeChanges = 0;
 };
 
 // Scenes that show the liquid off are under Fluid. Fluid Tests holds the ones built to stress or measure it.

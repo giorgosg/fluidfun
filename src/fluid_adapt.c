@@ -915,7 +915,6 @@ typedef struct b2fTargetPass
 	const b2fLiquidSizes* sizes;
 	const float* nearOf;
 	const b2fGradeBins* bins;
-	float memoryDecay;
 	bool settle;
 } b2fTargetPass;
 
@@ -965,11 +964,7 @@ static void TargetTask( int start, int end, int worker, void* context )
 		// Remembering recent speed means a particle near the threshold does not split and merge over and over
 		if ( fastSpeed > 0.0f )
 		{
-			float speed = f->adaptFlow[i];
-			float memory = f->speedMemory[i] * pass->memoryDecay;
-			memory = speed > memory ? speed : memory;
-			f->speedMemory[i] = memory;
-			float k = 2.0f * memory / fastSpeed - 1.0f;
+			float k = 2.0f * f->speedMemory[i] / fastSpeed - 1.0f;
 			k = k < 0.0f ? 0.0f : ( k > 1.0f ? 1.0f : k );
 			target += ( fineArea - target ) * k;
 		}
@@ -1052,21 +1047,53 @@ static b2CosSin RingDirection( int id, int c, int count )
 	return b2ComputeCosSin( 2.0f * B2_PI * turn );
 }
 
-// The first half of the size pass: depths, the bodies that grade, and each particle's target and class. Reads the
-// particles, the grid and the bodies as the step's last substep leaves them, and changes nothing the step's reports
-// read, so the last substep runs it on the workers (b2fSizeTargets). With no context, on this thread, as when
-// settling. Each particle's target is worked out on its own, so it does not depend on the worker count.
-static void SizeTargets( b2fFluid* f, b2SubStepContext* context, float elapsed, bool settle )
+// What the workers read to note what the boxes measured
+typedef struct b2fRememberPass
 {
-	uint64_t start = b2GetTicks();
-	int n = f->count;
+	b2fFluid* f;
+	const b2fLiquidSizes* sizes;
+	float decay;
+	bool settle;
+} b2fRememberPass;
 
-	// Mass linear in depth, as in Winchenbach et al. 2017, reaching the coarsest size at adaptiveDepth. That grows
-	// sizes fastest right at a surface, twice the finest within 0.4 m at the default settings, which keeps small, soft
-	// particles to a thin layer along a deep floor. Next to a moving body it cost lift, a quarter of it for a crate near
-	// the floor, so there size grows in a line with distance instead. Masses are the areas particles fill at rest,
-	// whatever the liquid.
-	float fineSize = f->def.particleSpacing, fineArea = f->fineArea;
+// A particle that was not measured gets a depth below zero, and keeps its size at the next change. The flow goes into
+// the memory of speed at once, so only depths wait for the change. Settling, a particle that keeps its size keeps its
+// memory too.
+static void RememberTask( int start, int end, int worker, void* context )
+{
+	B2_UNUSED( worker );
+	const b2fRememberPass* pass = context;
+	b2fFluid* f = pass->f;
+	for ( int i = start; i < end; ++i )
+	{
+		bool sized = pass->settle ? b2fWaitsForSize( f, i ) : Evaluated( f, i, false );
+		if ( f->adaptiveLiquids == false )
+		{
+			f->adaptDepth[i] = 0.0f;
+		}
+		if ( sized == false )
+		{
+			if ( pass->settle )
+			{
+				continue;
+			}
+			f->adaptDepth[i] = -1.0f;
+		}
+		if ( pass->sizes[f->liquid[i]].fastSpeed > 0.0f )
+		{
+			// Asleep out of reach of awake liquid, the flow round it is none, so its memory of speed fades
+			float memory = f->speedMemory[i] * pass->decay;
+			f->speedMemory[i] = sized && f->adaptFlow[i] > memory ? f->adaptFlow[i] : memory;
+		}
+	}
+}
+
+// The first half of the size pass: how deep each particle is, and its memory of the flow, faded by the seconds since the
+// last time. Reads the particles and the grid as the step's last substep leaves them, and changes nothing the step's
+// reports read, so the last substep runs it on the workers (b2fSizeTargets). With no context, on this thread. Each
+// particle's part is worked out on its own, so it does not depend on the worker count.
+static void MeasureSizes( b2fFluid* f, b2SubStepContext* context, float elapsed, bool settle )
+{
 	b2fLiquidSizes sizes[B2F_MAX_LIQUIDS];
 	float deepest;
 	bool wantFlow;
@@ -1099,8 +1126,14 @@ static void SizeTargets( b2fFluid* f, b2SubStepContext* context, float elapsed, 
 			done |= measured;
 		}
 	}
+	b2fRememberPass pass = { f, sizes, HalfPower( elapsed / B2F_SPEED_MEMORY ), settle };
+	b2SubStep_ParallelFor( context, RememberTask, f->count, 1024, &pass );
 	f->measureTime = b2GetMilliseconds( ticks );
+}
 
+// Marks the bodies that grade the liquid round them, in every step the size pass has a part in, whichever part
+static void MarkGraders( b2fFluid* f, bool settle )
+{
 	// A body that moves, by forces or kinematic, grades the liquid once liquid has come within reach of it, a
 	// contact's, in some substep of a step, and from then on for as long as it is gathered in every step the size pass
 	// runs, asleep or awake, in the liquid or out of it. Shapes are gathered well past the liquid, and a crate made
@@ -1129,8 +1162,22 @@ static void SizeTargets( b2fFluid* f, b2SubStepContext* context, float elapsed, 
 			entry[1] = (int)body->id.generation + 1;
 		}
 	}
+}
 
-	float memoryDecay = HalfPower( elapsed / B2F_SPEED_MEMORY );
+// Each particle's target and class, from the depths and speeds measured and the bodies where they are now. Like the
+// measuring, the last substep runs it on the workers, and it does not depend on their count.
+static void SizeTargets( b2fFluid* f, b2SubStepContext* context, bool settle )
+{
+	int n = f->count;
+
+	// Mass linear in depth, as in Winchenbach et al. 2017, reaching the coarsest size at adaptiveDepth. That grows
+	// sizes fastest right at a surface, twice the finest within 0.4 m at the default settings, which keeps small, soft
+	// particles to a thin layer along a deep floor. Next to a moving body it cost lift, a quarter of it for a crate near
+	// the floor, so there size grows in a line with distance instead. Masses are the areas particles fill at rest,
+	// whatever the liquid.
+	float fineSize = f->def.particleSpacing, fineArea = f->fineArea;
+	b2fLiquidSizes sizes[B2F_MAX_LIQUIDS];
+	LiquidSizes( f, sizes, NULL, NULL );
 
 	// First the size each particle's depth asks for, and how near a body must come to make it finer: about the depth
 	// itself, so up to the liquid's reach. Particles that keep their sizes get a negative distance.
@@ -1141,7 +1188,7 @@ static void SizeTargets( b2fFluid* f, b2SubStepContext* context, float elapsed, 
 	for ( int i = 0; i < n; ++i )
 	{
 		const b2fLiquidSizes* liquid = sizes + f->liquid[i];
-		bool stays = settle ? b2fWaitsForSize( f, i ) == false : Evaluated( f, i, false ) == false;
+		bool stays = settle ? b2fWaitsForSize( f, i ) == false : f->adaptDepth[i] < 0.0f || Evaluated( f, i, false ) == false;
 		if ( stays )
 		{
 			float s = f->size[i] / fineSize;
@@ -1149,11 +1196,6 @@ static void SizeTargets( b2fFluid* f, b2SubStepContext* context, float elapsed, 
 			f->adaptUsed[i] = 0;
 			f->adaptClass[i] = b2f_good;
 			nearOf[i] = -1.0f;
-			// Asleep out of reach of awake liquid, the flow round it is none, so its memory of speed fades
-			if ( settle == false && liquid->fastSpeed > 0.0f )
-			{
-				f->speedMemory[i] *= memoryDecay;
-			}
 			continue;
 		}
 
@@ -1182,12 +1224,12 @@ static void SizeTargets( b2fFluid* f, b2SubStepContext* context, float elapsed, 
 	b2fGradeBins bins;
 	BinGraders( f, nearOf, &bounds, anySized, &bins );
 
-	b2fTargetPass pass = { f, sizes, nearOf, &bins, memoryDecay, settle };
+	b2fTargetPass pass = { f, sizes, nearOf, &bins, settle };
 	b2SubStep_ParallelFor( context, TargetTask, n, 256, &pass );
-	f->targetsTime = b2GetMilliseconds( start );
 }
 
-// How much mass giver i gives this step, and whether it is removed: at most its rate per second over the step's time,
+// How much mass giver i gives in this change, and whether it is removed: at most its rate per second over the time since
+// the last change,
 // so its size and its neighbours' change a little at a time. One that is merging away is only removed once what is
 // left is that small, or a quarter of the finest, so it never shrinks to a speck with too short a reach to find
 // neighbours. Reads only the giver, which nothing changes before its own merge.
@@ -1527,15 +1569,52 @@ static bool SizesChange( const b2fFluid* f )
 	return f->adaptive && f->stepSubSteps > 0 && f->stepTime > 0.0f && f->h > 0.0f && f->count > 0 && f->asleepCount != f->count;
 }
 
+// Sizes change once a round of adaptiveSteps steps. The round's first step measures depths and the one half a round later
+// changes sizes by them, so that from two steps a round on no step does both halves, which cost about the same. Half a
+// round apart rather than in steps next to each other, so that with several steps a frame and a round of two frames each
+// frame does one of them. Between the two the depths go with their particles.
+static bool MeasureDue( const b2fFluid* f )
+{
+	return f->sizeStep == 0;
+}
+
+static bool ChangeDue( const b2fFluid* f )
+{
+	return f->depthsReady && f->sizeStep == f->def.adaptiveSteps / 2;
+}
+
+// This step's part of the pass up to the change itself
+static void PrepareChange( b2fFluid* f, b2SubStepContext* context )
+{
+	if ( MeasureDue( f ) )
+	{
+		MeasureSizes( f, context, f->measureElapsed + f->stepTime, false );
+		f->depthsReady = true;
+	}
+	MarkGraders( f, false );
+	if ( ChangeDue( f ) )
+	{
+		SizeTargets( f, context, false );
+	}
+}
+
 void b2fSizeTargets( b2fFluid* f, b2SubStepContext* context )
 {
 	f->targetsSubStep = 0;
 	f->candidatesFound = false;
+	f->measureTime = 0.0f;
 	if ( SizesChange( f ) )
 	{
-		SizeTargets( f, context, f->stepTime, false );
-		FindAllCandidates( f, context, f->stepTime );
+		uint64_t ticks = b2GetTicks();
+		// A round made shorter since the last step starts again
+		f->sizeStep = f->sizeStep < f->def.adaptiveSteps ? f->sizeStep : 0;
+		PrepareChange( f, context );
+		if ( ChangeDue( f ) )
+		{
+			FindAllCandidates( f, context, f->changeElapsed + f->stepTime );
+		}
 		f->targetsSubStep = f->stepSubSteps;
+		f->targetsTime = b2GetMilliseconds( ticks );
 	}
 }
 
@@ -1545,19 +1624,31 @@ bool b2fAdaptSizes( b2fFluid* f )
 	f->targetsSubStep = 0;
 	bool listed = f->candidatesFound && targetsSubStep == f->stepSubSteps;
 	f->candidatesFound = false;
+	f->sizeChanges = 0;
 	if ( SizesChange( f ) == false )
 	{
 		return false;
 	}
 
-	// The last substep worked out the targets, unless no substep reached them, as when every particle slept through
-	// the last one; then here, and timed with the rest
+	// The last substep did all up to the change, unless no substep reached it, as when every particle slept through the
+	// last one; then here, and timed with the rest
 	if ( targetsSubStep != f->stepSubSteps )
 	{
-		SizeTargets( f, NULL, f->stepTime, false );
+		f->measureTime = 0.0f;
 		f->targetsTime = 0.0f;
+		f->sizeStep = f->sizeStep < f->def.adaptiveSteps ? f->sizeStep : 0;
+		PrepareChange( f, NULL );
 	}
-	ExchangeMass( f, f->stepTime, false, listed );
+
+	f->measureElapsed = MeasureDue( f ) ? 0.0f : f->measureElapsed + f->stepTime;
+	f->changeElapsed += f->stepTime;
+	if ( ChangeDue( f ) )
+	{
+		ExchangeMass( f, f->changeElapsed, false, listed );
+		f->changeElapsed = 0.0f;
+		f->depthsReady = false;
+	}
+	f->sizeStep = f->sizeStep + 1 < f->def.adaptiveSteps ? f->sizeStep + 1 : 0;
 	return true;
 }
 
@@ -1744,7 +1835,9 @@ void b2fCoarsenSpawned( b2fFluid* f, b2SubStepContext* context, float h )
 	for ( int pass = 0; pass < B2F_COARSEN_PASSES; ++pass )
 	{
 		b2fSortParticles( f, context );
-		SizeTargets( f, context, 0.0f, true );
+		MeasureSizes( f, context, 0.0f, true );
+		MarkGraders( f, true );
+		SizeTargets( f, context, true );
 		ExchangeMass( f, 0.0f, true, false );
 		if ( f->sizeChanges == 0 )
 		{

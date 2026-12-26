@@ -118,6 +118,7 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		b2Liquid_SetDef( s->water, &water );
 		b2Fluid_SetAdaptiveDepth( s->fluid, 6.0f );
 		b2Fluid_SetAdaptiveFullBox( s->fluid, 0.85f );
+		b2Fluid_SetAdaptiveSteps( s->fluid, 3 );
 		b2Fluid_SetMaxCapacity( s->fluid, 100000 );
 	}
 	if ( frame == 3 )

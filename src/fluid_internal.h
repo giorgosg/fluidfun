@@ -154,6 +154,11 @@ extern const float b2fWallMoments[B2F_WALL_TABLE_SIZE + 1][3];
 // sorted, copied and cleared with the particle fields
 #define B2F_SPEED_FIELDS( X ) X( float, speedMemory )
 
+// A particle field only adaptive sizes use, made with the working values below: how deep the particle was when the size
+// pass last measured, or below zero if it was not measured, having been asleep out of reach of awake liquid or not yet
+// there. The step that changes sizes reads it, so the sorts carry it only from the measuring until then (depthsReady).
+#define B2F_DEPTH_FIELDS( X ) X( float, adaptDepth )
+
 // Working values that compaction carries along with the particle fields, though sorting does not: the size pass's own
 // compaction keeps the classes and targets for the splits that follow it. Only adaptive sizes use them.
 #define B2F_CARRIED_FIELDS( X )                                                                                         \
@@ -174,8 +179,7 @@ extern const float b2fWallMoments[B2F_WALL_TABLE_SIZE + 1][3];
 // sizes vary, and the size pass's measurements and scratch. Made with the carried fields once some liquid is
 // adaptive.
 #define B2F_ADAPT_FIELDS( X )                                                                                           \
-	X( int, window ) X( int, sortBlock ) X( float, adaptDepth ) X( float, adaptFlow ) X( float, adaptMass )            \
-		X( unsigned char, adaptUsed )
+	X( int, window ) X( int, sortBlock ) X( float, adaptFlow ) X( float, adaptMass ) X( unsigned char, adaptUsed )
 
 #define B2F_DECLARE_FIELD( type, name ) type* name;
 
@@ -801,6 +805,7 @@ struct b2fFluid
 	bool shapesDropped;
 
 	B2F_PARTICLE_FIELDS( B2F_DECLARE_FIELD )
+	B2F_DEPTH_FIELDS( B2F_DECLARE_FIELD )
 	B2F_SPEED_FIELDS( B2F_DECLARE_FIELD )
 	B2F_SPRING_FIELDS( B2F_DECLARE_FIELD )
 	B2F_GRAIN_FIELDS( B2F_DECLARE_FIELD )
@@ -809,6 +814,7 @@ struct b2fFluid
 	struct
 	{
 		B2F_PARTICLE_FIELDS( B2F_DECLARE_FIELD )
+		B2F_DEPTH_FIELDS( B2F_DECLARE_FIELD )
 		B2F_SPEED_FIELDS( B2F_DECLARE_FIELD )
 		B2F_SPRING_FIELDS( B2F_DECLARE_FIELD )
 		B2F_GRAIN_FIELDS( B2F_DECLARE_FIELD )
@@ -940,6 +946,11 @@ struct b2fFluid
 	// liquid by the body, and the body's generation plus one then, zero for none (fluid_adapt.c)
 	b2Array( int ) gradedBodies;
 	int gradeSerial;
+	// The size pass goes in rounds of def.adaptiveSteps steps (fluid_adapt.c): this step's place in the round, seconds
+	// run since the last measuring and the last change of sizes, and whether depths are measured and not yet used
+	int sizeStep;
+	float measureElapsed, changeElapsed;
+	bool depthsReady;
 	// What each chunk of particles gives each body in a substep, B2F_CHUNK_COUNT times the bodies, then the totals,
 	// summed afterwards. A chunk reaches few of the bodies, so only the slots it writes are cleared and summed: each
 	// slot holds the substep's serial in reactionStamps once written in it, and each chunk lists the bodies it wrote,
@@ -1012,8 +1023,8 @@ struct b2fFluid
 	// This step's substeps, which ran inside the solver's, for the world's profile
 	float subStepTime;
 	float measureTime;
-	// The size pass's first half, in the step's last substep (b2fSizeTargets): its time, the substep it ran in, counted
-	// from 1, or 0 when it did not run, and the substeps this step runs
+	// The size pass's part in the step's last substep (b2fSizeTargets): its time, the substep it ran in, counted from 1,
+	// or 0 when it did not run, and the substeps this step runs
 	float targetsTime;
 	int targetsSubStep;
 	int stepSubStepCount;
@@ -1096,6 +1107,10 @@ static inline void b2fCopyParticle( b2fFluid* f, int to, int from )
 {
 #define B2F_COPY_FIELD( type, name ) f->name[to] = f->name[from];
 	B2F_PARTICLE_FIELDS( B2F_COPY_FIELD )
+	if ( f->adaptMass != NULL )
+	{
+		B2F_DEPTH_FIELDS( B2F_COPY_FIELD )
+	}
 	if ( f->speedMemory != NULL )
 	{
 		B2F_SPEED_FIELDS( B2F_COPY_FIELD )
@@ -1119,6 +1134,10 @@ static inline void b2fClearParticle( b2fFluid* f, int i )
 {
 #define B2F_CLEAR_FIELD( type, name ) f->name[i] = ( type ){ 0 };
 	B2F_PARTICLE_FIELDS( B2F_CLEAR_FIELD )
+	if ( f->adaptMass != NULL )
+	{
+		f->adaptDepth[i] = -1.0f;
+	}
 	if ( f->speedMemory != NULL )
 	{
 		B2F_SPEED_FIELDS( B2F_CLEAR_FIELD )
@@ -1493,9 +1512,9 @@ void b2fFinishStep( b2fFluid* f );
 void b2fFreeState( b2fFluid* f );
 
 // adapt.c
-// The size pass, at the end of a step that ran substeps. Returns whether it ran.
-// Works out the particles' target sizes on the workers, in the step's last substep, for b2fAdaptSizes to change sizes
-// toward at the end of the step
+// The size pass, over the steps of a round. In the step's last substep, on the workers, b2fSizeTargets measures depths or
+// works out the particles' target sizes, as the step's place in the round asks. At the end of the step b2fAdaptSizes
+// changes sizes toward the targets if this step does. It returns whether the pass had a step to take part in.
 void b2fSizeTargets( b2fFluid* f, b2SubStepContext* context );
 bool b2fAdaptSizes( b2fFluid* f );
 // Whether particle i is one of those that take their sizes at the start of the next step

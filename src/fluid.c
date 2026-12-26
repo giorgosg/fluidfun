@@ -34,7 +34,7 @@ b2LiquidDef b2DefaultLiquidDef( void )
 	def.tuning.adaptiveSpeed = 0.0f;
 	def.tuning.adaptiveTolerance = 0.3f;
 	def.tuning.adaptiveLimit = 3.0f;
-	def.tuning.adaptiveRate = 3.0f;
+	def.tuning.adaptiveRate = 1.5f;
 	def.tuning.spawnSpacing = 1.09f;
 	def.tuning.shearStiffness = 0.3f;
 	def.categoryBits = B2_DEFAULT_CATEGORY_BITS;
@@ -148,6 +148,7 @@ b2FluidDef b2DefaultFluidDef( void )
 	def.particleSpacing = 0.08f * b2_lengthUnitsPerMeter;
 	def.adaptiveDepth = 12.0f * b2_lengthUnitsPerMeter;
 	def.adaptiveFullBox = 0.9f;
+	def.adaptiveSteps = 2;
 	def.capacity = 4096;
 	def.maxCapacity = 1000000;
 	def.enableSleep = true;
@@ -163,6 +164,7 @@ static bool IsValidFluidDef( const b2FluidDef* def )
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->particleSpacing ) && def->particleSpacing > 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->adaptiveDepth ) && def->adaptiveDepth > 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->adaptiveFullBox ) && def->adaptiveFullBox > 0.0f, false );
+	B2_CHECK_INPUT_RETURN( def->adaptiveSteps >= 1, false );
 	B2_CHECK_INPUT_RETURN( def->capacity >= 0 && def->maxCapacity >= 0, false );
 	return true;
 }
@@ -271,9 +273,13 @@ void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs, boo
 	if ( adapt && f->adaptMass == NULL )
 	{
 #define B2F_ALLOC_FIELD( type, name ) f->name = AllocArrayZero( f, n * sizeof( type ) );
+#define B2F_ALLOC_SORTED( type, name ) f->sorted.name = AllocArrayZero( f, n * sizeof( type ) );
 		B2F_CARRIED_FIELDS( B2F_ALLOC_FIELD )
 		B2F_ADAPT_FIELDS( B2F_ALLOC_FIELD )
+		B2F_DEPTH_FIELDS( B2F_ALLOC_FIELD )
+		B2F_DEPTH_FIELDS( B2F_ALLOC_SORTED )
 #undef B2F_ALLOC_FIELD
+#undef B2F_ALLOC_SORTED
 	}
 	if ( speed && f->speedMemory == NULL )
 	{
@@ -568,6 +574,8 @@ void b2FreeFluid( b2fFluid* f )
 	{
 		B2F_CARRIED_FIELDS( B2F_FREE_FIELD )
 		B2F_ADAPT_FIELDS( B2F_FREE_FIELD )
+		B2F_DEPTH_FIELDS( B2F_FREE_FIELD )
+		B2F_DEPTH_FIELDS( B2F_FREE_SORTED )
 	}
 	if ( f->speedMemory != NULL )
 	{
@@ -711,6 +719,20 @@ float b2Fluid_GetAdaptiveFullBox( b2FluidId fluidId )
 	return b2fGetFluid( fluidId )->def.adaptiveFullBox;
 }
 
+// Asleep particles keep their sizes however often the others change theirs, so this wakes none
+void b2Fluid_SetAdaptiveSteps( b2FluidId fluidId, int adaptiveSteps )
+{
+	B2_CHECK_INPUT( adaptiveSteps >= 1 );
+	b2fFluid* f = b2fGetFluid( fluidId );
+	f->def.adaptiveSteps = adaptiveSteps;
+	B2_REC( f->world, FluidSetAdaptiveSteps, fluidId, adaptiveSteps );
+}
+
+int b2Fluid_GetAdaptiveSteps( b2FluidId fluidId )
+{
+	return b2fGetFluid( fluidId )->def.adaptiveSteps;
+}
+
 void b2Fluid_EnableSleep( b2FluidId fluidId, bool flag )
 {
 	b2fFluid* f = b2fGetFluid( fluidId );
@@ -838,6 +860,8 @@ bool b2fGrow( b2fFluid* f, int needed )
 	{
 		B2F_CARRIED_FIELDS( B2F_GROW_FIELD )
 		B2F_ADAPT_FIELDS( B2F_GROW_FIELD )
+		B2F_DEPTH_FIELDS( B2F_GROW_FIELD )
+		B2F_DEPTH_FIELDS( B2F_GROW_SORTED )
 	}
 	if ( f->speedMemory != NULL )
 	{
@@ -1466,7 +1490,7 @@ void b2FluidSubStep( b2SubStepContext* context, int subStepIndex, float h, b2fFl
 	b2fUpdateVelocities( f, context );
 	f->profile.collide += b2GetMillisecondsAndReset( &ticks ) - ( f->profile.sleep - sleepBefore );
 
-	// The size pass's first half, on the workers, once the last substep has moved the particles
+	// What the size pass can do on the workers, once the last substep has moved the particles
 	if ( f->stepSubSteps == f->stepSubStepCount )
 	{
 		b2fSoak( f, context );

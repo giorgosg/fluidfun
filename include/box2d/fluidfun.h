@@ -90,9 +90,11 @@ typedef struct b2LiquidTuning
 	float adaptiveTolerance;
 	/// A particle splits above this many times its target mass, and merges into its neighbours below one over it.
 	float adaptiveLimit;
-	/// Most mass a particle passes to its neighbours per second, as a fraction of its target. Sizes change once a
-	/// step, by this times the step's time, so merges and mass sharing take several steps at small values, and one
-	/// step at the step rate or above, which moves everything at once. The default of 3 is 0.05 a step at 60 Hz.
+	/// Most mass a particle passes to its neighbours per second, as a fraction of its target. Each change of sizes
+	/// moves up to this times the time since the last one, b2FluidDef::adaptiveSteps steps ago, so merges and mass
+	/// sharing take several changes at small values, and one where that comes to 1 or more, which moves everything at
+	/// once. The more a change may move, the coarser the liquid settles. The default of 1.5 is 0.05 a change with two
+	/// steps of 1/60 s between them.
 	float adaptiveRate;
 	/// How far apart a spawn lays its particles, in a triangular lattice, and an emitter its rows. In units of the
 	/// solver's lattice, particleSpacing / 1.125, so the default of 1.09 is 0.97 of particleSpacing. Liquid rests looser
@@ -230,13 +232,20 @@ typedef struct b2FluidDef
 	float adaptiveDepth;
 	/// How full a box has to be, compared with liquid at rest, to count as full
 	float adaptiveFullBox;
+	/// Steps from one change of the particles' sizes to the next, 2 by default. The first step of each round measures
+	/// how deep every particle is, and the one half a round later changes sizes by it, so with 2 each step does one of
+	/// the two and they cost about the same. With several short steps a frame, make it larger: 8 with four steps of
+	/// 1/240 s a frame changes sizes as often as 2 at 60 Hz, and each frame does one of the two. At 1 every step does
+	/// both. Longer rounds of steps that are not shorter move more mass at each change, so the liquid settles coarser:
+	/// lower b2LiquidTuning::adaptiveRate as much to keep it as fine.
+	int adaptiveSteps;
 	/// How many particles the fluid makes room for at the start, over all its liquids. When a spawn, an emitter or a
 	/// particle splitting needs more, the fluid doubles its room, up to maxCapacity. Growing happens only between steps
 	/// and does not change how the liquid moves. The default of 4096 is about 2 MB, and a scene with more grows into
 	/// it once.
 	int capacity;
-	/// The most particles the fluid will grow to hold. Each particle of room takes 288 bytes with uniform sizes, 314
-	/// once some liquid has adaptive sizes, as the default liquid does, and 322 once one also has adaptiveSpeed;
+	/// The most particles the fluid will grow to hold. Each particle of room takes 288 bytes with uniform sizes, 318
+	/// once some liquid has adaptive sizes, as the default liquid does, and 326 once one also has adaptiveSpeed;
 	/// springs add 28 to 44, sand 32, and a build for large worlds 32 more. Springs themselves take 12 bytes each, and 24 more
 	/// for the scratch steps work them out in, which is kept, so about 220 bytes for each particle of jelly, which has
 	/// about 6. So the default of 1,000,000 is up to 0.33 GB, or 0.37 GB with springs and about 0.6 GB full of jelly.
@@ -271,13 +280,14 @@ typedef struct b2FluidProfile
 	/// The sleep passes, taken out of the parts above: the shell, spring groups, counting the asleep and waking the
 	/// bodies the liquid reached. The checks other passes make for each asleep particle stay in those passes.
 	float sleep;
-	/// After the substeps, changing sizes
+	/// Measuring the liquid and changing sizes, in the last substep and after it. Zero in the steps that do neither
+	/// (b2FluidDef::adaptiveSteps)
 	float sizes;
-	/// Part of sizes spent measuring depth, flow and distance to bodies
+	/// Part of sizes spent measuring depth and flow
 	float measure;
 	/// The fluid's whole step
 	float total;
-	/// Splits, merges and mass shares at the end of the last step
+	/// Splits, merges and mass shares at the end of the last step, zero if it did not change sizes
 	int sizeChanges;
 } b2FluidProfile;
 
@@ -342,6 +352,12 @@ B2_API void b2Fluid_SetAdaptiveFullBox( b2FluidId fluidId, float adaptiveFullBox
 
 /// The fluid's b2FluidDef::adaptiveFullBox
 B2_API float b2Fluid_GetAdaptiveFullBox( b2FluidId fluidId );
+
+/// Change b2FluidDef::adaptiveSteps, 1 or more, from the next step on
+B2_API void b2Fluid_SetAdaptiveSteps( b2FluidId fluidId, int adaptiveSteps );
+
+/// The fluid's b2FluidDef::adaptiveSteps
+B2_API int b2Fluid_GetAdaptiveSteps( b2FluidId fluidId );
 
 /// Whether still liquid may fall asleep, b2FluidDef::enableSleep. Turning it off wakes every particle. Particles sleep
 /// only while the world's sleep is on as well.
