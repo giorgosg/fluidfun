@@ -3428,6 +3428,92 @@ static int FluidSand( void )
 	return 0;
 }
 
+// Three layers of liquid in one place that pass through each other, all asleep. While the first is stirred the others
+// sleep on, and take no part in the substep, so they cost next to nothing. Then a drop of the second falls in, which
+// wakes its own layer, and the third has still not moved.
+static int FluidSleepingLayers( void )
+{
+	for ( int sized = 0; sized < 2; ++sized )
+	{
+		b2WorldDef worldDef = b2DefaultWorldDef();
+		b2WorldId worldId = b2CreateWorld( &worldDef );
+		b2BodyDef bodyDef = b2DefaultBodyDef();
+		b2BodyId groundId = b2CreateBody( worldId, &bodyDef );
+		b2ShapeDef shapeDef = b2DefaultShapeDef();
+		b2Polygon floor = b2MakeOffsetBox( 0.9f, 0.1f, ( b2Vec2 ){ 0.0f, -0.1f }, b2Rot_identity );
+		b2Polygon left = b2MakeOffsetBox( 0.1f, 1.0f, ( b2Vec2 ){ -0.8f, 1.0f }, b2Rot_identity );
+		b2Polygon right = b2MakeOffsetBox( 0.1f, 1.0f, ( b2Vec2 ){ 0.8f, 1.0f }, b2Rot_identity );
+		b2CreatePolygonShape( groundId, &shapeDef, &floor );
+		b2CreatePolygonShape( groundId, &shapeDef, &left );
+		b2CreatePolygonShape( groundId, &shapeDef, &right );
+
+		b2FluidDef def = b2DefaultFluidDef();
+		def.capacity = 2000;
+		b2FluidId fluidId = b2CreateFluid( worldId, &def );
+		b2LiquidId liquids[3];
+		for ( int l = 0; l < 3; ++l )
+		{
+			b2LiquidDef liquid = b2DefaultLiquidDef();
+			liquid.tuning.adaptiveRatio = sized != 0 ? liquid.tuning.adaptiveRatio : 1.0f;
+			liquid.categoryBits = (uint64_t)0x2 << l;
+			liquid.maskBits = ~( (uint64_t)0xE & ~liquid.categoryBits );
+			liquids[l] = b2CreateLiquid( fluidId, &liquid );
+			b2Liquid_SpawnBox( liquids[l], ( b2Pos ){ -0.65f, 0.05f }, ( b2Pos ){ 0.65f, 0.5f }, b2Vec2_zero );
+		}
+		b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+		for ( int i = 0; i < 1500 && memchr( particles.asleep, 0, (size_t)particles.count ) != NULL; ++i )
+		{
+			b2World_Step( worldId, 1.0f / 60.0f, 4 );
+			particles = b2Fluid_GetParticles( fluidId );
+		}
+		ENSURE( memchr( particles.asleep, 0, (size_t)particles.count ) == NULL );
+
+		// Where the third liquid sleeps, by id, since the particles are sorted as they move
+		int third = b2Liquid_GetIndex( liquids[2] ), ids = 0;
+		for ( int i = 0; i < particles.count; ++i )
+		{
+			ids = b2MaxInt( ids, particles.ids[i] + 1 );
+		}
+		b2Pos* places = calloc( (size_t)ids, sizeof( b2Pos ) );
+		for ( int i = 0; i < particles.count; ++i )
+		{
+			places[particles.ids[i]] = particles.positions[i];
+		}
+
+		b2FluidRegion tank = b2MakeBoxRegion( ( b2Pos ){ -1.0f, 0.0f }, ( b2Pos ){ 1.0f, 2.0f } );
+		const b2fFluid* f = b2fGetFluid( fluidId );
+		for ( int i = 0; i < 150; ++i )
+		{
+			if ( i == 60 )
+			{
+				b2Liquid_SpawnBox( liquids[1], ( b2Pos ){ -0.2f, 1.0f }, ( b2Pos ){ 0.2f, 1.3f }, ( b2Vec2 ){ 0.0f, -2.0f } );
+			}
+			b2Fluid_Accelerate( fluidId, liquids[0], tank, ( b2Vec2 ){ i / 30 % 2 == 0 ? 0.1f : -0.1f, 0.0f } );
+			b2World_Step( worldId, 1.0f / 60.0f, 4 );
+			particles = b2Fluid_GetParticles( fluidId );
+			int awake[3] = { 0, 0, 0 }, total[3] = { 0, 0, 0 };
+			for ( int k = 0; k < particles.count; ++k )
+			{
+				int l = particles.liquids[k];
+				total[l] += 1;
+				awake[l] += particles.asleep[k] == 0 ? 1 : 0;
+				if ( l == third )
+				{
+					b2Pos p = particles.positions[k], q = places[particles.ids[k]];
+					ENSURE( particles.ids[k] < ids && p.x == q.x && p.y == q.y );
+				}
+			}
+			int second = b2Liquid_GetIndex( liquids[1] );
+			ENSURE( total[third] > 50 && awake[third] == 0 );
+			ENSURE( i >= 60 || ( awake[second] == 0 && f->shellCount == 0 ) );
+			ENSURE( i != 100 || awake[second] > total[second] / 2 );
+		}
+		free( places );
+		b2DestroyWorld( worldId );
+	}
+	return 0;
+}
+
 // What drawing needs of each particle, against the particles themselves, and the count of changes, which stands still only while
 // nothing does
 static int FluidDrawParticles( void )
@@ -3987,6 +4073,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidSizeSteps );
 	RUN_SUBTEST( FluidSearchSubSteps );
 	RUN_SUBTEST( FluidSand );
+	RUN_SUBTEST( FluidSleepingLayers );
 	RUN_SUBTEST( FluidDrawParticles );
 	RUN_SUBTEST( FluidSurface );
 	RUN_SUBTEST( FluidSurfaceCorners );

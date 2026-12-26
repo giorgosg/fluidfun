@@ -68,6 +68,8 @@ static inline void b2fGrowTable( b2Array( int ) * table, int index, int value )
 // clash with it
 typedef float b2fFloat;
 b2DeclareArrayNative( b2fFloat );
+typedef uint32_t b2fLiquidSet;
+b2DeclareArrayNative( b2fLiquidSet );
 
 #define B2F_CHUNK_COUNT 64
 #define B2F_CONTACTS_PER_PARTICLE 4
@@ -391,6 +393,11 @@ typedef struct b2fGrid
 	// the largest whose reach touches each block (while the grid is built, the largest particle in each block)
 	b2Array( b2fFloat ) blockSize;
 	b2Array( b2fFloat ) blockReach;
+	// The liquids in each block, a bit each, for the asleep and awake particles to find where only liquid they pass
+	// through is near (b2fFindBlockLiquids), and in all of them. While every liquid pushes on every other, the table is
+	// empty and liquids has every bit.
+	b2Array( b2fLiquidSet ) blockLiquids;
+	uint32_t liquids;
 	// The largest particle in the grid, and the largest the border makes room for, on the solver's lattice
 	float sizeLargest, largest;
 } b2fGrid;
@@ -415,6 +422,29 @@ static inline int b2fGridCell( const b2fGrid* grid, b2Pos p, int* cx, int* cy )
 	*cx = (int)( tx > lo ? ( tx < hiX ? tx : hiX ) : lo );
 	*cy = (int)( ty > lo ? ( ty < hiY ? ty : hiY ) : lo );
 	return *cy * grid->width + *cx;
+}
+
+// Whether the blocks touched by the square of cells within reach of a cell hold any of the liquids in sees. Without
+// the table of them they may.
+static inline bool b2fBlocksHold( const b2fGrid* grid, int cx, int cy, int reach, uint32_t sees )
+{
+	if ( grid->blockLiquids.count == 0 )
+	{
+		return true;
+	}
+	int bw = ( grid->width + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT;
+	int x0 = b2MaxInt( cx - reach, 0 ) >> B2F_BLOCK_SHIFT, x1 = b2MinInt( cx + reach, grid->width - 1 ) >> B2F_BLOCK_SHIFT;
+	int y0 = b2MaxInt( cy - reach, 0 ) >> B2F_BLOCK_SHIFT, y1 = b2MinInt( cy + reach, grid->height - 1 ) >> B2F_BLOCK_SHIFT;
+	uint32_t holds = 0;
+	for ( int y = y0; y <= y1; ++y )
+	{
+		const b2fLiquidSet* row = grid->blockLiquids.data + y * bw;
+		for ( int x = x0; x <= x1; ++x )
+		{
+			holds |= row[x];
+		}
+	}
+	return ( holds & sees ) != 0;
 }
 
 // The cells from a to b along an axis of a grid, clamped inside its border as particles' cells are, so every particle
@@ -1284,6 +1314,9 @@ bool b2fNeedsFiling( const b2fFluid* f );
 void b2fFileAsleep( b2fFluid* f, b2SubStepContext* context );
 // Sorts the awake particles into the grid, and gives them their cells there and in the sleep grid
 void b2fSortAwake( b2fFluid* f, b2SubStepContext* context );
+// Finds which liquids each block of a grid holds, or clears the table of them while every liquid pushes on every other.
+// With from, the particles are not in the grid's order yet, and particle from[k] is the one to go to k.
+void b2fFindBlockLiquids( b2fFluid* f, b2SubStepContext* context, b2fGrid* grid, const int* from );
 // Finds which awake particles need to search further than their windows for those they will meet in the next ahead
 // seconds, just after the sort (closingCells)
 void b2fFindClosing( b2fFluid* f, b2SubStepContext* context, float ahead );
