@@ -166,15 +166,8 @@ static b2fSurfaceBounds MakeBlobs( const b2fFluid* f, b2fSurface* s, const b2Flu
 		{
 			continue;
 		}
-		float size = f->size[i];
-		if ( f->wetness != NULL && ( f->soakingLiquids >> l & 1u ) != 0 )
-		{
-			// Sand has taken in this share of it, which its size does not show
-			float left = 1.0f - f->wetness[i];
-			size *= left > 0.0f ? sqrtf( left ) : 0.0f;
-		}
 		double x = (double)f->pos[i].x * inverse - baseX, y = (double)f->pos[i].y * inverse - baseY;
-		double reach = (double)( B2F_BLOB_REACH * size ) * inverse;
+		double reach = (double)( B2F_BLOB_REACH * b2fDrawnSize( f, i ) ) * inverse;
 		// Written so that a position that is not a number is left out too
 		if ( ( reach > 0.0 && x + reach > lowX && x - reach < highX && y + reach > lowY && y - reach < highY && fabs( x ) + reach < most &&
 			   fabs( y ) + reach < most ) == false )
@@ -710,16 +703,11 @@ b2FluidSurface b2Fluid_BuildSurface( b2FluidId fluidId, const b2FluidSurfaceDef*
 	B2_CHECK_INPUT_RETURN( b2IsValidAABB( def->view ), empty );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->cellSize ) && def->cellSize >= 0.0f, empty );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->threshold ) && def->threshold > 0.0f, empty );
-	B2_CHECK_INPUT_RETURN( def->liquidCount >= 0 && ( def->liquidCount == 0 || def->liquids != NULL ), empty );
 	b2fFluid* f = b2fGetFluid( fluidId );
-
-	uint32_t liquids = def->liquidCount == 0 ? UINT32_MAX : 0;
-	for ( int i = 0; i < def->liquidCount; ++i )
+	uint32_t liquids;
+	if ( b2fLiquidMask( f, def->liquids, def->liquidCount, &liquids ) == false )
 	{
-		b2fFluid* owner;
-		int l = b2fGetLiquid( def->liquids[i], &owner );
-		B2_CHECK_INPUT_RETURN( owner == f, empty );
-		liquids |= 1u << l;
+		return empty;
 	}
 
 	if ( f->surface == NULL )

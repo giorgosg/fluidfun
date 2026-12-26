@@ -28,6 +28,7 @@ static bool AddParticle( b2fFluid* f, int liquid, b2fCoord x, b2fCoord y, float 
 		return false;
 	}
 	int i = f->count++;
+	f->world->fluidChanges += 1;
 	f->gridStale = true;
 	b2fClearParticle( f, i );
 	f->pos[i].x = x;

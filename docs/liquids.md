@@ -393,15 +393,58 @@ pull them back into the screen to make the sides of a solid.
   large world set `def.origin` to the camera's position too: what comes back is relative to it.
 - **Liquids drawn together share their edges**, with no gap between them. To draw liquids over each other, list
   each group in `def.liquids` and call once a group.
-- **Leave sand out.** Its grains look better drawn one by one, as below.
+- **Leave sand out.** Its grains look better drawn one by one: see the next part.
 - **`def.cellSize` trades smoothness for time.** Twice as large takes about a quarter of the time. The default is half
   a particle.
 - **Turn off what you do not use**, with `def.triangles` or `def.outlines`.
 - **It lasts until the next call.** A step does not change it.
 
+### As grains
+
+Sand looks best drawn grain by grain. `b2Fluid_GetDrawParticles` writes what that needs into your buffer, 16 bytes a
+particle, ready for the GPU as it is:
+
+```c
+b2FluidDrawDef def = b2DefaultFluidDrawDef();
+def.origin = cameraPosition;
+def.view = cameraView;
+def.liquids = &sandId;
+def.liquidCount = 1;
+int count = b2Fluid_GetDrawParticles( fluidId, &def, mappedBuffer, capacity );
+// draw count quads, each from one b2FluidDrawParticle
+```
+
+Each has a position, a size, and four numbers from 0 to 255: its liquid, its wetness, its speed, and `grain`, a random
+number of its own that it keeps. How they look is up to you. A table with a row for each liquid holds what differs between
+them, such as a dry and a wet colour:
+
+```glsl
+Look look = looks[liquid];
+vec3 color = mix( look.dry, look.wet, wetness );
+color *= 1.0 + look.graininess * ( grain - 0.5 );
+color = mix( color, vec3( 1.0 ), look.foam * speed );
+```
+
+The same works for water, for foam or drops over the shapes above.
+
+### Only when it changes
+
+Liquid at rest sleeps, and its picture stays the same. `b2Fluid_GetChangeCount` tells you when it does not:
+
+```c
+uint64_t changes = b2Fluid_GetChangeCount( fluidId );
+if ( changes != drawnChanges )
+{
+	drawnChanges = changes;
+	// build the surface or fill the buffer again
+}
+```
+
+If you give a view, do it again when the view changes too.
+
 ### As particles
 
-`b2Fluid_GetParticles` gives you the fluid's own arrays, with no copy:
+For everything else a particle has, `b2Fluid_GetParticles` gives you the fluid's own arrays, with no copy:
 
 ```c
 b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
