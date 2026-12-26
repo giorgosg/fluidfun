@@ -108,8 +108,8 @@ static bool InsideSpawnShape( const b2fSpawnShape* s, b2Vec2 p )
 	}                                                                                                                          \
 	while ( 0 )
 
-// New liquid wakes what is asleep within the coarsest reach of where it goes, of the liquids it pushes on; the new particles themselves start awake.
-// A spawn or emitter that adds none, as into a full fluid, wakes nothing.
+// New liquid wakes what is asleep within the coarsest reach of where it goes, of the liquids it pushes on; the new
+// particles themselves start awake. A spawn or emitter that adds none, as into a full fluid, wakes nothing.
 static void WakeAround( b2fFluid* f, int liquid, b2Pos center, float halfWidth, float halfHeight )
 {
 	float w = halfWidth + 2.0f * f->maxRadius, h = halfHeight + 2.0f * f->maxRadius;

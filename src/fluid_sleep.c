@@ -338,7 +338,8 @@ bool b2fWakeHeld( b2fFluid* f )
 					// Just filed, the grid holds where particles are to go
 					int i = f->filePending ? f->permutation[k] : k;
 					b2Pos p = f->pos[i];
-					if ( f->asleep[i] != 0 && ( s->liquids >> f->liquid[i] & 1u ) != 0 && minX <= p.x && p.x <= maxX && minY <= p.y && p.y <= maxY )
+					bool collides = ( s->liquids >> f->liquid[i] & 1u ) != 0;
+					if ( f->asleep[i] != 0 && collides && minX <= p.x && p.x <= maxX && minY <= p.y && p.y <= maxY )
 					{
 						// Its sleep time starts again. With these bounds grown by a cell more than MarkHeld's, a particle
 						// woken outside the cells it holds that kept its sleep time fell asleep again at the end of the
