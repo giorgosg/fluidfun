@@ -623,6 +623,7 @@ void b2FreeFluid( b2fFluid* f )
 		b2Array_Destroy( grids[i]->start );
 		b2Array_Destroy( grids[i]->blockSize );
 		b2Array_Destroy( grids[i]->blockReach );
+		b2Array_Destroy( grids[i]->blockLiquids );
 		b2fFreeAxis( &grids[i]->ax );
 		b2fFreeAxis( &grids[i]->ay );
 	}

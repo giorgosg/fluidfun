@@ -826,15 +826,79 @@ static inline int GridWindow( const b2fGrid* grid, int block, float size )
 	return (int)ceilf( reach / grid->cell );
 }
 
+// The particles of a row of a block's cells are one run
+static inline int BlockRun( const b2fGrid* grid, int bx, int y, int* end )
+{
+	const int* row = grid->start.data + y * grid->width;
+	*end = row[b2MinInt( ( bx + 1 ) << B2F_BLOCK_SHIFT, grid->width )];
+	return row[bx << B2F_BLOCK_SHIFT];
+}
+
+typedef struct b2fBlockLiquidsPass
+{
+	const b2fFluid* f;
+	b2fGrid* grid;
+	const int* from;
+	int bw;
+} b2fBlockLiquidsPass;
+
+static void BlockLiquidsTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	const b2fBlockLiquidsPass* pass = context;
+	const unsigned char* liquids = pass->f->liquid;
+	b2fGrid* grid = pass->grid;
+	for ( int by = start; by < end; ++by )
+	{
+		int y0 = by << B2F_BLOCK_SHIFT, y1 = b2MinInt( y0 + B2F_BLOCK_CELLS, grid->height );
+		for ( int bx = 0; bx < pass->bw; ++bx )
+		{
+			uint32_t holds = 0;
+			for ( int y = y0; y < y1; ++y )
+			{
+				int last, k = BlockRun( grid, bx, y, &last );
+				for ( ; k < last; ++k )
+				{
+					holds |= 1u << liquids[pass->from != NULL ? pass->from[k] : k];
+				}
+			}
+			grid->blockLiquids.data[by * pass->bw + bx] = holds;
+		}
+	}
+}
+
+void b2fFindBlockLiquids( b2fFluid* f, b2SubStepContext* context, b2fGrid* grid, const int* from )
+{
+	if ( f->liquidsFiltered == false )
+	{
+		grid->blockLiquids.count = 0;
+		grid->liquids = UINT32_MAX;
+		return;
+	}
+	int bw = ( grid->width + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT;
+	int bh = ( grid->height + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT;
+	b2fArray_ResizeGrow( grid->blockLiquids, bw * bh );
+	b2fBlockLiquidsPass pass = { f, grid, from, bw };
+	b2SubStep_ParallelFor( context, BlockLiquidsTask, bh, b2MaxInt( 1, 16384 / ( bw * B2F_BLOCK_CELLS ) ), &pass );
+	grid->liquids = 0;
+	for ( int b = 0; b < bw * bh; ++b )
+	{
+		grid->liquids |= grid->blockLiquids.data[b];
+	}
+}
+
 // A particle's cell and window in the sleep grid, from where it is. One far enough outside the asleep particles that
-// it can reach none of them searches no cells there. The window never passes the border, which made room for the
-// largest particle any liquid can have; one larger than that, which the next sort files again for, finds only those
-// within the border's reach for a substep.
-static void FindSleepCell( b2fFluid* f, int i, b2Pos p, float size )
+// it can reach none of them searches no cells there, nor does one that passes through every asleep liquid near it: the
+// blocks looked at go a cell past the window, as the size pass searches once the substep has moved the particles. The
+// window never passes the border, which made room for the largest particle any liquid can have; one larger than that,
+// which the next sort files again for, finds only those within the border's reach for a substep.
+static void FindSleepCell( b2fFluid* f, int i, b2Pos p, float size, int liquid )
 {
 	const b2fGrid* grid = &f->sleepGrid;
 	float s = b2fLatticeSize( size ), reach = s + ( grid->largest > s ? grid->largest : s ) + grid->cell;
-	if ( p.x < grid->all.minX - reach || p.x > grid->all.maxX + reach || p.y < grid->all.minY - reach || p.y > grid->all.maxY + reach )
+	uint32_t sees = f->liquidSees[liquid];
+	if ( ( grid->liquids & sees ) == 0 || p.x < grid->all.minX - reach || p.x > grid->all.maxX + reach ||
+		 p.y < grid->all.minY - reach || p.y > grid->all.maxY + reach )
 	{
 		f->sleepCell[i] = grid->border * grid->width + grid->border;
 		f->sleepWindow[i] = -1;
@@ -850,7 +914,7 @@ static void FindSleepCell( b2fFluid* f, int i, b2Pos p, float size )
 		window = GridWindow( grid, ( cy >> B2F_BLOCK_SHIFT ) * bw + ( cx >> B2F_BLOCK_SHIFT ), size );
 		window = window < grid->border - 1 ? window : grid->border - 1;
 	}
-	f->sleepWindow[i] = window;
+	f->sleepWindow[i] = b2fBlocksHold( grid, cx, cy, window + 1, sees ) ? window : -1;
 }
 
 typedef struct b2fReorder
@@ -910,7 +974,7 @@ static void ReorderTask( int start, int end, int worker, void* context )
 			}
 			if ( f->settledCount > 0 )
 			{
-				FindSleepCell( f, i, f->pos[p], f->size[p] );
+				FindSleepCell( f, i, f->pos[p], f->size[p], f->liquid[p] );
 			}
 		}
 		else
@@ -1053,6 +1117,7 @@ void b2fFileAsleep( b2fFluid* f, b2SubStepContext* context )
 		}
 	}
 	BuildGrid( f, context, &f->sleepGrid, f->order, awake, n, room );
+	b2fFindBlockLiquids( f, context, &f->sleepGrid, f->permutation );
 	f->filePending = true;
 }
 
@@ -1100,14 +1165,6 @@ typedef struct b2fClosingPass
 	int bw, bh;
 	float ahead;
 } b2fClosingPass;
-
-// The particles of a row of a block's cells are one run
-static inline int BlockRun( const b2fGrid* grid, int bx, int y, int* end )
-{
-	const int* row = grid->start.data + y * grid->width;
-	*end = row[b2MinInt( ( bx + 1 ) << B2F_BLOCK_SHIFT, grid->width )];
-	return row[bx << B2F_BLOCK_SHIFT];
-}
 
 static void BlockSpeedTask( int start, int end, int worker, void* context )
 {
@@ -1250,7 +1307,7 @@ static void SleepCellTask( int start, int end, int worker, void* context )
 	b2fFluid* f = context;
 	for ( int i = start; i < end; ++i )
 	{
-		FindSleepCell( f, i, f->pos[i], f->size[i] );
+		FindSleepCell( f, i, f->pos[i], f->size[i], f->liquid[i] );
 	}
 }
 

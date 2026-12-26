@@ -24,8 +24,9 @@
 //   While both ends are asleep a spring is skipped, and springs neither form nor go at asleep particles. The size
 //   pass sizes the asleep particles of the shell as the awake ones, and one whose size changes wakes; the others keep
 //   their sizes, and the depth boxes cover only the particles sized and their reach (fluid_adapt.c).
-// - The shell is the asleep particles in the cells of the sleep grid that awake particles search (b2fFindShell), those
-//   that fell asleep in the last substep (B2F_ASLEEP_NEW), and in the first substep of a step those against a shape.
+// - The shell is the asleep particles in the cells of the sleep grid that awake particles of a liquid they push on
+//   search (b2fFindShell), those that fell asleep in the last substep (B2F_ASLEEP_NEW), and in the first substep of a
+//   step those against a shape.
 //   Shell particles find their contacts and work out their density and pressure, which their awake neighbours read,
 //   and the size pass sizes them; the other asleep particles skip all of it, and find their contacts only in the
 //   first substep of a step, which is when shapes can have changed under them. A shell particle wakes at the end of the substep if its density has moved
@@ -168,11 +169,15 @@ static void CellRowTask( int start, int end, int worker, void* context )
 }
 
 // An asleep particle is in the shell if some cell of its search window in the awake particles' grid holds a particle,
-// which takes in every awake particle within its reach, since the window finds pairs from both sides. One outside the
-// bounds of the awake particles by more than any reach is not, unless it was just filed asleep. Every shell particle
-// gets its cell in this grid, since the substep searches the grid from it. Cells are not carried when particles are
-// filed, so without this a particle just filed far out holds whatever cell its slot last held; searched from there,
-// a window inside the grid finds only particles out of reach, but one off the grid's edge reads outside it.
+// which takes in every awake particle within its reach, since the window finds pairs from both sides. One with only
+// liquid it passes through awake near it is not: layers of still liquid under moving ones that pass through them would
+// otherwise all be in it, each particle searching all the liquid round it, which took longer than with all of them
+// awake. Which liquids are near is looked up by blocks of cells, so where they mix the shell may take in a few more than
+// it needs to. One outside the bounds of the awake particles by more than any reach is not in it, unless it was just
+// filed asleep. Every shell particle gets its cell in this grid, since the substep searches the grid from it. Cells are
+// not carried when particles are filed, so without this a particle just filed far out holds whatever cell its slot last
+// held; searched from there, a window inside the grid finds only particles out of reach, but one off the grid's edge
+// reads outside it.
 static void ShellTask( int start, int end, int worker, void* context )
 {
 	(void)worker;
@@ -187,8 +192,9 @@ static void ShellTask( int start, int end, int worker, void* context )
 		bool shell = filed && ( f->asleep[i] & B2F_ASLEEP_NEW ) != 0;
 		b2Pos p = f->pos[i];
 		float s = b2fLatticeSize( f->size[i] ), reach = s + ( grid->largest > s ? grid->largest : s ) + grid->cell;
-		bool near = a > 0 && p.x >= box.minX - reach && p.x <= box.maxX + reach && p.y >= box.minY - reach &&
-					p.y <= box.maxY + reach;
+		uint32_t sees = f->liquidSees[f->liquid[i]];
+		bool near = a > 0 && ( grid->liquids & sees ) != 0 && p.x >= box.minX - reach && p.x <= box.maxX + reach &&
+					p.y >= box.minY - reach && p.y <= box.maxY + reach;
 		if ( a > 0 && ( near || shell ) )
 		{
 			FindAwakeCell( f, i );
@@ -197,7 +203,8 @@ static void ShellTask( int start, int end, int worker, void* context )
 		{
 			int r = grid->uniformWindow > 0 ? grid->uniformWindow : f->window[i];
 			int cx = f->cell[i] % width, cy = f->cell[i] / width;
-			for ( int row = cy - r; row <= cy + r && shell == false; ++row )
+			near = b2fBlocksHold( grid, cx, cy, r, sees );
+			for ( int row = cy - r; near && row <= cy + r && shell == false; ++row )
 			{
 				const int* counts = f->cellAwake.data + row * stride;
 				shell = counts[cx + r + 1] > counts[cx - r];
@@ -206,6 +213,55 @@ static void ShellTask( int start, int end, int worker, void* context )
 		f->inShell[i] = shell ? 1 : 0;
 	}
 }
+
+#if B2_ENABLE_VALIDATION
+// Whether the square of cells within reach of a cell holds a particle of a liquid in sees
+static bool CellsHold( const b2fFluid* f, const b2fGrid* grid, int cell, int reach, uint32_t sees )
+{
+	for ( int row = -reach; row <= reach; ++row )
+	{
+		const int* start = grid->start.data + cell + row * grid->width;
+		for ( int j = start[-reach]; j < start[reach + 1]; ++j )
+		{
+			if ( ( sees >> f->liquid[j] & 1u ) != 0 )
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// Awake particles that search no cells of the sleep grid, and asleep ones left out of the shell, are out of reach of all
+// the others or have no particle of a liquid they push on in the cells they would have searched
+static void ValidateShell( const b2fFluid* f )
+{
+	int a = f->activeCount;
+	for ( int i = 0; i < f->count && a > 0; ++i )
+	{
+		if ( i < a ? f->sleepWindow[i] >= 0 : f->inShell[i] != 0 )
+		{
+			continue;
+		}
+		const b2fGrid* grid = i < a ? &f->sleepGrid : &f->grid;
+		b2Pos p = f->pos[i];
+		float s = b2fLatticeSize( f->size[i] ), reach = s + ( grid->largest > s ? grid->largest : s );
+		if ( p.x < grid->all.minX - reach || p.x > grid->all.maxX + reach || p.y < grid->all.minY - reach ||
+			 p.y > grid->all.maxY + reach )
+		{
+			continue;
+		}
+		int cx, cy, cell = b2fGridCell( grid, p, &cx, &cy ), window = grid->uniformWindow;
+		if ( window == 0 )
+		{
+			int bw = ( grid->width + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT;
+			float near = grid->blockReach.data[( cy >> B2F_BLOCK_SHIFT ) * bw + ( cx >> B2F_BLOCK_SHIFT )];
+			window = b2MinInt( (int)ceilf( ( s + ( near > s ? near : s ) ) / grid->cell ), grid->border - 1 );
+		}
+		B2_VALIDATE( CellsHold( f, grid, cell, window, f->liquidSees[f->liquid[i]] ) == false );
+	}
+}
+#endif
 
 // On every worker over the asleep particles, and then listed on one thread in particle order, so the list is the same
 // at any worker count
@@ -224,6 +280,7 @@ void b2fFindShell( b2fFluid* f, b2SubStepContext* context )
 		int needed = f->grid.height * ( f->grid.width + 1 );
 		b2fArray_ResizeGrow( f->cellAwake, needed );
 		b2SubStep_ParallelFor( context, CellRowTask, f->grid.height, 16, f );
+		b2fFindBlockLiquids( f, context, &f->grid, NULL );
 	}
 	b2SubStep_ParallelFor( context, ShellTask, n - a, 512, f );
 	f->filedNow = false;
@@ -235,6 +292,9 @@ void b2fFindShell( b2fFluid* f, b2SubStepContext* context )
 			f->shell[f->shellCount++] = i;
 		}
 	}
+#if B2_ENABLE_VALIDATION
+	ValidateShell( f );
+#endif
 }
 
 // Asleep particles round an awake body that forces or a motion move wake before the substep moves anything, since the

@@ -175,10 +175,11 @@ static bool ShellWakes( b2fFluid* f, int i, const b2fPair* pairs )
 		return false;
 	}
 
-	// Too many to keep: any in the window counts
+	// Too many to keep: any in the window it pushes on counts
+	uint32_t sees = f->liquidSees[f->liquid[i]];
 	FOR_NEIGHBOURS( f, i, j )
 	{
-		if ( FastNeighbour( f, j, fast2 ) )
+		if ( ( sees >> f->liquid[j] & 1u ) != 0 && FastNeighbour( f, j, fast2 ) )
 		{
 			return true;
 		}
