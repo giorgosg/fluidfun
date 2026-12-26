@@ -158,8 +158,8 @@ public:
 		}
 		changed |= ImGui::SliderFloat( "Added mass", &m_def->liquid.tuning.addedMass, 0.0f, 1.0f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Spring stiffness", &m_def->liquid.springStiffness, 0.0f, 100000.0f, "%.0f", ImGuiSliderFlags_Logarithmic );
-		changed |= ImGui::SliderFloat( "Plasticity", &m_def->liquid.plasticity, 0.0f, 5.0f, "%.2f" );
-		changed |= ImGui::SliderFloat( "Yield ratio", &m_def->liquid.yieldRatio, 0.0f, 0.5f, "%.2f" );
+		changed |= ImGui::SliderFloat( "Plasticity", &m_def->liquid.plasticity, 0.0f, 40.0f, "%.2f", ImGuiSliderFlags_Logarithmic );
+		changed |= ImGui::SliderFloat( "Yield ratio", &m_def->liquid.yieldRatio, 0.0f, 0.5f, "%.3f", ImGuiSliderFlags_Logarithmic );
 		changed |= ImGui::Checkbox( "Form springs after spawn", &m_def->liquid.formSpringsAfterSpawn );
 		if ( changed )
 		{
@@ -181,6 +181,11 @@ public:
 		{
 			rebuild |= ImGui::SliderInt( "Crates", &m_scene->crateCount, 0, 40 );
 		}
+		if ( m_scene->type == lab_vat )
+		{
+			rebuild |= ImGui::SliderFloat( "Fall", &m_scene->tankHeight, 0.8f, 3.0f, "%.2f m" );
+			rebuild |= ImGui::SliderFloat( "Honey in the tank", &m_scene->liquidHeight, 0.1f, 1.1f, "%.2f m" );
+		}
 		if ( m_scene->controlLabel != nullptr )
 		{
 			// A range over two decades, such as the ball's density, reads better on a log scale
@@ -189,7 +194,7 @@ public:
 											 wide ? ImGuiSliderFlags_Logarithmic : 0 );
 
 			// The hole and the ball are built into the scene
-			rebuild |= moved && ( m_scene->type == lab_hole || m_scene->type == lab_tap || m_scene->type == lab_space || m_scene->type == lab_splash || m_scene->type == lab_drain || m_scene->type == lab_pool ||
+			rebuild |= moved && ( m_scene->type == lab_hole || m_scene->type == lab_tap || m_scene->type == lab_space || m_scene->type == lab_splash || m_scene->type == lab_drain || m_scene->type == lab_pool || m_scene->type == lab_vat ||
 						 m_scene->type == lab_tanks );
 		}
 		if ( rebuild )
@@ -229,7 +234,6 @@ static int sampleDrop = RegisterSample( "Fluid", "Drop", SampleFluid::Create<lab
 static int sampleLayers = RegisterSample( "Fluid", "Three Liquids", SampleFluid::Create<lab_layers> );
 static int sampleChain = RegisterSample( "Fluid Tests", "Chain Bowl", SampleFluid::Create<lab_chain> );
 static int sampleTap = RegisterSample( "Fluid", "Dripping Tap", SampleFluid::Create<lab_tap> );
-static int sampleHoney = RegisterSample( "Fluid", "Honey Race", SampleFluid::Create<lab_honey> );
 static int sampleLava = RegisterSample( "Fluid", "Lava Lamp", SampleFluid::Create<lab_lava> );
 static int sampleSpace = RegisterSample( "Fluid", "Zero-G Drops", SampleFluid::Create<lab_space> );
 static int samplePlunge = RegisterSample( "Fluid", "Drop Into Pool", SampleFluid::Create<lab_plunge> );
@@ -242,7 +246,7 @@ static int sampleTiles = RegisterSample( "Fluid", "Tile Floor", SampleFluid::Cre
 static int sampleBlade = RegisterSample( "Fluid", "Spinning Blade", SampleFluid::Create<lab_blade> );
 static int sampleSand = RegisterSample( "Fluid", "Sand Pit", SampleFluid::Create<lab_sand> );
 static int sampleHeap = RegisterSample( "Fluid", "Sand Mountain", SampleFluid::Create<lab_heap> );
-static int sampleFold = RegisterSample( "Fluid", "Folding Honey", SampleFluid::Create<lab_fold> );
+static int sampleVat = RegisterSample( "Fluid", "Honey Tank", SampleFluid::Create<lab_vat> );
 static int sampleDamp = RegisterSample( "Fluid", "Damp Sand", SampleFluid::Create<lab_damp> );
 static int sampleSoak = RegisterSample( "Fluid", "Soaking Sand", SampleFluid::Create<lab_soak> );
 static int sampleBeach = RegisterSample( "Fluid", "Sand And Water", SampleFluid::Create<lab_beach> );

@@ -6,13 +6,13 @@ the settings, under **Fluid**, which is the quickest way to learn what they do.
 ## Ready-made liquids
 
 Each starts from water, the default. These are the settings that set them apart most. Those with more cohesion also have
-their own adhesion and spawn spacing, and jelly and dough are held together by [springs](#springs).
+their own adhesion and spawn spacing, and honey, jelly and dough are held together by [springs](#springs).
 
 | Function | Density | Viscosity | Cohesion | Friction | What it is like |
 |---|---|---|---|---|---|
 | `b2DefaultLiquidDef` | 1.0 | 0.5 | 0.02 | 0.1 | Water |
 | `b2MakeOilDef` | 0.6 | 0.5 | 0.1 | 0.1 | Floats on water |
-| `b2MakeHoneyDef` | 1.4 | 20 | 0.2 | 0.3 | Thick and slow |
+| `b2MakeHoneyDef` | 1.4 | 20 | 0.2 | 0.85 | Thick and slow; pours as a thread that folds |
 | `b2MakeMercuryDef` | 13.6 | 0.5 | 0.1 | 0.1 | Very heavy, beads up |
 | `b2MakeSlimeDef` | 1.0 | 10 | 0.25 | 0.5 | Thick and sticky |
 | `b2MakeJellyDef` | 1.0 | 0.5 | 0.02 | 0.1 | Springs back to the shape it was spawned in |
@@ -88,20 +88,16 @@ choose what kind:
 Use uniform particles for elastic material that must keep its shape, `tuning.adaptiveRatio = 1`, as
 `b2MakeJellyDef` does: particles that split or merge lose their springs.
 
-A poured thread of such a liquid folds to and fro where it lands, as honey and batter do. The *Folding Honey* sample
-starts from honey and adds springs that give way quickly:
+Honey is a liquid with springs that give way: `yieldRatio` 0, so it flows under any load, and `plasticity` 10, so it does
+so quickly. A thread of it hangs together, folds to and fro where it lands, and sinks into the pile. To change it:
 
-```c
-b2LiquidDef batter = b2MakeHoneyDef();
-batter.springStiffness = 60000.0f; // at a particleSpacing of 0.04
-batter.plasticity = 4.0f;
-batter.yieldRatio = 0.05f;
-batter.friction = 0.85f;
-batter.tuning.adaptiveRatio = 1.0f;
-```
+- `plasticity` sets how thick it is. Lower it for a slower honey that folds in larger loops.
+- With a `yieldRatio` of 0.05 it stands like jelly until something pushes it harder than that.
+- Keep `springStiffness` at 50000 or below at 4 sub-steps. At 60000 a pool 3 m deep never comes to rest.
 
-With softer springs, or a higher `plasticity`, the thread squashes into a mound instead of folding. A finer
-`particleSpacing` makes the same springs softer. Pour it fast enough: a slow thread is pulled apart as it falls.
+Pour it from a container with a hole in it, as the *Honey Tank* sample does, with a hole about nine particles wide. An
+emitter pours a whole thread only at 5 m/s or so. Slower, each row of particles falls out of reach of the one before it
+before springs can join them: at 1 m/s and a `particleSpacing` of 0.04, half the particles never are.
 
 ### Sand {#sand}
 
@@ -250,6 +246,9 @@ These come from the method itself. Each has a way round it.
 - **A damp wall in a pool is slow to fall.** It stands until most of it is full: about 16 seconds at 1 m/s for one 1.2 m
   wide, and over 40 for 2 m. *Raise the speed in `b2Liquid_SetSoaking`, or lower `cohesion`: 3 m/s, or half the
   cohesion, takes 5 seconds.*
+- **Slow honey falls asleep.** Liquid slower than about 3 cm/s for half a second sleeps, so honey stops levelling out as a low
+  mound, and a crate twice as dense as it stops sinking near the top. *Turn the liquid's sleep off with
+  `b2Fluid_EnableSleep`, or raise `plasticity`.*
 - **Crates on a tiled floor can sit unevenly in liquid**, where the tiles meet. *Use one shape, or a chain,
   for the floor.*
 - **Bodies in tight containers report `submerged` loosely.** The surface is read from the liquid beside a

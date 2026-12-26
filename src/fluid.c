@@ -65,8 +65,15 @@ b2LiquidDef b2MakeHoneyDef( void )
 	def.density = 1.4f;
 	def.cohesion = 0.2f;
 	def.adhesion = 0.05f;
-	def.friction = 0.3f;
+	def.friction = 0.85f;
 	def.viscosity = 20.0f;
+	// Springs that give way at any load, and quickly: a thread of it hangs together, folds where it lands and sinks into the
+	// pile. At 60000 a pool 3 m deep churned at 0.6 m/s for good; at 50000 and below it rests (box2d-fluids findings section 160).
+	def.springStiffness = 40000.0f;
+	def.plasticity = 10.0f;
+	def.yieldRatio = 0.0f;
+	// Uniform sizes: particles that split or merge lose their springs
+	def.tuning.adaptiveRatio = 1.0f;
 	def.tuning.spawnSpacing = 0.99f;
 	return def;
 }

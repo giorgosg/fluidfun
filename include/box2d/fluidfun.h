@@ -278,7 +278,9 @@ B2_API b2FluidDef b2DefaultFluidDef( void );
 B2_API b2LiquidDef b2DefaultLiquidDef( void );
 /// Lighter than water, so it floats on it
 B2_API b2LiquidDef b2MakeOilDef( void );
-/// Heavier than water, thick and slow, and it clings to itself
+/// Heavier than water, thick and slow. Springs that give way at any load hold it together, so it pours as one thread, folds
+/// where it lands and then levels out slowly. Uniform sizes, since particles that split or merge lose their springs, so a
+/// large pool of it costs more than one of water.
 B2_API b2LiquidDef b2MakeHoneyDef( void );
 /// 13.6 times as dense as water, and it beads up
 B2_API b2LiquidDef b2MakeMercuryDef( void );
