@@ -1520,10 +1520,10 @@ static b2Vec2 SqueezeOut( const b2fFluid* f, const b2fShapeBins* bins, const b2f
 	return b2Vec2_zero;
 }
 
-static void CollideTask( int start, int end, int worker, void* context )
+// With settling, for a pass outside a step, a particle keeps its last position, which is where a held one goes back to
+// (SettleResetTask), rather than what its speed is taken from.
+static inline void CollideChunks( b2fFluid* f, int start, int end, bool settling )
 {
-	(void)worker;
-	b2fFluid* f = context;
 	float h = f->h, inv = 1.0f / h, fineSize = f->def.particleSpacing;
 	bool filtered = f->shapesFiltered;
 	float g = b2Length( f->worldGravity );
@@ -1630,6 +1630,9 @@ static void CollideTask( int start, int end, int worker, void* context )
 			int pinchRank = 0;
 			b2Vec2 pinchNormal = b2Vec2_zero, fixedNormal = b2Vec2_zero;
 			bool pinched = false;
+			// How far the particle was moved out of shapes it was already inside, which gives it no speed. Kept apart from
+			// its last position until the end, since that is where the paths below start.
+			b2Vec2 extracted = b2Vec2_zero;
 
 			int bin = BinOf( bins, f->pos[i].x, f->pos[i].y );
 			for ( int k = bins->start.data[bin], binEnd = bins->start.data[bin + 1]; k < binEnd; ++k )
@@ -1749,6 +1752,8 @@ static void CollideTask( int start, int end, int worker, void* context )
 				float bodyVy = body->motion.linearVelocity.y + w * r.x;
 				float relX = (float)( x + moveX - f->prev[i].x ) * inv - bodyVx;
 				float relY = (float)( y + moveY - f->prev[i].y ) * inv - bodyVy;
+				relX -= extracted.x * inv;
+				relY -= extracted.y * inv;
 				float normalSpeed = relX * n.x + relY * n.y;
 				float tangentX = relX - normalSpeed * n.x, tangentY = relY - normalSpeed * n.y;
 				float held = friction;
@@ -1764,18 +1769,22 @@ static void CollideTask( int start, int end, int worker, void* context )
 				f->pos[i].x = x + moveX;
 				f->pos[i].y = y + moveY;
 
-				// The body takes the impulse that stops the particle's motion into it, and friction's, as the collision
-				// impulse of Clavet et al. 2005 (Algorithm 6). The rest of the push extracts a particle that was already
-				// inside, a position correction the body does not feel (Clavet's line 15; Becker et al. 2009 section
-				// III-C). Given the whole push, a body took what particles inside it never carried in: a crate on tiles
-				// rocked for good, and a shape that started colliding inside liquid was thrown out of it.
+				// Only the push that stops the particle's motion into the shape changes speeds, as the collision impulse of
+				// Clavet et al. 2005 (Algorithm 6), and the body takes it, and friction's. The rest extracts a particle that
+				// was already inside, a position correction that neither the body nor the particle feels, as in Becker et al.
+				// 2009 (section III-C). A body given the whole push took what particles inside it never carried in: a crate on
+				// tiles rocked for good, and a shape that started colliding inside liquid was thrown out of it. A particle
+				// given it, as Clavet's is, left at its depth a substep, 24 m/s for 10 cm, where a blade passed through the
+				// arm that held it.
+				float inX = (float)( x - f->prev[i].x ) * inv - bodyVx - extracted.x * inv;
+				float inY = (float)( y - f->prev[i].y ) * inv - bodyVy - extracted.y * inv;
+				float inward = -( inX * n.x + inY * n.y ) * h;
+				inward = inward > 0.0f ? inward : 0.0f;
+				float excess = push < inward ? 0.0f : push - inward;
+				extracted = b2MulAdd( extracted, excess, n );
 				if ( body->awake )
 				{
-					float inX = (float)( x - f->prev[i].x ) * inv - bodyVx, inY = (float)( y - f->prev[i].y ) * inv - bodyVy;
-					float inward = -( inX * n.x + inY * n.y ) * h;
-					inward = inward > 0.0f ? inward : 0.0f;
-					float kept = push < inward ? push : inward;
-					float reactX = moveX + ( kept - push ) * n.x, reactY = moveY + ( kept - push ) * n.y;
+					float reactX = moveX - excess * n.x, reactY = moveY - excess * n.y;
 					float impulseX = -m * reactX * inv, impulseY = -m * reactY * inv;
 					b2fReaction* reaction = ChunkReaction( f, chunk, s->bodyIndex );
 					reaction->x += impulseX;
@@ -1798,6 +1807,11 @@ static void CollideTask( int start, int end, int worker, void* context )
 				}
 			}
 
+			if ( settling == false )
+			{
+				f->prev[i] = b2OffsetPos( f->prev[i], extracted );
+			}
+
 			// Pinched and left inside the shape that pushed it first: out sideways, and at rest. Its velocity is that
 			// of pushes fighting each other: kept, it carried the particle back in by the next substep, so pinched
 			// particles stayed inside the crates of findings 88 for good, and given the squeeze as well it threw
@@ -1818,6 +1832,18 @@ static void CollideTask( int start, int end, int worker, void* context )
 			}
 		}
 	}
+}
+
+static void CollideTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	CollideChunks( context, start, end, false );
+}
+
+static void CollideHeldTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	CollideChunks( context, start, end, true );
 }
 
 // The open side of a body's outline: the mean outward normal of where liquid is against it, which is nothing with
@@ -2523,7 +2549,7 @@ void b2fCollideHeld( b2fFluid* f, b2SubStepContext* context )
 	if ( f->shapes.count > 0 )
 	{
 		StartReactions( f );
-		b2SubStep_ParallelFor( context, CollideTask, B2F_CHUNK_COUNT, 1, f );
+		b2SubStep_ParallelFor( context, CollideHeldTask, B2F_CHUNK_COUNT, 1, f );
 	}
 }
 
