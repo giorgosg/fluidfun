@@ -4,7 +4,7 @@
 //
 // What a step reads from the steps before it is written here; what it rebuilds is not. Everything a step reads that
 // it did not write itself in that step:
-// - The def and the derived lengths: def written, spacing, radius, cellSize, fineArea, restDensity and wallTable
+// - The def and the derived lengths: def written, spacing, radius, cellSize, fineArea and restDensity
 //   rebuilt from it by b2fMakeFluid, as b2CreateFluid builds them.
 // - Liquids and emitters, whole, and the cohesion between liquids; the pair table, liquidSees, liveLiquids,
 //   liquidsFiltered, adaptive and springy rebuilt by b2fUpdateLiquids from them, adaptive with whether the

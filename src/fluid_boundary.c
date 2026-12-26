@@ -10,56 +10,6 @@
 #include "shape.h"
 #include "solver_set.h"
 
-// The kernels integrated over a solid half plane at distance d from a particle, at the number density of the
-// liquid at rest. Particles settle about half a spacing from a surface, which is where a lattice
-// of particles would end, so the table carries on the lattice without a seam. At the denser lattice rest density
-// is counted from, a wall counted for more than the liquid it stands in for and kept the liquid next to it thin,
-// which gave a body lift for more than its own volume, a small body the most. Columns are density,
-// near density, and the matching pressure and near pressure weights along the normal.
-void b2fBuildWallTable( b2fFluid* f )
-{
-	float h = f->radius;
-	float numberDensity = B2F_REST_FILL / ( 0.8660254f * f->spacing * f->spacing );
-	enum { steps = 400 };
-	float cell = h / (float)steps, area = 2.0f * cell * cell;
-	for ( int i = 0; i <= B2F_WALL_TABLE_SIZE; ++i )
-	{
-		float d = h * (float)i / (float)B2F_WALL_TABLE_SIZE;
-		float density = 0.0f, nearDensity = 0.0f, weight = 0.0f, nearWeight = 0.0f;
-		float out = 0.0f, along2 = 0.0f, out2 = 0.0f;
-		for ( int iy = 0; iy < steps; ++iy )
-		{
-			float y = d + ( (float)iy + 0.5f ) * cell;
-			for ( int ix = 0; ix < steps; ++ix )
-			{
-				float x = ( (float)ix + 0.5f ) * cell;
-				float r2 = x * x + y * y;
-				if ( r2 < h * h )
-				{
-					float r = sqrtf( r2 );
-					float q = 1.0f - r / h;
-					density += q * q;
-					nearDensity += q * q * q;
-					weight += q * y / r;
-					nearWeight += q * q * y / r;
-					out += q * y;
-					along2 += q * x * x;
-					out2 += q * y * y;
-				}
-			}
-		}
-
-		float scale = numberDensity * area;
-		f->wallTable[i][0] = scale * density;
-		f->wallTable[i][1] = scale * nearDensity;
-		f->wallTable[i][2] = scale * weight;
-		f->wallTable[i][3] = scale * nearWeight;
-		f->wallMoments[i][0] = scale * out / h;
-		f->wallMoments[i][1] = scale * along2 / ( h * h );
-		f->wallMoments[i][2] = scale * out2 / ( h * h );
-	}
-}
-
 // The fluid's body for a body of the world, by its index in the world, added when the first of its shapes is gathered
 static int FindBody( b2fFluid* f, int bodyId )
 {
@@ -1362,8 +1312,8 @@ static void ContactTask( int start, int end, int worker, void* context )
 			int index = (int)t;
 			index = index < B2F_WALL_TABLE_SIZE ? index : B2F_WALL_TABLE_SIZE - 1;
 			float blend = t - (float)index;
-			const float* a = f->wallTable[index];
-			const float* b = f->wallTable[index + 1];
+			const float* a = b2fWallTable[index];
+			const float* b = b2fWallTable[index + 1];
 			density += a[0] + blend * ( b[0] - a[0] );
 			nearDensity += a[1] + blend * ( b[1] - a[1] );
 			float share = 1.0f - distance / h;

@@ -133,6 +133,7 @@ fn compileBox2d(b: *Build, target: ResolvedTarget, optimize: OptimizeMode, optio
         "src/fluid_spawn.c",
         "src/fluid_state.c",
         "src/fluid_viscous.c",
+        "src/fluid_wall_table.c",
         "src/fluid_wide_w4.c",
         "src/fluid_wide_w8.c",
         "src/geometry.c",
