@@ -11,20 +11,20 @@ const DRAG = 1; // pointer_drag in demo.c
 // the part of the world to fit in: left, bottom, right, top. build.sh reads the names from here, so keep one to a line.
 const WATER = [0.12, 0.55, 0.74], AMBER = [0.93, 0.62, 0.16], ROSE = [0.82, 0.27, 0.33], SAND = [0.90, 0.74, 0.46];
 const SCENES = [
-	{ scene: 'sand', view: [-8.3, -0.5, 8.3, 8], colors: [SAND], text: 'Sand pours into a heap and holds its slope. Light crates rest on it and heavy ones dig in. Lower its friction angle and it runs like water.' },
 	{ scene: 'soak', view: [-4.9, -1, 4.9, 3.6], colors: [SAND, WATER], text: 'Dry sand in two moulds, and a little water for one. When the moulds open, the damp heap stands and the dry one runs. More water brings the damp one down too. Press in the air to pour your own.' },
-	{ scene: 'damp', view: [-7.3, -0.5, 7.3, 4.6], colors: [[0.72, 0.54, 0.31]], text: 'Damp sand stands as walls and towers over a gate, until a ball comes along. The press leaves its print in the bed.' },
-	{ scene: 'vat', view: [-3, -0.85, 3, 4.4], colors: [AMBER], text: 'Honey thick enough to pour as one thread, which folds over itself where it lands.' },
-	{ scene: 'sprinkler', view: [-5.8, -0.5, 5.8, 6.2], colors: [WATER], text: 'Two emitters ride a spinning arm, and the water leaves with the arm’s own speed.' },
-	{ scene: 'wheel', view: [-10, -2.6, 16, 12], colors: [WATER], text: 'Falling water turns a wheel on a joint. A drain feeds it back to the top.' },
-	{ scene: 'blade', view: [-5.5, -0.5, 5.5, 8.3], colors: [WATER], text: 'A blade thinner than a particle, spinning fast. The water goes round with it rather than through it.' },
-	{ scene: 'basin', view: [-3, -0.5, 4.5, 5.2], colors: [WATER], text: 'A tap fills a basin until it spills over, a fan blows the stream aside, and a drain takes the rest.' },
 	{ scene: 'layers', view: [-6, -0.5, 6, 8], colors: [WATER, AMBER, ROSE], text: 'Stacked the wrong way up, they sort themselves by density. Let them pull on each other and they mix.' },
-	{ scene: 'lava', view: [-3.5, -0.5, 3.5, 9], colors: [WATER, AMBER, ROSE], text: 'Two waxes trade densities every few seconds, so one sinks as the other rises.' },
+	{ scene: 'vat', view: [-3, -0.85, 3, 4.4], colors: [AMBER], text: 'Honey thick enough to pour as one thread, which folds over itself where it lands.' },
 	{ scene: 'jelly', view: [-6, -0.4, 6, 6.4], colors: [[0.80, 0.30, 0.45], [0.90, 0.74, 0.48]], text: 'Springs between particles. The jelly pulls back to its shape, and the dough keeps the dent.' },
-	{ scene: 'mercury', view: [-3.8, -0.3, 3.8, 3.9], colors: [[0.55, 0.60, 0.65]], text: 'Mercury is 13.6 times as dense as water. Blocks of iron, brass and lead float high on it. Gold is heavier still, and sinks in.' },
 	{ scene: 'slime', view: [-3.8, -0.3, 3.8, 4], colors: [[0.36, 0.68, 0.27]], text: 'Thick and sticky, and in no hurry to reach the bottom.' },
+	{ scene: 'sand', view: [-8.3, -0.5, 8.3, 8], colors: [SAND], text: 'Sand pours into a heap and holds its slope. Light crates rest on it and heavy ones dig in. Lower its friction angle and it runs like water.' },
 	{ scene: 'tank', view: [-12.8, -0.5, 12.8, 12], colors: [WATER], text: 'The classic dam break, with five crates from light to heavy.' },
+	{ scene: 'blade', view: [-5.5, -0.5, 5.5, 8.3], colors: [WATER], text: 'A blade thinner than a particle, spinning fast. The water goes round with it rather than through it.' },
+	{ scene: 'wheel', view: [-10, -2.6, 16, 12], colors: [WATER], text: 'Falling water turns a wheel on a joint. A drain feeds it back to the top.' },
+	{ scene: 'lava', view: [-3.5, -0.5, 3.5, 9], colors: [WATER, AMBER, ROSE], text: 'Two waxes trade densities every few seconds, so one sinks as the other rises.' },
+	{ scene: 'damp', view: [-7.3, -0.5, 7.3, 4.6], colors: [[0.72, 0.54, 0.31]], text: 'Damp sand stands as walls and towers over a gate, until a ball comes along. The press leaves its print in the bed.' },
+	{ scene: 'sprinkler', view: [-5.8, -0.5, 5.8, 6.2], colors: [WATER], text: 'Two emitters ride a spinning arm, and the water leaves with the arm’s own speed.' },
+	{ scene: 'mercury', view: [-3.8, -0.3, 3.8, 3.9], colors: [[0.55, 0.60, 0.65]], text: 'Mercury is 13.6 times as dense as water. Blocks of iron, brass and lead float high on it. Gold is heavier still, and sinks in.' },
+	{ scene: 'basin', view: [-3, -0.5, 4.5, 5.2], colors: [WATER], text: 'A tap fills a basin until it spills over, a fan blows the stream aside, and a drain takes the rest.' },
 ];
 
 const SKY = [0.906, 0.945, 0.937], DEEP = [0.043, 0.188, 0.271];
