@@ -82,6 +82,17 @@ static inline b2fFloatW SqrtW( b2fFloatW a )
 	return _mm256_sqrt_ps( a );
 }
 
+// The smaller and the larger of a and b in each lane
+static inline b2fFloatW MinW( b2fFloatW a, b2fFloatW b )
+{
+	return _mm256_min_ps( a, b );
+}
+
+static inline b2fFloatW MaxW( b2fFloatW a, b2fFloatW b )
+{
+	return _mm256_max_ps( a, b );
+}
+
 // The lanes where a < b, a bit each
 static inline int LessW( b2fFloatW a, b2fFloatW b )
 {
@@ -179,6 +190,16 @@ static inline b2fFloatW SqrtW( b2fFloatW a )
 	return vsqrtq_f32( a );
 }
 
+static inline b2fFloatW MinW( b2fFloatW a, b2fFloatW b )
+{
+	return vminq_f32( a, b );
+}
+
+static inline b2fFloatW MaxW( b2fFloatW a, b2fFloatW b )
+{
+	return vmaxq_f32( a, b );
+}
+
 static inline int LessW( b2fFloatW a, b2fFloatW b )
 {
 	static const uint32_t laneBits[4] = { 1, 2, 4, 8 };
@@ -263,6 +284,16 @@ static inline b2fFloatW SqrtW( b2fFloatW a )
 	return _mm_sqrt_ps( a );
 }
 
+static inline b2fFloatW MinW( b2fFloatW a, b2fFloatW b )
+{
+	return _mm_min_ps( a, b );
+}
+
+static inline b2fFloatW MaxW( b2fFloatW a, b2fFloatW b )
+{
+	return _mm_max_ps( a, b );
+}
+
 static inline int LessW( b2fFloatW a, b2fFloatW b )
 {
 	return _mm_movemask_ps( _mm_cmplt_ps( a, b ) );
@@ -343,6 +374,18 @@ B2F_LANEWISE( DivW, / )
 static inline b2fFloatW SqrtW( b2fFloatW a )
 {
 	return ( b2fFloatW ){ { sqrtf( a.v[0] ), sqrtf( a.v[1] ), sqrtf( a.v[2] ), sqrtf( a.v[3] ) } };
+}
+
+static inline b2fFloatW MinW( b2fFloatW a, b2fFloatW b )
+{
+	return ( b2fFloatW ){ { a.v[0] < b.v[0] ? a.v[0] : b.v[0], a.v[1] < b.v[1] ? a.v[1] : b.v[1],
+						   a.v[2] < b.v[2] ? a.v[2] : b.v[2], a.v[3] < b.v[3] ? a.v[3] : b.v[3] } };
+}
+
+static inline b2fFloatW MaxW( b2fFloatW a, b2fFloatW b )
+{
+	return ( b2fFloatW ){ { a.v[0] > b.v[0] ? a.v[0] : b.v[0], a.v[1] > b.v[1] ? a.v[1] : b.v[1],
+						   a.v[2] > b.v[2] ? a.v[2] : b.v[2], a.v[3] > b.v[3] ? a.v[3] : b.v[3] } };
 }
 
 static inline int LessW( b2fFloatW a, b2fFloatW b )

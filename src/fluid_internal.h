@@ -358,9 +358,18 @@ typedef struct b2fGridChunk
 
 b2DeclareArray( b2fGridChunk );
 
+// The least and greatest velocities of the awake particles in a block of their grid, least above greatest with none
+// (fluid_grid.c's b2fFindClosing)
+typedef struct b2fBlockSpeeds
+{
+	float minX, maxX, minY, maxY;
+} b2fBlockSpeeds;
+
+b2DeclareArray( b2fBlockSpeeds );
+
 // Cells over a run of particles sorted by cell along rows, so the particles of each cell are one run and each row of a
-// square of cells is one run too (fluid_grid.c). The fluid keeps two: one over the awake particles, sorted again every
-// substep, and one over the asleep particles, made when they are filed and kept while none of them wakes.
+// square of cells is one run too (fluid_grid.c). The fluid keeps two: one over the awake particles, sorted again as they
+// move, and one over the asleep particles, made when they are filed and kept while none of them wakes.
 typedef struct b2fGrid
 {
 	// Where cells lie along x and y. Where the liquid is in parts far apart, the empty space between is cut out, so the
@@ -625,6 +634,13 @@ b2DeclareArray( b2fPair );
 // Entries each list keeps past its last pair, for the lanes past a particle's last pair that the loops read, and room a
 // step of the search may need: a step lists at most eight pairs
 #define B2F_PAIR_PAD 8
+// A search whose lists serve later substeps too keeps pairs up to this share past their reach, besides those that will
+// meet at the speeds they have (MeetingDistance), for what pressure moves them. The awake particles' grid finds pairs up to
+// a tenth past. With pairs up to a twentieth past and none by speed, four substeps missed eight times as much density.
+#define B2F_SEARCH_SKIN 0.02f
+// How far two particles may close in on each other before the next search, as a share of the interaction radius, without
+// searching further than their windows for each other (b2fFindClosing)
+#define B2F_CLOSING_SLACK 0.5f
 
 // What a pair adds to each of its particles: density and near density, and in the move pass the move and the change of
 // velocity from viscosity, x and y
@@ -694,6 +710,11 @@ typedef struct b2fPairSettings
 	bool viscous;	 // some liquid has viscosity
 	bool trim;	 // search only the span of the window the radius reaches (b2fWindowSpan)
 	bool sized;	 // sizes vary: each pair's reach and weights go by the two sizes
+	// Set before the sort (b2fSetSearch). again: this substep goes by the order and lists of an earlier one.
+	// Otherwise it makes them, for this substep and those of the next ahead seconds, 0 for this one alone, and keeps pairs
+	// within skin times their reach.
+	bool again;
+	float ahead, skin;
 } b2fPairSettings;
 
 // What the liquid gives a body in a substep, and the added mass of the liquid within reach: each particle's mass
@@ -864,13 +885,21 @@ struct b2fFluid
 	int asleepCount;
 	// Particles were added, removed or reordered since they were last filed, so neither grid holds
 	bool gridStale;
-	// The awake particles come first, activeCount of them, sorted into grid every substep, and after them the
+	// The awake particles come first, activeCount of them, sorted into grid (b2fSortAwake), and after them the
 	// settledCount asleep ones, filed in sleepGrid (fluid_sleep.c). Of those, as last counted, asleepActive have
 	// fallen asleep among the awake and awakeSettled have woken among the asleep, and either has them filed again.
 	int activeCount, settledCount;
 	int asleepActive, awakeSettled;
 	// The particles were filed, and move to their places in the next sort (b2fFileAsleep)
 	bool filePending;
+	// The awake particles are in the order of the last sort, and the pair lists hold their pairs, until something changes
+	// either
+	bool pairsListed;
+	// Cells each awake particle searches past its window for those that close in on it fast, for a search that looks ahead
+	// (b2fFindClosing), and scratch for finding them. closing says whether any searches further.
+	bool closing;
+	b2Array( int ) closingCells;
+	b2Array( b2fBlockSpeeds ) blockSpeeds;
 	b2fGrid sleepGrid;
 	// The shell: how many asleep particles take part in this substep, listed in shell
 	int shellCount;
@@ -929,7 +958,7 @@ struct b2fFluid
 	int coarsenFrom[B2F_MAX_LIQUIDS];
 	b2Array( b2fIdRange ) coarsenNot;
 
-	// The grid over the awake particles, sorted every substep
+	// The grid over the awake particles, sorted once every def.searchSubSteps substeps
 	b2fGrid grid;
 
 	b2Array( b2fShape ) shapes;
@@ -1252,6 +1281,11 @@ bool b2fNeedsFiling( const b2fFluid* f );
 void b2fFileAsleep( b2fFluid* f, b2SubStepContext* context );
 // Sorts the awake particles into the grid, and gives them their cells there and in the sleep grid
 void b2fSortAwake( b2fFluid* f, b2SubStepContext* context );
+// Finds which awake particles need to search further than their windows for those they will meet in the next ahead
+// seconds, just after the sort (closingCells)
+void b2fFindClosing( b2fFluid* f, b2SubStepContext* context, float ahead );
+// Gives the awake particles, moved since the sort, their cells in the sleep grid, for a substep that keeps the order
+void b2fFindSleepCells( b2fFluid* f, b2SubStepContext* context );
 // The bounds of the particles first to last, or those list holds from first to last, and the part of them a grid of this cell and border covers: all of them,
 // and false, when their bounds fit the grid's limits, or when the box found below leaves out more than one particle in
 // B2F_BULK_OUTSIDE. Otherwise true, and the bulk is a box that fits and holds as many particles as it can, found along
@@ -1338,12 +1372,24 @@ static inline b2fSpan b2fWindowSpan( const b2fGrid* grid, b2Pos p, float reach, 
 	return span;
 }
 
+// How the next b2fRelaxDensity has its pairs: again from the lists it has, or from a search for this substep and those of
+// the next ahead seconds (b2fPairSettings)
+static inline void b2fSetSearch( b2fFluid* f, bool again, float ahead )
+{
+	f->pairSettings.again = again;
+	f->pairSettings.ahead = ahead;
+	f->pairSettings.skin = ahead > 0.0f ? 1.0f + B2F_SEARCH_SKIN : 1.0f;
+}
+
 // fluid_pairs_wide.inl: the pair passes' loops over one chunk, at width 4 and 8 as the density and move loops below.
 // b2fPairSearch lists the chunk's pairs and adds their densities into its sums, from sums; it returns false, and leaves
-// the sums, if the chunk's lists were too short, which the caller grows before running it again. b2fPairMoves adds the
-// pairs' moves into its sums, from sums. Every width gives the same lists and sums, bit for bit.
+// the sums, if the chunk's lists were too short, which the caller grows before running it again. b2fPairsAgain adds the
+// densities of pairs listed in an earlier substep, from where the particles are now. b2fPairMoves adds the pairs' moves
+// into its sums, from sums. Every width gives the same lists and sums, bit for bit.
 bool b2fPairSearchW4( const b2fFluid* f, b2fPairChunk* chunk, b2fPairDensity* sums );
 bool b2fPairSearchW8( const b2fFluid* f, b2fPairChunk* chunk, b2fPairDensity* sums );
+void b2fPairsAgainW4( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairDensity* sums );
+void b2fPairsAgainW8( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairDensity* sums );
 // Sand's shear stress (fluid_shear.c): the gradients and new stresses, a task a chunk of pairs each, run between the density
 // and move passes, and the stress's part of the pairs', asleep neighbours' and walls' moves
 b2Vec2 b2fLastMove( const b2fFluid* f, int i );

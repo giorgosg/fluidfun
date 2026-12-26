@@ -225,6 +225,10 @@ static void ApplySettings( LabDef* def )
 	{
 		def->fluid.adaptiveSteps = atoi( getenv( "LAB_SIZE_STEPS" ) );
 	}
+	if ( getenv( "LAB_SEARCH_SUBSTEPS" ) )
+	{
+		def->fluid.searchSubSteps = atoi( getenv( "LAB_SEARCH_SUBSTEPS" ) );
+	}
 }
 
 // LAB_HOLES: the shape of the liquid. Holes are empty cells of two spacings that no path of empty cells joins to

@@ -1015,6 +1015,7 @@ bool b2fNeedsFiling( const b2fFluid* f )
 void b2fFileAsleep( b2fFluid* f, b2SubStepContext* context )
 {
 	int n = f->count;
+	f->pairsListed = false;
 	f->gridStale = false;
 	f->asleepActive = 0;
 	f->awakeSettled = 0;
@@ -1060,6 +1061,7 @@ void b2fSortAwake( b2fFluid* f, b2SubStepContext* context )
 	int a = f->activeCount, n = f->count;
 	bool pending = f->filePending;
 	f->filePending = false;
+	f->pairsListed = false;
 	if ( a == 0 )
 	{
 		if ( pending )
@@ -1089,6 +1091,174 @@ void b2fSortAwake( b2fFluid* f, b2SubStepContext* context )
 	if ( asleep )
 	{
 		f->gridStale = f->gridStale || f->grid.sizeLargest > f->sleepGrid.largest;
+	}
+}
+
+typedef struct b2fClosingPass
+{
+	b2fFluid* f;
+	int bw, bh;
+	float ahead;
+} b2fClosingPass;
+
+// The particles of a row of a block's cells are one run
+static inline int BlockRun( const b2fGrid* grid, int bx, int y, int* end )
+{
+	const int* row = grid->start.data + y * grid->width;
+	*end = row[b2MinInt( ( bx + 1 ) << B2F_BLOCK_SHIFT, grid->width )];
+	return row[bx << B2F_BLOCK_SHIFT];
+}
+
+static void BlockSpeedTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fClosingPass* pass = context;
+	b2fFluid* f = pass->f;
+	const b2fGrid* grid = &f->grid;
+	const float *vx = f->vx, *vy = f->vy;
+	for ( int by = start; by < end; ++by )
+	{
+		int y0 = by << B2F_BLOCK_SHIFT, y1 = b2MinInt( y0 + B2F_BLOCK_CELLS, grid->height );
+		for ( int bx = 0; bx < pass->bw; ++bx )
+		{
+			b2fBlockSpeeds s = { FLT_MAX, -FLT_MAX, FLT_MAX, -FLT_MAX };
+			for ( int y = y0; y < y1; ++y )
+			{
+				int last;
+				for ( int i = BlockRun( grid, bx, y, &last ); i < last; ++i )
+				{
+					s.minX = vx[i] < s.minX ? vx[i] : s.minX;
+					s.maxX = vx[i] > s.maxX ? vx[i] : s.maxX;
+					s.minY = vy[i] < s.minY ? vy[i] : s.minY;
+					s.maxY = vy[i] > s.maxY ? vy[i] : s.maxY;
+				}
+			}
+			f->blockSpeeds.data[by * pass->bw + bx] = s;
+		}
+	}
+}
+
+// How fast something in block a and something in block b, offset blocks from it along an axis, may be closing in on each
+// other along it, from the least and greatest velocities there. In the same row or column either may be ahead.
+static inline float ClosingSpeed( float minA, float maxA, float minB, float maxB, int offset )
+{
+	float right = maxA - minB, left = maxB - minA;
+	return offset > 0 ? right : ( offset < 0 ? left : ( right > left ? right : left ) );
+}
+
+static void ClosingTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fClosingPass* pass = context;
+	b2fFluid* f = pass->f;
+	const b2fGrid* grid = &f->grid;
+	const b2fBlockSpeeds* speeds = f->blockSpeeds.data;
+	int bw = pass->bw, bh = pass->bh;
+	float blockLength = B2F_BLOCK_CELLS * grid->cell, slack = B2F_CLOSING_SLACK * f->radius;
+	// A substep leaves no particle moving more than half the interaction radius a substep (ApplyTask), so two close in on
+	// each other by at most the radius. The caller may have set one going faster, which counts as that.
+	float reach = 2.0f * grid->sizeLargest, limit = pass->ahead / f->h * f->radius;
+	int far = 1 + (int)( ( reach + limit ) / blockLength );
+	for ( int by = start; by < end; ++by )
+	{
+		int y0 = by << B2F_BLOCK_SHIFT, y1 = b2MinInt( y0 + B2F_BLOCK_CELLS, grid->height );
+		for ( int bx = 0; bx < bw; ++bx )
+		{
+			b2fBlockSpeeds s = speeds[by * bw + bx];
+			if ( s.minX > s.maxX )
+			{
+				continue;
+			}
+			float most = 0.0f;
+			for ( int oy = b2MaxInt( -far, -by ); oy <= b2MinInt( far, bh - 1 - by ); ++oy )
+			{
+				for ( int ox = b2MaxInt( -far, -bx ); ox <= b2MinInt( far, bw - 1 - bx ); ++ox )
+				{
+					b2fBlockSpeeds o = speeds[( by + oy ) * bw + bx + ox];
+					if ( o.minX > o.maxX )
+					{
+						continue;
+					}
+					float x = pass->ahead * ClosingSpeed( s.minX, s.maxX, o.minX, o.maxX, ox );
+					float y = pass->ahead * ClosingSpeed( s.minY, s.maxY, o.minY, o.maxY, oy );
+					// Blocks further apart than they close in and reach do not meet
+					bool meet = (float)( b2AbsInt( ox ) - 1 ) * blockLength < reach + x &&
+								(float)( b2AbsInt( oy ) - 1 ) * blockLength < reach + y;
+					float larger = x > y ? x : y;
+					most = meet && larger > most ? larger : most;
+				}
+			}
+			most = most < limit ? most : limit;
+			int cells = most > slack ? (int)ceilf( ( most - slack ) / grid->cell ) : 0;
+			for ( int y = y0; y < y1; ++y )
+			{
+				int last;
+				for ( int i = BlockRun( grid, bx, y, &last ); i < last; ++i )
+				{
+					f->closingCells.data[i] = cells;
+				}
+			}
+		}
+	}
+}
+
+// A particle's window holds those within its reach now, and little more. Two that close in on each other fast may start
+// outside each other's windows, and be deep in each other by the next search: two blocks of liquid that met at 15 m/s
+// each came apart with half as much energy again as with a search every substep. So where the velocities in the blocks
+// around a particle's let any close in by more than B2F_CLOSING_SLACK, it searches as many cells further.
+void b2fFindClosing( b2fFluid* f, b2SubStepContext* context, float ahead )
+{
+	f->closing = false;
+	if ( ahead == 0.0f || f->activeCount == 0 )
+	{
+		return;
+	}
+
+	const b2fGrid* grid = &f->grid;
+	b2fClosingPass pass = {
+		.f = f,
+		.bw = ( grid->width + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT,
+		.bh = ( grid->height + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT,
+		.ahead = ahead,
+	};
+	int blocks = pass.bw * pass.bh;
+	b2fArray_ResizeGrow( f->blockSpeeds, blocks );
+	int range = f->world->workerCount > 1 ? 4 : pass.bh;
+	b2SubStep_ParallelFor( context, BlockSpeedTask, pass.bh, range, &pass );
+	b2fBlockSpeeds all = { FLT_MAX, -FLT_MAX, FLT_MAX, -FLT_MAX };
+	for ( int b = 0; b < blocks; ++b )
+	{
+		b2fBlockSpeeds s = f->blockSpeeds.data[b];
+		all.minX = s.minX < all.minX ? s.minX : all.minX;
+		all.maxX = s.maxX > all.maxX ? s.maxX : all.maxX;
+		all.minY = s.minY < all.minY ? s.minY : all.minY;
+		all.maxY = s.maxY > all.maxY ? s.maxY : all.maxY;
+	}
+	float x = all.maxX - all.minX, y = all.maxY - all.minY;
+	if ( ahead * ( x > y ? x : y ) <= B2F_CLOSING_SLACK * f->radius )
+	{
+		return;
+	}
+	f->closing = true;
+	b2fArray_ResizeGrow( f->closingCells, f->activeCount );
+	b2SubStep_ParallelFor( context, ClosingTask, pass.bh, range, &pass );
+}
+
+static void SleepCellTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fFluid* f = context;
+	for ( int i = start; i < end; ++i )
+	{
+		FindSleepCell( f, i, f->pos[i], f->size[i] );
+	}
+}
+
+void b2fFindSleepCells( b2fFluid* f, b2SubStepContext* context )
+{
+	if ( f->settledCount > 0 )
+	{
+		b2SubStep_ParallelFor( context, SleepCellTask, f->activeCount, 256, f );
 	}
 }
 

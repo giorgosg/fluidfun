@@ -239,6 +239,13 @@ typedef struct b2FluidDef
 	/// both. Longer rounds of steps that are not shorter move more mass at each change, so the liquid settles coarser:
 	/// lower b2LiquidTuning::adaptiveRate as much to keep it as fine.
 	int adaptiveSteps;
+	/// Substeps from one sort of the particles and search for their neighbours to the next, within a step: 4 by default,
+	/// which with 4 substeps is once a step. The substeps between go by the neighbours found, which take in those that will
+	/// come within reach at the speeds they have, so little is missed: liquid that hits a sleeping pool may wake it a few
+	/// substeps late. At 1 every substep searches, which takes about a quarter more time. The first substep of a step
+	/// always searches, so with 1 substep a step this changes nothing. Nor does it with springs, sand or thick liquid
+	/// (b2LiquidDef::kinematicViscosity), where every substep searches.
+	int searchSubSteps;
 	/// How many particles the fluid makes room for at the start, over all its liquids. When a spawn, an emitter or a
 	/// particle splitting needs more, the fluid doubles its room, up to maxCapacity. Growing happens only between steps
 	/// and does not change how the liquid moves. The default of 4096 is about 2 MB, and a scene with more grows into
@@ -358,6 +365,12 @@ B2_API void b2Fluid_SetAdaptiveSteps( b2FluidId fluidId, int adaptiveSteps );
 
 /// The fluid's b2FluidDef::adaptiveSteps
 B2_API int b2Fluid_GetAdaptiveSteps( b2FluidId fluidId );
+
+/// Change b2FluidDef::searchSubSteps, 1 or more, from the next step on
+B2_API void b2Fluid_SetSearchSubSteps( b2FluidId fluidId, int searchSubSteps );
+
+/// The fluid's b2FluidDef::searchSubSteps
+B2_API int b2Fluid_GetSearchSubSteps( b2FluidId fluidId );
 
 /// Whether still liquid may fall asleep, b2FluidDef::enableSleep. Turning it off wakes every particle. Particles sleep
 /// only while the world's sleep is on as well.

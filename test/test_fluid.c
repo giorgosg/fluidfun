@@ -1723,6 +1723,132 @@ static int FluidSizeSteps( void )
 	return 0;
 }
 
+// A pool in a box, asleep, and liquid thrown into it and against a wall, with a neighbour search every searchSubSteps
+typedef struct SearchRun
+{
+	b2WorldId worldId;
+	b2FluidId fluidId;
+	b2LiquidId liquidId;
+} SearchRun;
+
+static SearchRun StartSearchRun( int searchSubSteps, bool sand )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	SearchRun run = { .worldId = b2CreateWorld( &worldDef ) };
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	b2BodyId groundId = b2CreateBody( run.worldId, &bodyDef );
+	b2ShapeDef shapeDef = b2DefaultShapeDef();
+	b2Polygon floor = b2MakeOffsetBox( 2.0f, 0.1f, ( b2Vec2 ){ 0.0f, -0.1f }, b2Rot_identity );
+	b2Polygon left = b2MakeOffsetBox( 0.1f, 5.0f, ( b2Vec2 ){ -1.5f, 5.0f }, b2Rot_identity );
+	b2Polygon right = b2MakeOffsetBox( 0.1f, 5.0f, ( b2Vec2 ){ 1.5f, 5.0f }, b2Rot_identity );
+	b2CreatePolygonShape( groundId, &shapeDef, &floor );
+	b2CreatePolygonShape( groundId, &shapeDef, &left );
+	b2CreatePolygonShape( groundId, &shapeDef, &right );
+	b2FluidDef def = b2DefaultFluidDef();
+	def.searchSubSteps = searchSubSteps;
+	run.fluidId = b2CreateFluid( run.worldId, &def );
+	b2LiquidDef water = sand ? b2MakeSandDef() : b2DefaultLiquidDef();
+	run.liquidId = b2CreateLiquid( run.fluidId, &water );
+	b2Liquid_SpawnBox( run.liquidId, ( b2Pos ){ -1.4f, 0.0f }, ( b2Pos ){ 1.4f, 0.6f }, b2Vec2_zero );
+	return run;
+}
+
+static int AwakeParticles( b2FluidId fluidId )
+{
+	b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+	int awake = 0;
+	for ( int i = 0; i < particles.count; ++i )
+	{
+		awake += particles.asleep[i] == 0 ? 1 : 0;
+	}
+	return awake;
+}
+
+static uint32_t HashPositions( b2FluidId fluidId )
+{
+	b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+	return b2Hash( B2_HASH_INIT, (const uint8_t*)particles.positions, particles.count * (int)sizeof( b2Pos ) );
+}
+
+// b2FluidDef::searchSubSteps: the liquid stays in its box and wakes where it is hit however seldom it searches, a snapshot
+// goes on as the world did, and nothing changes where every substep searches anyway
+static int FluidSearchSubSteps( void )
+{
+	// One pool falls asleep, and each setting starts from a snapshot of it
+	SearchRun run = StartSearchRun( 4, false );
+	ENSURE( b2Fluid_GetSearchSubSteps( run.fluidId ) == 4 );
+	for ( int i = 0; i < 900 && AwakeParticles( run.fluidId ) > 0; ++i )
+	{
+		b2World_Step( run.worldId, 1.0f / 60.0f, 4 );
+	}
+	ENSURE( AwakeParticles( run.fluidId ) == 0 );
+	int count = b2Fluid_GetParticleCount( run.fluidId );
+	int asleepSize = b2World_GetSnapshot( run.worldId, NULL, 0 );
+	uint8_t* asleep = malloc( (size_t)asleepSize );
+	ENSURE( b2World_GetSnapshot( run.worldId, asleep, asleepSize ) == asleepSize );
+
+	const int searches[] = { 1, 2, 3, 4, 8 };
+	for ( int k = 0; k < 5; ++k )
+	{
+		ENSURE( b2World_RestoreFromSnapshot( run.worldId, asleep, asleepSize ) );
+		b2Fluid_SetSearchSubSteps( run.fluidId, searches[k] );
+
+		// Eight substeps take in more than one search in a step at 2, 3 and 4
+		b2Liquid_SpawnBox( run.liquidId, ( b2Pos ){ -1.0f, 1.5f }, ( b2Pos ){ -0.6f, 1.9f }, ( b2Vec2 ){ 25.0f, 0.0f } );
+		int thrown = b2Fluid_GetParticleCount( run.fluidId ) - count, awake = 0;
+		ENSURE( thrown > 0 );
+		uint8_t* image = NULL;
+		int size = 0;
+		for ( int i = 0; i < 60; ++i )
+		{
+			if ( i == 45 )
+			{
+				size = b2World_GetSnapshot( run.worldId, NULL, 0 );
+				image = malloc( (size_t)size );
+				ENSURE( b2World_GetSnapshot( run.worldId, image, size ) == size );
+			}
+			b2World_Step( run.worldId, 1.0f / 60.0f, i % 2 == 0 ? 4 : 8 );
+			int now = AwakeParticles( run.fluidId );
+			awake = now > awake ? now : awake;
+			b2FluidParticles particles = b2Fluid_GetParticles( run.fluidId );
+			for ( int p = 0; p < particles.count; ++p )
+			{
+				b2Pos at = particles.positions[p];
+				ENSURE( at.x > -1.41f && at.x < 1.41f && at.y > -0.01f );
+			}
+		}
+		ENSURE( awake > 2 * thrown );
+		uint64_t hash = b2HashWorldStateDeep( b2GetWorldFromId( run.worldId ) );
+		ENSURE( b2World_RestoreFromSnapshot( run.worldId, image, size ) );
+		for ( int i = 45; i < 60; ++i )
+		{
+			b2World_Step( run.worldId, 1.0f / 60.0f, i % 2 == 0 ? 4 : 8 );
+		}
+		ENSURE( b2HashWorldStateDeep( b2GetWorldFromId( run.worldId ) ) == hash );
+		free( image );
+	}
+	free( asleep );
+	b2DestroyWorld( run.worldId );
+
+	// One substep a step, and sand at any number, search every time whatever the setting
+	for ( int sand = 0; sand < 2; ++sand )
+	{
+		uint32_t hashes[2];
+		for ( int k = 0; k < 2; ++k )
+		{
+			run = StartSearchRun( k == 0 ? 1 : 4, sand == 1 );
+			for ( int i = 0; i < 30; ++i )
+			{
+				b2World_Step( run.worldId, sand == 1 ? 1.0f / 60.0f : 1.0f / 240.0f, sand == 1 ? 4 : 1 );
+			}
+			hashes[k] = HashPositions( run.fluidId );
+			b2DestroyWorld( run.worldId );
+		}
+		ENSURE( hashes[0] == hashes[1] );
+	}
+	return 0;
+}
+
 // Adaptive sizes and spawns. Size changes and a body's inLiquid go by seconds, not steps: at 120 Hz with the same
 // substep, liquid coarsens about as fast as at 60 Hz, and a crate begins in it at the same time, the step it comes in
 // reach. Before, 120 Hz coarsened about twice as fast. With adaptive sizes a spawn coarsens before its first step, keeping its area; spawned
@@ -2430,9 +2556,12 @@ static int FluidInvalidDefs( void )
 	badFluid.adaptiveSteps = 0;
 	FLUID_REJECTS( b2CreateFluid( worldId, &badFluid ) );
 	badFluid = b2DefaultFluidDef();
+	badFluid.searchSubSteps = 0;
+	FLUID_REJECTS( b2CreateFluid( worldId, &badFluid ) );
+	badFluid = b2DefaultFluidDef();
 	badFluid.capacity = -1;
 	FLUID_REJECTS( b2CreateFluid( worldId, &badFluid ) );
-	ENSURE( rejectLogs == 6 );
+	ENSURE( rejectLogs == 7 );
 
 	b2FluidDef def = b2DefaultFluidDef();
 	def.capacity = 1000;
@@ -2448,7 +2577,7 @@ static int FluidInvalidDefs( void )
 		ENSURE( b2Liquid_IsValid( presetId ) );
 		b2DestroyLiquid( presetId );
 	}
-	ENSURE( rejectLogs == 6 );
+	ENSURE( rejectLogs == 7 );
 
 	b2LiquidDef badLiquid[12];
 	for ( int k = 0; k < 12; ++k )
@@ -2488,10 +2617,12 @@ static int FluidInvalidDefs( void )
 	FLUID_REJECTS( b2Fluid_SetAdaptiveDepth( fluidId, -1.0f ) );
 	FLUID_REJECTS( b2Fluid_SetAdaptiveFullBox( fluidId, NAN ) );
 	FLUID_REJECTS( b2Fluid_SetAdaptiveSteps( fluidId, 0 ) );
+	FLUID_REJECTS( b2Fluid_SetSearchSubSteps( fluidId, 0 ) );
 	FLUID_REJECTS( b2Fluid_SetMaxCapacity( fluidId, -1 ) );
 	ENSURE( b2Fluid_GetAdaptiveDepth( fluidId ) == def.adaptiveDepth );
 	ENSURE( b2Fluid_GetAdaptiveFullBox( fluidId ) == def.adaptiveFullBox );
 	ENSURE( b2Fluid_GetAdaptiveSteps( fluidId ) == def.adaptiveSteps );
+	ENSURE( b2Fluid_GetSearchSubSteps( fluidId ) == def.searchSubSteps );
 	ENSURE( b2Fluid_GetMaxCapacity( fluidId ) == def.maxCapacity );
 
 	// Shapes to fill, each bad in one way, for the spawns and their previews alike
@@ -3243,6 +3374,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidLengthUnits );
 	RUN_SUBTEST( FluidWallTable );
 	RUN_SUBTEST( FluidSizeSteps );
+	RUN_SUBTEST( FluidSearchSubSteps );
 	RUN_SUBTEST( FluidSand );
 	return 0;
 }
