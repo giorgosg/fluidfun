@@ -17,6 +17,7 @@ B2_AVX2_BEGIN
 #include "fluid_wide.inl"
 #include "fluid_density_wide.inl"
 #include "fluid_pairs_wide.inl"
+#include "fluid_viscous_wide.inl"
 
 B2_AVX2_END
 

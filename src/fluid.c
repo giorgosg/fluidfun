@@ -66,13 +66,9 @@ b2LiquidDef b2MakeHoneyDef( void )
 	def.cohesion = 0.2f;
 	def.adhesion = 0.05f;
 	def.friction = 0.85f;
-	def.viscosity = 20.0f;
-	// Springs that give way at any load, and quickly: a thread of it hangs together, folds where it lands and sinks into the
-	// pile. At 60000 a pool 3 m deep churned at 0.6 m/s for good; at 50000 and below it rests (box2d-fluids findings section 160).
-	def.springStiffness = 40000.0f;
-	def.plasticity = 10.0f;
-	def.yieldRatio = 0.0f;
-	// Uniform sizes: particles that split or merge lose their springs
+	def.kinematicViscosity = 1.0f * b2_lengthUnitsPerMeter * b2_lengthUnitsPerMeter;
+	// Uniform sizes: coarse particles cannot settle into place in liquid this thick, and a 3 m pool stood 15% too high
+	// (box2d-fluids findings section 165)
 	def.tuning.adaptiveRatio = 1.0f;
 	def.tuning.spawnSpacing = 0.99f;
 	return def;
@@ -176,6 +172,7 @@ static bool IsValidLiquidDef( const b2LiquidDef* def )
 	B2_CHECK_DEF( def );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->density ) && def->density > 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->viscosity ) && def->viscosity >= 0.0f, false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->kinematicViscosity ) && def->kinematicViscosity >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->cohesion ) && def->cohesion >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->adhesion ) && def->adhesion >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->friction ) && 0.0f <= def->friction && def->friction <= 1.0f, false );
@@ -268,7 +265,7 @@ static size_t IdMapSlots( int capacity )
 
 // Fields only adaptive sizes, adaptiveSpeed and springs use are made the first time some liquid needs them, zeroed, as
 // they would have been at the start, and kept from then on
-void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs, bool grains )
+void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs, bool grains, bool thick )
 {
 	size_t n = (size_t)f->capacity + 1;
 	if ( adapt && f->adaptMass == NULL )
@@ -294,6 +291,16 @@ void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs, boo
 #define B2F_ALLOC_SORTED( type, name ) f->sorted.name = AllocArrayZero( f, n * sizeof( type ) );
 		B2F_GRAIN_FIELDS( B2F_ALLOC_FIELD )
 		B2F_GRAIN_FIELDS( B2F_ALLOC_SORTED )
+#undef B2F_ALLOC_FIELD
+#undef B2F_ALLOC_SORTED
+	}
+
+	if ( thick && f->viscousChange == NULL )
+	{
+#define B2F_ALLOC_FIELD( type, name ) f->name = AllocArrayZero( f, n * sizeof( type ) );
+#define B2F_ALLOC_SORTED( type, name ) f->sorted.name = AllocArrayZero( f, n * sizeof( type ) );
+		B2F_THICK_FIELDS( B2F_ALLOC_FIELD )
+		B2F_THICK_FIELDS( B2F_ALLOC_SORTED )
 #undef B2F_ALLOC_FIELD
 #undef B2F_ALLOC_SORTED
 	}
@@ -325,6 +332,7 @@ void b2fUpdateLiquids( b2fFluid* f )
 	f->springLiquids = 0;
 	f->grainLiquids = 0;
 	f->porousLiquids = 0;
+	f->thick = false;
 	f->soakingLiquids = 0;
 	bool fastSpeed = false;
 	for ( int a = 0; a < f->liquidCount; ++a )
@@ -338,6 +346,7 @@ void b2fUpdateLiquids( b2fFluid* f )
 			f->adaptive = f->adaptive || adaptive;
 			fastSpeed = fastSpeed || ( adaptive && liquid->def.tuning.adaptiveSpeed > 0.0f );
 			f->springy = f->springy || liquid->def.springStiffness > 0.0f;
+			f->thick = f->thick || liquid->def.kinematicViscosity > 0.0f;
 			f->springLiquids |= liquid->def.springStiffness > 0.0f ? 1u << a : 0u;
 			f->grainLiquids |= liquid->def.frictionAngle > 0.0f ? 1u << a : 0u;
 			f->grainSine[a] = b2ComputeCosSin( liquid->def.frictionAngle ).sine;
@@ -366,7 +375,7 @@ void b2fUpdateLiquids( b2fFluid* f )
 	// mass, and the rest keep their sizes. Whether the optional arrays have been made is in a snapshot, so a restored
 	// fluid runs the same passes.
 	f->adaptiveLiquids = f->adaptive;
-	b2fAllocateOptional( f, f->adaptiveLiquids, fastSpeed, f->springy, f->grainLiquids != 0 );
+	b2fAllocateOptional( f, f->adaptiveLiquids, fastSpeed, f->springy, f->grainLiquids != 0, f->thick );
 	f->adaptive = f->adaptiveLiquids || f->adaptMass != NULL;
 	// With no liquid that has springs, no spring is worked out, so none is kept to come back if one is given springs
 	// again
@@ -575,6 +584,11 @@ void b2FreeFluid( b2fFluid* f )
 	{
 		B2F_GRAIN_FIELDS( B2F_FREE_FIELD )
 		B2F_GRAIN_FIELDS( B2F_FREE_SORTED )
+	}
+	if ( f->viscousChange != NULL )
+	{
+		B2F_THICK_FIELDS( B2F_FREE_FIELD )
+		B2F_THICK_FIELDS( B2F_FREE_SORTED )
 	}
 #undef B2F_FREE_FIELD
 #undef B2F_FREE_SORTED
@@ -841,6 +855,11 @@ bool b2fGrow( b2fFluid* f, int needed )
 	{
 		B2F_GRAIN_FIELDS( B2F_GROW_FIELD )
 		B2F_GRAIN_FIELDS( B2F_GROW_SORTED )
+	}
+	if ( f->viscousChange != NULL )
+	{
+		B2F_THICK_FIELDS( B2F_GROW_FIELD )
+		B2F_THICK_FIELDS( B2F_GROW_SORTED )
 	}
 #undef B2F_GROW_FIELD
 #undef B2F_GROW_SORTED
@@ -1316,7 +1335,9 @@ void b2FinishFluidPrepare( b2fFluid* f, float timeStep )
 		b2fCountAsleep( f );
 		f->profile.sleep += b2GetMilliseconds( sleepTicks );
 	}
+	b2fKeepViscousBodies( f );
 	b2fGatherShapes( f );
+	b2fReturnViscousBodies( f );
 
 	f->stepTime = 0.0f;
 	f->stepSubSteps = 0;

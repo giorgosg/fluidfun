@@ -1663,7 +1663,9 @@ static void SettleMerged( b2fFluid* f, b2SubStepContext* context )
 	// Springs would form between particles that are still moving into place
 	bool springy = f->springy;
 	f->springy = false;
+	b2fKeepViscousBodies( f );
 	b2fGatherShapes( f );
+	b2fReturnViscousBodies( f );
 
 	b2fSettlePass pass = { .f = f };
 	for ( int iteration = 0; iteration < B2F_SETTLE_ITERATIONS; ++iteration )

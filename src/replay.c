@@ -695,6 +695,7 @@ b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr )
 	b2LiquidDef def = b2DefaultLiquidDef();
 	def.density = b2RecR_F32( rdr );
 	def.viscosity = b2RecR_F32( rdr );
+	def.kinematicViscosity = b2RecR_F32( rdr );
 	def.cohesion = b2RecR_F32( rdr );
 	def.adhesion = b2RecR_F32( rdr );
 	def.friction = b2RecR_F32( rdr );

@@ -4,3 +4,4 @@
 #include "fluid_wide.inl"
 #include "fluid_density_wide.inl"
 #include "fluid_pairs_wide.inl"
+#include "fluid_viscous_wide.inl"

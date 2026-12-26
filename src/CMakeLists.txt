@@ -91,6 +91,7 @@ set(FLUIDFUN_SOURCE_FILES
 	fluid_density_wide.inl
 	fluid_wide.inl
 	fluid_pairs_wide.inl
+	fluid_viscous_wide.inl
 	fluid_wide_w4.c
 	fluid_wide_w8.c
 	fluid_grid.c
@@ -98,6 +99,7 @@ set(FLUIDFUN_SOURCE_FILES
 	fluid_sleep.c
 	fluid_shear.c
 	fluid_soak.c
+	fluid_viscous.c
 	fluid_solver.c
 	fluid_spawn.c
 	fluid_state.c

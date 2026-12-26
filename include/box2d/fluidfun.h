@@ -119,8 +119,18 @@ typedef struct b2LiquidDef
 	/// this floats. Between liquids the lighter one takes more of each push, which makes it float.
 	float density;
 	/// How strongly neighbours closing on each other are slowed, in proportion to their closing speed. Between two
-	/// liquids it is the mean of theirs.
+	/// liquids it is the mean of theirs. It takes the bounce out of a splash but does not make a liquid thick: for that
+	/// use kinematicViscosity.
 	float viscosity;
+	/// How thick the liquid is: viscosity as physics has it, in length units squared per second. Neighbours drag on each
+	/// other however they move, so a stream stretches and folds rather than breaking up, and shapes and bodies drag on the
+	/// liquid beside them and it on them. Worked out for all the particles together, after Weiler et al. 2018, it is stable
+	/// at any value. 0.1 is a thin syrup, 1 honey as b2MakeHoneyDef has it, and at 10 it creeps out of a jar in one lump.
+	/// Real honey has about 0.007, in a jar: poured from a tank metres tall it would run like water, so large scenes want
+	/// more. Two liquids that both have it drag on each other, by the harmonic mean of their viscosities. Zero, the default,
+	/// turns it off. The liquid's step takes about twice as long with it. Use uniform particles, b2LiquidTuning::adaptiveRatio
+	/// at 1: coarse ones cannot settle into place in thick liquid, which then stands up to a sixth too high.
+	float kinematicViscosity;
 	/// Pull between neighbours more than one spacing apart, and a push closer in, as its own term so that tension is
 	/// set apart from stiffness. In the same units as stiffness. This is the pull within the liquid; the pull between
 	/// two liquids is set with b2Liquid_SetCohesionBetween. The default, 0.02, is low: bodies float near their
@@ -278,9 +288,9 @@ B2_API b2FluidDef b2DefaultFluidDef( void );
 B2_API b2LiquidDef b2DefaultLiquidDef( void );
 /// Lighter than water, so it floats on it
 B2_API b2LiquidDef b2MakeOilDef( void );
-/// Heavier than water, thick and slow. Springs that give way at any load hold it together, so it pours as one thread, folds
-/// where it lands and then levels out slowly. Uniform sizes, since particles that split or merge lose their springs, so a
-/// large pool of it costs more than one of water.
+/// Heavier than water, thick and slow: it pours as one thread, folds where it lands and then levels out slowly. Set
+/// b2LiquidDef::kinematicViscosity for a thicker or thinner one. Uniform sizes, so a large pool of it costs more than one of
+/// water.
 B2_API b2LiquidDef b2MakeHoneyDef( void );
 /// 13.6 times as dense as water, and it beads up
 B2_API b2LiquidDef b2MakeMercuryDef( void );

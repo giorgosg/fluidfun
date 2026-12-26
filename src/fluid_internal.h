@@ -234,6 +234,10 @@ b2DeclareArray( b2fSpringWork );
 // taken in, over its area
 #define B2F_GRAIN_FIELDS( X ) X( b2Vec2, shear ) X( float, wetness ) X( float, soaked )
 
+// A particle field only thick liquid uses (fluid_viscous.c), made once some liquid has kinematicViscosity, and then sorted,
+// copied and cleared with the particle fields: what the last substep's drag changed its velocity by
+#define B2F_THICK_FIELDS( X ) X( b2Vec2, viscousChange )
+
 // How full a grain's room is when it is as damp as it can hold: it passes on only what is over it, as Rungjiratananon et
 // al. 2008 section 4.4, and its cohesion is highest there, as Lenaerts and Dutre 2009 Eq. 6. The value is where Robert and
 // Soga 2013 found wet sand strongest, as Tampubolon et al. 2017 section 3.4 give it.
@@ -522,6 +526,9 @@ typedef struct b2fBody
 	// substep integrates and solves its contacts (b2fApplyPending): the next step's first, after the last substep
 	b2Vec2 pendingImpulse;
 	float pendingAngular;
+	// What the last substep's drag of thick liquid changed its velocity and spin by (fluid_viscous.c)
+	b2Vec2 viscousChange;
+	float viscousTurn;
 } b2fBody;
 
 // Shapes sorted into the squares of a grid by their bounds, so that a point or a box finds the shapes it could touch
@@ -789,6 +796,7 @@ struct b2fFluid
 	B2F_SPEED_FIELDS( B2F_DECLARE_FIELD )
 	B2F_SPRING_FIELDS( B2F_DECLARE_FIELD )
 	B2F_GRAIN_FIELDS( B2F_DECLARE_FIELD )
+	B2F_THICK_FIELDS( B2F_DECLARE_FIELD )
 	// The same fields in the order the next sort writes, swapped in afterwards
 	struct
 	{
@@ -796,6 +804,7 @@ struct b2fFluid
 		B2F_SPEED_FIELDS( B2F_DECLARE_FIELD )
 		B2F_SPRING_FIELDS( B2F_DECLARE_FIELD )
 		B2F_GRAIN_FIELDS( B2F_DECLARE_FIELD )
+		B2F_THICK_FIELDS( B2F_DECLARE_FIELD )
 	} sorted;
 	B2F_WORK_FIELDS( B2F_DECLARE_FIELD )
 	// The particles a call is about to remove, a bit each (b2fRemoveMarked). Not a particle field: every call that
@@ -873,6 +882,20 @@ struct b2fFluid
 	b2fPairMove* pairMove;
 	b2fShearSum* pairShear;	 // sand's, in the pass before the move pass
 	int pairSumRoom;
+	// Thick liquid's (fluid_viscous.c), scratch as the pairs are: seven vectors a particle, the pairs that drag on each
+	// other, their lines and how many each particle has, what the walls near each particle weigh, the bodies that forces
+	// move, and the thick particles within their reach. The At arrays say where each chunk's start.
+	float* viscousFloats;
+	b2Vec2* viscousLines;
+	int *viscousJ, *viscousCounts, *viscousPieces;
+	struct b2fViscousWall* viscousWalls;
+	struct b2fViscousBody* viscousBodies;
+	struct b2fViscousTouch* viscousTouches;
+	struct b2fViscousKept* viscousKept;
+	int viscousAt[B2F_PAIR_CHUNKS + 1], viscousWallAt[B2F_PAIR_CHUNKS + 1], viscousTouchAt[B2F_PAIR_CHUNKS + 1];
+	int viscousRoom, viscousCountRoom, viscousPieceRoom, viscousJRoom, viscousLineRoom, viscousWallRoom, viscousBodyRoom;
+	int viscousTouchRoom, viscousKeptRoom, viscousKeptCount;
+	bool thick;	 // some liquid has kinematicViscosity
 	b2fPairSettings pairSettings;
 	b2fPairTerms pairTerms[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
 	b2fPairPressure pairPressure[B2F_MAX_LIQUIDS];
@@ -1081,6 +1104,10 @@ static inline void b2fCopyParticle( b2fFluid* f, int to, int from )
 	{
 		B2F_GRAIN_FIELDS( B2F_COPY_FIELD )
 	}
+	if ( f->viscousChange != NULL )
+	{
+		B2F_THICK_FIELDS( B2F_COPY_FIELD )
+	}
 #undef B2F_COPY_FIELD
 }
 
@@ -1099,6 +1126,10 @@ static inline void b2fClearParticle( b2fFluid* f, int i )
 	if ( f->shear != NULL )
 	{
 		B2F_GRAIN_FIELDS( B2F_CLEAR_FIELD )
+	}
+	if ( f->viscousChange != NULL )
+	{
+		B2F_THICK_FIELDS( B2F_CLEAR_FIELD )
 	}
 #undef B2F_CLEAR_FIELD
 }
@@ -1166,7 +1197,7 @@ static inline int b2fFindParticle( const b2fFluid* f, int id )
 }
 
 // Makes the fields only adaptive sizes, adaptiveSpeed or springs use, if not made yet
-void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs, bool grains );
+void b2fAllocateOptional( b2fFluid* f, bool adapt, bool speed, bool springs, bool grains, bool thick );
 // Makes room for at least needed particles, doubling, up to maxCapacity. Not during a substep.
 // Returns false if needed is past maxCapacity.
 bool b2fGrow( b2fFluid* f, int needed );
@@ -1298,6 +1329,54 @@ void b2fShearStressTask( int start, int end, int worker, void* context );
 b2Vec2 b2fShearAsleepMove( const b2fFluid* f, int i, int j, float dx, float dy, float l, float q, float ih );
 void b2fShearWallMove( const b2fFluid* f, int i, float radius, float friction, b2fContact* contact );
 
+// fluid_viscous.c
+void b2fRelaxViscosity( b2fFluid* f, b2SubStepContext* context );
+void b2fDestroyViscosity( b2fFluid* f );
+// Carry the bodies' viscousChange over the gather, which lists the bodies anew
+void b2fKeepViscousBodies( b2fFluid* f );
+void b2fReturnViscousBodies( b2fFluid* f );
+
+// The area a particle of this size fills at rest, which b2FluidAmount counts and an emitter pays with
+static inline double b2fRestArea( float size )
+{
+	return 0.8660254 * size * size;
+}
+
+// The kernel is ( 6 / ( pi h^2 ) ) q^2, so a pair at q and distance r has the factor 8 x 12 q / ( pi h^3 r ) times the
+// viscosity and both areas, 8 being Weiler's 2 ( d + 2 ) in two dimensions. On a lattice at rest that slowed a shear wave at 0.78
+// of the rate it should, at any spacing and wavelength tried, which the last factor makes up for.
+#define B2F_VISCOUS_KERNEL ( 1.0f / 0.78f * 96.0f / B2_PI )
+
+// The solve's vectors, two floats a particle: the speeds, what is left, the matrix times it, and the directions, all over
+// mass; and each particle's mass and one over it, twice
+typedef struct b2fViscousFloats
+{
+	float *x, *u, *out, *p, *s, *mass, *inverse;
+} b2fViscousFloats;
+
+// What a pair of particles of liquids a and b weighs, but for the two sizes and the distance: by the harmonic mean of the two
+// liquids' viscosities times their densities, which is theirs in one liquid, and nothing beside one that is not thick
+static inline float b2fViscousWeight( const b2fFluid* f, int a, int b )
+{
+	const b2LiquidDef *da = &f->liquids[a].def, *db = &f->liquids[b].def;
+	float first = da->kinematicViscosity * da->density, second = db->kinematicViscosity * db->density;
+	float thickness = a == b ? first : ( first > 0.0f && second > 0.0f ? 2.0f * first * second / ( first + second ) : 0.0f );
+	float area = (float)b2fRestArea( 1.0f );
+	return f->h * thickness / B2F_REST_FILL * area * area * B2F_VISCOUS_KERNEL;
+}
+
+// fluid_viscous_wide.inl, a chunk of pairs or a run of floats each
+#define B2F_VISCOUS_LOOPS( W )                                                                                                          \
+	void b2fViscousLines##W( const b2fFluid* f, const b2fPairChunk* c, const b2Vec2* speeds, int* js, b2Vec2* lines, int* counts,       \
+							 b2fPairDensity* turns );                                                                                   \
+	void b2fViscousPairs##W( const b2fPairChunk* c, const int* js, const b2Vec2* lines, const int* counts, const b2Vec2* speeds,        \
+							 b2Vec2* sums );                                                                                            \
+	void b2fViscousDensity##W( const b2fFluid* f, const b2fPairChunk* c, const b2Vec2* moves, b2fPairDensity* sums );                   \
+	double b2fViscousOwn##W( const b2fViscousFloats* v, int first, int end, const float* drag );                                        \
+	double b2fViscousStep##W( const b2fViscousFloats* v, int first, int end, float alpha, float beta );
+B2F_VISCOUS_LOOPS( W4 )
+B2F_VISCOUS_LOOPS( W8 )
+
 // fluid_soak.c
 // At the end of a step's last substep: sand takes in the liquid beside it and passes it on
 void b2fSoak( b2fFluid* f, b2SubStepContext* context );
@@ -1397,12 +1476,6 @@ static inline bool b2fInsideOutline( const b2fOutline* s, b2Pos p )
 		return false;
 	}
 	return s->type == b2_shapeTypeCount || b2fInsideShape( s, p );
-}
-
-// The area a particle of this size fills at rest, which b2FluidAmount counts and an emitter pays with
-static inline double b2fRestArea( float size )
-{
-	return 0.8660254 * size * size;
 }
 
 // Whether a call that picks particles in a region takes particle i: one of that liquid, or of any for -1, whose centre

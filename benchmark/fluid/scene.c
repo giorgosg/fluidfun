@@ -1178,8 +1178,8 @@ static b2FluidId CreateJelly( b2WorldId worldId, LabScene* scene, const LabDef* 
 }
 
 // A tank of thick honey with a hole in its floor, kept full by a tap. The honey hangs together from the tank down to the
-// plate, however slowly it runs, and folds where it lands. A thread straight from a tap does not: at 0.4 m/s its rows
-// fall out of each other's reach before springs can join them, and at 3 m/s a sixth of the particles still do.
+// plate, however slowly it runs, and folds where it lands. A thread straight from a tap as thin as this one does not: up
+// to 3 m/s its rows fall out of each other's reach.
 #define LAB_VAT_HALF 0.6f
 #define LAB_VAT_SLOPE 0.4f
 #define LAB_VAT_TAP 0.12f
