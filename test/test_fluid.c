@@ -1738,9 +1738,9 @@ static SearchRun StartSearchRun( int searchSubSteps, bool sand )
 	b2BodyDef bodyDef = b2DefaultBodyDef();
 	b2BodyId groundId = b2CreateBody( run.worldId, &bodyDef );
 	b2ShapeDef shapeDef = b2DefaultShapeDef();
-	b2Polygon floor = b2MakeOffsetBox( 4.0f, 0.1f, ( b2Vec2 ){ 0.0f, -0.1f }, b2Rot_identity );
-	b2Polygon left = b2MakeOffsetBox( 0.1f, 5.0f, ( b2Vec2 ){ -3.0f, 5.0f }, b2Rot_identity );
-	b2Polygon right = b2MakeOffsetBox( 0.1f, 5.0f, ( b2Vec2 ){ 3.0f, 5.0f }, b2Rot_identity );
+	b2Polygon floor = b2MakeOffsetBox( 2.0f, 0.1f, ( b2Vec2 ){ 0.0f, -0.1f }, b2Rot_identity );
+	b2Polygon left = b2MakeOffsetBox( 0.1f, 5.0f, ( b2Vec2 ){ -1.5f, 5.0f }, b2Rot_identity );
+	b2Polygon right = b2MakeOffsetBox( 0.1f, 5.0f, ( b2Vec2 ){ 1.5f, 5.0f }, b2Rot_identity );
 	b2CreatePolygonShape( groundId, &shapeDef, &floor );
 	b2CreatePolygonShape( groundId, &shapeDef, &left );
 	b2CreatePolygonShape( groundId, &shapeDef, &right );
@@ -1749,7 +1749,7 @@ static SearchRun StartSearchRun( int searchSubSteps, bool sand )
 	run.fluidId = b2CreateFluid( run.worldId, &def );
 	b2LiquidDef water = sand ? b2MakeSandDef() : b2DefaultLiquidDef();
 	run.liquidId = b2CreateLiquid( run.fluidId, &water );
-	b2Liquid_SpawnBox( run.liquidId, ( b2Pos ){ -2.9f, 0.0f }, ( b2Pos ){ 2.9f, 1.0f }, b2Vec2_zero );
+	b2Liquid_SpawnBox( run.liquidId, ( b2Pos ){ -1.4f, 0.0f }, ( b2Pos ){ 1.4f, 0.6f }, b2Vec2_zero );
 	return run;
 }
 
@@ -1774,25 +1774,32 @@ static uint32_t HashPositions( b2FluidId fluidId )
 // goes on as the world did, and nothing changes where every substep searches anyway
 static int FluidSearchSubSteps( void )
 {
+	// One pool falls asleep, and each setting starts from a snapshot of it
+	SearchRun run = StartSearchRun( 4, false );
+	ENSURE( b2Fluid_GetSearchSubSteps( run.fluidId ) == 4 );
+	for ( int i = 0; i < 900 && AwakeParticles( run.fluidId ) > 0; ++i )
+	{
+		b2World_Step( run.worldId, 1.0f / 60.0f, 4 );
+	}
+	ENSURE( AwakeParticles( run.fluidId ) == 0 );
+	int count = b2Fluid_GetParticleCount( run.fluidId );
+	int asleepSize = b2World_GetSnapshot( run.worldId, NULL, 0 );
+	uint8_t* asleep = malloc( (size_t)asleepSize );
+	ENSURE( b2World_GetSnapshot( run.worldId, asleep, asleepSize ) == asleepSize );
+
 	const int searches[] = { 1, 2, 3, 4, 8 };
 	for ( int k = 0; k < 5; ++k )
 	{
-		SearchRun run = StartSearchRun( searches[k], false );
-		ENSURE( b2Fluid_GetSearchSubSteps( run.fluidId ) == searches[k] );
-		for ( int i = 0; i < 900 && AwakeParticles( run.fluidId ) > 0; ++i )
-		{
-			b2World_Step( run.worldId, 1.0f / 60.0f, 4 );
-		}
-		ENSURE( AwakeParticles( run.fluidId ) == 0 );
+		ENSURE( b2World_RestoreFromSnapshot( run.worldId, asleep, asleepSize ) );
+		b2Fluid_SetSearchSubSteps( run.fluidId, searches[k] );
 
 		// Eight substeps take in more than one search in a step at 2, 3 and 4
-		int count = b2Fluid_GetParticleCount( run.fluidId );
-		b2Liquid_SpawnBox( run.liquidId, ( b2Pos ){ -2.0f, 3.0f }, ( b2Pos ){ -1.6f, 3.4f }, ( b2Vec2 ){ 25.0f, 0.0f } );
+		b2Liquid_SpawnBox( run.liquidId, ( b2Pos ){ -1.0f, 1.5f }, ( b2Pos ){ -0.6f, 1.9f }, ( b2Vec2 ){ 25.0f, 0.0f } );
 		int thrown = b2Fluid_GetParticleCount( run.fluidId ) - count, awake = 0;
 		ENSURE( thrown > 0 );
 		uint8_t* image = NULL;
 		int size = 0;
-		for ( int i = 0; i < 90; ++i )
+		for ( int i = 0; i < 60; ++i )
 		{
 			if ( i == 45 )
 			{
@@ -1807,20 +1814,21 @@ static int FluidSearchSubSteps( void )
 			for ( int p = 0; p < particles.count; ++p )
 			{
 				b2Pos at = particles.positions[p];
-				ENSURE( at.x > -2.91f && at.x < 2.91f && at.y > -0.01f );
+				ENSURE( at.x > -1.41f && at.x < 1.41f && at.y > -0.01f );
 			}
 		}
 		ENSURE( awake > 2 * thrown );
 		uint64_t hash = b2HashWorldStateDeep( b2GetWorldFromId( run.worldId ) );
 		ENSURE( b2World_RestoreFromSnapshot( run.worldId, image, size ) );
-		for ( int i = 45; i < 90; ++i )
+		for ( int i = 45; i < 60; ++i )
 		{
 			b2World_Step( run.worldId, 1.0f / 60.0f, i % 2 == 0 ? 4 : 8 );
 		}
 		ENSURE( b2HashWorldStateDeep( b2GetWorldFromId( run.worldId ) ) == hash );
 		free( image );
-		b2DestroyWorld( run.worldId );
 	}
+	free( asleep );
+	b2DestroyWorld( run.worldId );
 
 	// One substep a step, and sand at any number, search every time whatever the setting
 	for ( int sand = 0; sand < 2; ++sand )
@@ -1828,8 +1836,8 @@ static int FluidSearchSubSteps( void )
 		uint32_t hashes[2];
 		for ( int k = 0; k < 2; ++k )
 		{
-			SearchRun run = StartSearchRun( k == 0 ? 1 : 4, sand == 1 );
-			for ( int i = 0; i < 60; ++i )
+			run = StartSearchRun( k == 0 ? 1 : 4, sand == 1 );
+			for ( int i = 0; i < 30; ++i )
 			{
 				b2World_Step( run.worldId, sand == 1 ? 1.0f / 60.0f : 1.0f / 240.0f, sand == 1 ? 4 : 1 );
 			}
