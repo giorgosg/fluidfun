@@ -898,6 +898,57 @@ typedef struct b2FluidParticles
 /// Every particle of the fluid, as it is now, without a copy
 B2_API b2FluidParticles b2Fluid_GetParticles( b2FluidId fluidId );
 
+/// A number that goes up whenever a particle may have moved, changed size or wetness, come or gone, and stays the same while
+/// all the liquid sleeps. While it is what it was when you last drew the liquid, what you made then still holds. Compare it
+/// only with others of the same world.
+B2_API uint64_t b2Fluid_GetChangeCount( b2FluidId fluidId );
+
+/// What drawing a particle needs, in 16 bytes, laid out to go to the GPU as it is: as an instance of a quad, a point, or a
+/// row of a storage buffer. Keep how each liquid looks, such as sand's colours dry and wet, in a small table of your own, and look
+/// it up by liquid.
+typedef struct b2FluidDrawParticle
+{
+	/// Where it is, relative to b2FluidDrawDef::origin
+	b2Vec2 position;
+	/// How far across to draw it: its size, or that of what is left of liquid that sand has partly taken in
+	float size;
+	/// The liquid it belongs to, as the number b2Liquid_GetIndex gives
+	uint8_t liquid;
+	/// How wet sand with b2LiquidDef::porosity is, from 0, dry, to 255, full. 0 for other liquids.
+	uint8_t wetness;
+	/// How fast it moves, from 0, still, to 255 at b2FluidDrawDef::fullSpeed and over, for foam and streaks
+	uint8_t speed;
+	/// A number of its own from 0 to 255, spread evenly, which it keeps while it lasts, so that grains can differ in shade
+	uint8_t grain;
+} b2FluidDrawParticle;
+
+/// Which particles b2Fluid_GetDrawParticles gives. Set only what you need on b2DefaultFluidDrawDef.
+typedef struct b2FluidDrawDef
+{
+	/// The point of the world that positions are relative to, so that they fit floats in a large world: the camera's
+	/// position, or zero, the default, for world positions
+	b2Pos origin;
+	/// The part of the world to draw, relative to origin. Particles more than their size outside it are left out.
+	/// Everything by default.
+	b2AABB view;
+	/// The liquids to draw, liquidCount of them, or every liquid if liquidCount is zero, the default. To draw sand as
+	/// grains and the rest with b2Fluid_BuildSurface, list the sand here and the rest there.
+	const b2LiquidId* liquids;
+	int liquidCount;
+	/// The speed that is 255 in b2FluidDrawParticle::speed. 8 m/s by default.
+	float fullSpeed;
+	/// Used internally to detect a valid definition. DO NOT SET.
+	int internalValue;
+} b2FluidDrawDef;
+
+/// Every particle, in world positions
+B2_API b2FluidDrawDef b2DefaultFluidDrawDef( void );
+
+/// Writes what drawing needs of each particle into your array, such as a buffer the GPU reads, up to capacity of them, and
+/// returns how many. b2Fluid_GetParticleCount is always room enough. The particles are in no order to rely on. For the whole
+/// of what a particle has, without a copy, see b2Fluid_GetParticles.
+B2_API int b2Fluid_GetDrawParticles( b2FluidId fluidId, const b2FluidDrawDef* def, b2FluidDrawParticle* particleArray, int capacity );
+
 /// Every spring of a fluid, over all its liquids. The array belongs to the fluid and is good for as long as
 /// b2FluidParticles is.
 typedef struct b2FluidSprings
@@ -933,7 +984,7 @@ typedef struct b2FluidSurfaceDef
 	b2AABB view;
 	/// The liquids to draw, liquidCount of them, or every liquid if liquidCount is zero, the default. Those drawn together
 	/// share their edges where they meet, with no gap and no overlap. Leave out sand, which looks better drawn as
-	/// grains, and liquids that are drawn over each other, which take a call each.
+	/// grains (b2Fluid_GetDrawParticles), and liquids that are drawn over each other, which take a call each.
 	const b2LiquidId* liquids;
 	int liquidCount;
 	/// How long the sides of the grid's cells are that the surface is cut along. Smaller is smoother and takes longer, by the
@@ -994,7 +1045,7 @@ typedef struct b2FluidSurface
 ///
 /// The time goes by the area of liquid in the view over the area of a cell: about 0.05 ms for every 1000 particles at the finest
 /// size on a desktop computer, and 0.1 ms in a browser on it. It runs on the thread that calls it. Call it between steps, once
-/// for each picture; while all the liquid sleeps the last one still holds.
+/// for each picture; while b2Fluid_GetChangeCount stays the same the last one still holds.
 B2_API b2FluidSurface b2Fluid_BuildSurface( b2FluidId fluidId, const b2FluidSurfaceDef* def );
 
 /**@}*/

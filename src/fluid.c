@@ -518,6 +518,7 @@ b2fFluid* b2fMakeFluid( b2World* world, const b2FluidDef* def, int capacity )
 {
 	b2fFluid* f = b2AllocZero( sizeof( b2fFluid ) );
 	f->world = world;
+	world->fluidChanges += 1;
 	f->def = *def;
 	// Each grid's axes have a stretch from the start, as its corner and cell do, until the first sort lays them out
 	b2fPlainAxis( &f->grid.ax, 0.0f, 1.0f );
@@ -973,6 +974,7 @@ int b2fRemoveMarked( b2fFluid* f )
 		b2fClearParticle( f, i );
 	}
 	f->count = kept;
+	f->world->fluidChanges += kept < n ? 1 : 0;
 	f->gridStale = f->gridStale || kept < n;
 	f->activeCount = active - removed;
 	f->settledCount = kept - f->activeCount < f->settledCount ? kept - f->activeCount : f->settledCount;
@@ -1329,6 +1331,83 @@ b2FluidParticles b2Fluid_GetParticles( b2FluidId fluidId )
 	};
 }
 
+uint64_t b2Fluid_GetChangeCount( b2FluidId fluidId )
+{
+	return b2fGetFluid( fluidId )->world->fluidChanges;
+}
+
+// Counts a change if some particle is awake, before and after a step: those awake at either end may have moved in it. The
+// calls that add and remove particles count their own.
+static void CountMoves( b2fFluid* f )
+{
+	f->world->fluidChanges += f->count > 0 && memchr( f->asleep, 0, (size_t)f->count ) != NULL ? 1 : 0;
+}
+
+bool b2fLiquidMask( const b2fFluid* f, const b2LiquidId* liquids, int count, uint32_t* mask )
+{
+	B2_CHECK_INPUT_RETURN( count >= 0 && ( count == 0 || liquids != NULL ), false );
+	*mask = count == 0 ? UINT32_MAX : 0;
+	for ( int i = 0; i < count; ++i )
+	{
+		b2fFluid* owner;
+		int l = b2fGetLiquid( liquids[i], &owner );
+		B2_CHECK_INPUT_RETURN( owner == f, false );
+		*mask |= 1u << l;
+	}
+	return true;
+}
+
+b2FluidDrawDef b2DefaultFluidDrawDef( void )
+{
+	b2FluidDrawDef def = { 0 };
+	def.view = (b2AABB){ { -FLT_MAX, -FLT_MAX }, { FLT_MAX, FLT_MAX } };
+	def.fullSpeed = 8.0f * b2_lengthUnitsPerMeter;
+	def.internalValue = B2_SECRET_COOKIE;
+	return def;
+}
+
+int b2Fluid_GetDrawParticles( b2FluidId fluidId, const b2FluidDrawDef* def, b2FluidDrawParticle* particleArray, int capacity )
+{
+	B2_CHECK_DEF( def );
+	B2_CHECK_INPUT_RETURN( b2IsValidAABB( def->view ), 0 );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->fullSpeed ) && def->fullSpeed > 0.0f, 0 );
+	b2fFluid* f = b2fGetFluid( fluidId );
+	uint32_t liquids;
+	if ( b2fLiquidMask( f, def->liquids, def->liquidCount, &liquids ) == false )
+	{
+		return 0;
+	}
+
+	const b2AABB view = def->view;
+	const float speedScale = 255.0f / def->fullSpeed;
+	int count = 0;
+	for ( int i = 0; i < f->count && count < capacity; ++i )
+	{
+		int l = f->liquid[i];
+		float size = b2fDrawnSize( f, i );
+		b2Vec2 p = b2SubPos( f->pos[i], def->origin );
+		// Its size on each side, twice what its own circle needs, so that one drawn larger is there too
+		if ( ( liquids >> l & 1u ) == 0 || size <= 0.0f || p.x + size < view.lowerBound.x || p.x - size > view.upperBound.x ||
+			 p.y + size < view.lowerBound.y || p.y - size > view.upperBound.y )
+		{
+			continue;
+		}
+
+		float speed = speedScale * sqrtf( f->vx[i] * f->vx[i] + f->vy[i] * f->vy[i] );
+		float wetness = f->wetness != NULL && ( f->porousLiquids >> l & 1u ) != 0 ? 255.0f * f->wetness[i] : 0.0f;
+		particleArray[count++] = (b2FluidDrawParticle){
+			.position = p,
+			.size = size,
+			.liquid = (uint8_t)l,
+			.wetness = (uint8_t)( wetness < 255.0f ? wetness + 0.5f : 255.0f ),
+			.speed = (uint8_t)( speed < 255.0f ? speed : 255.0f ),
+			// Neighbours have ids in a row, which a multiply by 2^32 over the golden ratio spreads evenly
+			.grain = (uint8_t)( (uint32_t)f->id[i] * 2654435769u >> 24 ),
+		};
+	}
+	return count;
+}
+
 b2FluidSprings b2Fluid_GetSprings( b2FluidId fluidId )
 {
 	b2fFluid* f = b2fGetFluid( fluidId );
@@ -1344,6 +1423,7 @@ b2FluidProfile b2Fluid_GetProfile( b2FluidId fluidId )
 bool b2PrepareFluid( b2fFluid* f, float timeStep, int subStepCount )
 {
 	f->prepareTicks = b2GetTicks();
+	CountMoves( f );
 	memset( &f->profile, 0, sizeof( f->profile ) );
 	f->stepSubStepCount = subStepCount;
 	f->pairsListed = false;
@@ -1407,6 +1487,7 @@ void b2FinishFluid( b2fFluid* f )
 		f->profile.measure = f->measureTime;
 	}
 	b2fRemoveSoaked( f );
+	CountMoves( f );
 
 	// The world's profile: the step timer starts after the prepare and stops before this, and the substeps ran inside
 	// solve and its constraints (or in solve alone while no body is awake), so the prepare and the end of the step go

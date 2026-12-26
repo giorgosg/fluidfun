@@ -1459,6 +1459,20 @@ void b2fSetWetness( b2fFluid* f, int i, float wetness );
 // A particle's area at rest, but for what sand has taken in of it
 double b2fAreaLeft( const b2fFluid* f, int i );
 
+// Which liquids a list of count of them is, a bit each, or every one for a count of zero. False, with an assert and a log, if
+// one is not this fluid's.
+bool b2fLiquidMask( const b2fFluid* f, const b2LiquidId* liquids, int count, uint32_t* mask );
+// The size to draw a particle at: that of what is left of liquid that sand has partly taken in
+static inline float b2fDrawnSize( const b2fFluid* f, int i )
+{
+	if ( f->wetness == NULL || ( f->soakingLiquids >> f->liquid[i] & 1u ) == 0 )
+	{
+		return f->size[i];
+	}
+	float left = 1.0f - f->wetness[i];
+	return left > 0.0f ? sqrtf( left ) * f->size[i] : 0.0f;
+}
+
 // fluid_surface.c
 void b2fFreeSurface( b2fFluid* f );
 // The surface is worked out over a grid of corners fixed in the world, in blocks this many corners a side: a strip of

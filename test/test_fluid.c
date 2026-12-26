@@ -2757,6 +2757,13 @@ static int FluidInvalidDefs( void )
 		badSurface = b2DefaultFluidSurfaceDef();
 		badSurface.view.upperBound.x = k < 2 ? bad[k] : -INFINITY;
 		FLUID_REJECTS( b2Fluid_BuildSurface( fluidId, &badSurface ) );
+		b2FluidDrawDef badDraw = b2DefaultFluidDrawDef();
+		badDraw.fullSpeed = bad[k];
+		b2FluidDrawParticle drawn;
+		FLUID_REJECTS( b2Fluid_GetDrawParticles( fluidId, &badDraw, &drawn, 1 ) );
+		badDraw = b2DefaultFluidDrawDef();
+		badDraw.liquidCount = 1;
+		FLUID_REJECTS( b2Fluid_GetDrawParticles( fluidId, &badDraw, &drawn, 1 ) );
 	}
 
 	// A def that skipped its default function fails the cookie assert, where asserts are built in
@@ -3358,6 +3365,127 @@ static int FluidSand( void )
 	return 0;
 }
 
+// What drawing needs of each particle, against the particles themselves, and the count of changes, which stands still only while
+// nothing does
+static int FluidDrawParticles( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	worldDef.gravity = b2Vec2_zero;
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidDef def = b2DefaultFluidDef();
+	b2FluidId fluidId = b2CreateFluid( worldId, &def );
+	b2LiquidDef water = b2DefaultLiquidDef(), sand = b2MakeSandDef();
+	water.cohesion = 0.0f;
+	sand.porosity = 0.4f;
+	b2LiquidId waterId = b2CreateLiquid( fluidId, &water ), sandId = b2CreateLiquid( fluidId, &sand );
+	b2Liquid_SetSoaking( sandId, waterId, 1.0f );
+
+	uint64_t changes = b2Fluid_GetChangeCount( fluidId );
+	enum
+	{
+		each = 4
+	};
+	b2Pos positions[each] = { { -3.0f, 0.0f }, { -1.0f, 0.0f }, { 1.0f, 0.0f }, { 3.0f, 0.0f } };
+	float speeds[each] = { 0.0f, 2.0f, -4.0f, 20.0f }, wetness[each] = { 0.0f, 0.25f, 0.75f, 1.0f };
+	b2ParticleSpawnDef spawn = b2DefaultParticleSpawnDef();
+	spawn.count = each;
+	spawn.positions = positions;
+	spawn.velocitiesX = speeds;
+	spawn.wetness = wetness;
+	ENSURE( b2Liquid_SpawnParticles( waterId, &spawn ) == each );
+	for ( int i = 0; i < each; ++i )
+	{
+		positions[i].y = 2.0f;
+	}
+	ENSURE( b2Liquid_SpawnParticles( sandId, &spawn ) == each );
+	ENSURE( b2Fluid_GetChangeCount( fluidId ) > changes );
+
+	// Water that is all gone is not drawn, and the rest is as large as what is left of it. Sand keeps its size and is wet.
+	b2FluidDrawDef drawDef = b2DefaultFluidDrawDef();
+	drawDef.origin = (b2Pos){ 1.0f, 1.0f };
+	b2FluidDrawParticle drawn[2 * each];
+	ENSURE( sizeof( b2FluidDrawParticle ) == 16 );
+	ENSURE( b2Fluid_GetDrawParticles( fluidId, &drawDef, drawn, 2 * each ) == 2 * each - 1 );
+	int waterIndex = b2Liquid_GetIndex( waterId ), sandIndex = b2Liquid_GetIndex( sandId );
+	int seen = 0;
+	for ( int i = 0; i < 2 * each - 1; ++i )
+	{
+		b2FluidDrawParticle p = drawn[i];
+		int k = (int)( ( p.position.x + 1.0f + 3.0f ) / 2.0f + 0.5f );
+		ENSURE( p.liquid == ( p.position.y < 0.0f ? waterIndex : sandIndex ) );
+		ENSURE( p.position.x == (float)( positions[k].x - 1.0f ) && fabsf( p.position.y ) == 1.0f );
+		float left = p.liquid == waterIndex ? sqrtf( 1.0f - wetness[k] ) : 1.0f;
+		ENSURE_SMALL( p.size - left * def.particleSpacing, 1e-6f );
+		ENSURE( p.wetness == ( p.liquid == sandIndex ? (int)( 255.0f * wetness[k] + 0.5f ) : 0 ) );
+		ENSURE( p.speed == ( k == 3 ? 255 : (int)( 255.0f * fabsf( speeds[k] ) / 8.0f ) ) );
+		seen |= 1 << ( k + ( p.liquid == sandIndex ? each : 0 ) );
+	}
+	ENSURE( seen == 0xF7 );
+
+	// One liquid, a view, and no more than there is room for
+	drawDef.liquids = &sandId;
+	drawDef.liquidCount = 1;
+	ENSURE( b2Fluid_GetDrawParticles( fluidId, &drawDef, drawn, 2 * each ) == each );
+	ENSURE( b2Fluid_GetDrawParticles( fluidId, &drawDef, drawn, 3 ) == 3 );
+	ENSURE( b2Fluid_GetDrawParticles( fluidId, &drawDef, NULL, 0 ) == 0 );
+	drawDef.view = (b2AABB){ { -2.05f, 0.0f }, { 1.0f, 2.0f } };
+	ENSURE( b2Fluid_GetDrawParticles( fluidId, &drawDef, drawn, 2 * each ) == 2 );
+
+	// Grains keep their number as they move, and neighbours' differ
+	drawDef = b2DefaultFluidDrawDef();
+	b2Fluid_Remove( fluidId, waterId, b2MakeBoxRegion( (b2Pos){ -9.0f, -1.0f }, (b2Pos){ 9.0f, 1.0f } ), FLT_MAX );
+	b2Fluid_BlendVelocity( fluidId, b2_nullLiquidId, b2MakeBoxRegion( (b2Pos){ -9.0f, -9.0f }, (b2Pos){ 9.0f, 9.0f } ), b2Vec2_zero, 1.0f );
+	uint8_t grains[each];
+	for ( int step = 0; step < 2; ++step )
+	{
+		ENSURE( b2Fluid_GetDrawParticles( fluidId, &drawDef, drawn, 2 * each ) == each );
+		for ( int i = 0; i < each; ++i )
+		{
+			int k = (int)( ( drawn[i].position.x + 3.0f ) / 2.0f + 0.5f );
+			ENSURE( step == 0 || grains[k] == drawn[i].grain );
+			grains[k] = drawn[i].grain;
+		}
+		changes = b2Fluid_GetChangeCount( fluidId );
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		ENSURE( b2Fluid_GetChangeCount( fluidId ) > changes );
+	}
+	ENSURE( grains[0] != grains[1] && grains[1] != grains[2] && grains[2] != grains[3] );
+
+	// Asleep, nothing changes, until liquid comes, goes or wakes
+	for ( int i = 0; i < 90; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+	ENSURE( memchr( particles.asleep, 0, each ) == NULL );
+	changes = b2Fluid_GetChangeCount( fluidId );
+	b2Pos before = particles.positions[0];
+	b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	particles = b2Fluid_GetParticles( fluidId );
+	ENSURE( b2Fluid_GetChangeCount( fluidId ) == changes );
+	ENSURE( particles.positions[0].x == before.x && particles.positions[0].y == before.y );
+
+	int size = b2World_GetSnapshot( worldId, NULL, 0 );
+	uint8_t* image = malloc( (size_t)size );
+	b2World_GetSnapshot( worldId, image, size );
+	ENSURE( b2Fluid_GetChangeCount( fluidId ) == changes );
+	ENSURE( b2World_RestoreFromSnapshot( worldId, image, size ) );
+	free( image );
+	fluidId = b2World_GetFluid( worldId );
+	ENSURE( b2Fluid_GetChangeCount( fluidId ) > changes );
+	changes = b2Fluid_GetChangeCount( fluidId );
+	b2Fluid_Remove( fluidId, b2_nullLiquidId, b2MakeBoxRegion( (b2Pos){ -9.0f, -9.0f }, (b2Pos){ 0.0f, 9.0f } ), FLT_MAX );
+	ENSURE( b2Fluid_GetChangeCount( fluidId ) > changes );
+	b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	b2World_SetGravity( worldId, (b2Vec2){ 0.0f, -10.0f } );
+	changes = b2Fluid_GetChangeCount( fluidId );
+	b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	ENSURE( b2Fluid_GetChangeCount( fluidId ) > changes );
+
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
 // The area inside a part's outlines, or, with triangles, that of its triangles
 static double SurfaceArea( const b2FluidSurface* s, const b2FluidSurfacePart* part, bool triangles )
 {
@@ -3795,6 +3923,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidSizeSteps );
 	RUN_SUBTEST( FluidSearchSubSteps );
 	RUN_SUBTEST( FluidSand );
+	RUN_SUBTEST( FluidDrawParticles );
 	RUN_SUBTEST( FluidSurface );
 	RUN_SUBTEST( FluidSurfaceCorners );
 	RUN_SUBTEST( FluidSurfaceSoaked );
