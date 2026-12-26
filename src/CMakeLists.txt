@@ -92,6 +92,7 @@ set(FLUIDFUN_SOURCE_FILES
 	fluid_wide.inl
 	fluid_pairs_wide.inl
 	fluid_viscous_wide.inl
+	fluid_wall_table.c
 	fluid_wide_w4.c
 	fluid_wide_w8.c
 	fluid_grid.c

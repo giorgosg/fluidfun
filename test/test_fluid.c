@@ -3008,6 +3008,48 @@ static int FluidLengthUnits( void )
 	return 0;
 }
 
+// The walls' constants (fluid_wall_table.c) are the kernels integrated over a half plane, by the midpoint rule over squares
+// of the quadrant beside the particle, counted twice. Every eighth row, as a row takes 160,000 squares.
+static int FluidWallTable( void )
+{
+	enum { steps = 400 };
+	// In interaction radii: the radius is two lattice spacings, and the liquid at rest fills B2F_REST_FILL of the lattice
+	float cell = 1.0f / (float)steps, scale = 2.0f * cell * cell * B2F_REST_FILL / ( 0.8660254f * 0.5f * 0.5f );
+	for ( int i = 0; i <= B2F_WALL_TABLE_SIZE; i += 8 )
+	{
+		float d = (float)i / (float)B2F_WALL_TABLE_SIZE;
+		float table[4] = { 0.0f }, moments[3] = { 0.0f };
+		for ( int iy = 0; iy < steps; ++iy )
+		{
+			float y = d + ( (float)iy + 0.5f ) * cell;
+			for ( int ix = 0; ix < steps; ++ix )
+			{
+				float x = ( (float)ix + 0.5f ) * cell, r = sqrtf( x * x + y * y ), q = 1.0f - r;
+				if ( q <= 0.0f )
+				{
+					break;
+				}
+				table[0] += q * q;
+				table[1] += q * q * q;
+				table[2] += q * y / r;
+				table[3] += q * q * y / r;
+				moments[0] += q * y;
+				moments[1] += q * x * x;
+				moments[2] += q * y * y;
+			}
+		}
+		for ( int c = 0; c < 4; ++c )
+		{
+			ENSURE_SMALL( scale * table[c] - b2fWallTable[i][c], 1e-4f );
+		}
+		for ( int c = 0; c < 3; ++c )
+		{
+			ENSURE_SMALL( scale * moments[c] - b2fWallMoments[i][c], 1e-4f );
+		}
+	}
+	return 0;
+}
+
 // A column of sand slumps to a heap and stays there, asleep, where a liquid would run flat; it carries a crate twice as dense as itself;
 // and a world restored from a snapshot, taken while it moves, goes on the same, so the stress is in it.
 static int FluidSand( void )
@@ -3119,6 +3161,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidPump );
 	RUN_SUBTEST( FluidEmitterOnBody );
 	RUN_SUBTEST( FluidLengthUnits );
+	RUN_SUBTEST( FluidWallTable );
 	RUN_SUBTEST( FluidSand );
 	return 0;
 }

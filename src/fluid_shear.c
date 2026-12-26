@@ -135,7 +135,7 @@ static void WallGradient( const b2fFluid* f, int i, b2Vec2 move, b2fShearSum* su
 	for ( int c = 0; c < f->contactCount[i]; ++c )
 	{
 		int at = b2ClampInt( (int)( ( 1.0f - contacts[c].share ) * (float)B2F_WALL_TABLE_SIZE + 0.5f ), 0, B2F_WALL_TABLE_SIZE );
-		const float* t = f->wallMoments[at];
+		const float* t = b2fWallMoments[at];
 		const b2fBody* body = f->bodies.data + contacts[c].bodyIndex;
 		float nx = contacts[c].normalX, ny = contacts[c].normalY;
 		float out = t[0] * radius, along2 = t[1] * radius * radius, out2 = t[2] * radius * radius;

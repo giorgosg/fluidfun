@@ -104,6 +104,14 @@ static inline float b2fLatticeSize( float size )
 
 #define B2F_WALL_TABLE_SIZE 128
 
+// What a solid half plane at a distance adds to a particle beside it, by the distance over the interaction radius
+// (fluid_wall_table.c): density, near density, and the matching pressure and near pressure weights along the normal
+extern const float b2fWallTable[B2F_WALL_TABLE_SIZE + 1][4];
+
+// The half plane's kernel moments, for sand's gradient beside a wall: how far out it lies, how far along squared and how
+// far out squared, in the interaction radius and its square
+extern const float b2fWallMoments[B2F_WALL_TABLE_SIZE + 1][3];
+
 // A page of the L1 data cache's indexing: its sets are picked by address bits 6-11, the offset in 4 KB
 #define B2F_PAGE 4096
 
@@ -914,10 +922,6 @@ struct b2fFluid
 	uint32_t coarsenLiquids;
 	int coarsenFrom[B2F_MAX_LIQUIDS];
 	b2Array( b2fIdRange ) coarsenNot;
-	float wallTable[B2F_WALL_TABLE_SIZE + 1][4];
-	// The half plane's kernel moments by distance, for sand's gradient beside a wall: how far out it lies, how far along
-	// squared and how far out squared, in the interaction radius and its square
-	float wallMoments[B2F_WALL_TABLE_SIZE + 1][3];
 
 	// The grid over the awake particles, sorted every substep
 	b2fGrid grid;
@@ -1407,7 +1411,6 @@ int b2fDensityW8( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pai
 int b2fUniformDensityW8( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] );
 
 // boundary.c
-void b2fBuildWallTable( b2fFluid* f );
 void b2fGatherShapes( b2fFluid* f );
 void b2fWakeReached( b2fFluid* f );
 void b2fUpdateBodies( b2fFluid* f );

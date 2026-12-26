@@ -539,7 +539,6 @@ b2fFluid* b2fMakeFluid( b2World* world, const b2FluidDef* def, int capacity )
 	f->marked = b2CreateBitSet( (uint32_t)n );
 	f->axisBits[0] = b2CreateBitSet( 1024 );
 	f->axisBits[1] = b2CreateBitSet( 1024 );
-	b2fBuildWallTable( f );
 	return f;
 }
 

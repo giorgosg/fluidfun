@@ -20,6 +20,7 @@
 // (CMakeLists.txt), and both loops work whole groups of eight pairs, the lanes past a particle's last pair masked to
 // zero: their reads land on the next particle's pairs or the B2F_PAIR_PAD entries that end every list, and they add
 // their zeros to those pairs' particles, lane by lane in order, at every width. Adding zero leaves a sum as it was.
+// So width 4 skips the second half of a group with no pair in it.
 
 // The loops keep vectors in arrays, which MSVC pads to the vectors' alignment and warns about (C4324), an error in CI
 #if defined( _MSC_VER )
@@ -69,6 +70,24 @@ static const uint32_t b2fNibbleLanes[16] = {
 	0x00000003u, 0x00000300u, 0x00000301u, 0x00030100u, 0x00000302u, 0x00030200u, 0x00030201u, 0x03020100u,
 };
 
+#elif ( defined( B2_CPU_WASM ) && defined( B2_SIMD_SSE2 ) ) || defined( B2_SIMD_NEON )
+
+// The set lanes of each 4-bit mask in order, as the bytes that move them to the front, for packing four lanes by a byte
+// shuffle. x86 below AVX2 has none in SSE2, and packs lane by lane.
+#define L0 0, 1, 2, 3
+#define L1 4, 5, 6, 7
+#define L2 8, 9, 10, 11
+#define L3 12, 13, 14, 15
+static const uint8_t b2fPackBytes[16][16] = {
+	{ L0, L0, L0, L0 }, { L0, L0, L0, L0 }, { L1, L0, L0, L0 }, { L0, L1, L0, L0 }, { L2, L0, L0, L0 }, { L0, L2, L0, L0 },
+	{ L1, L2, L0, L0 }, { L0, L1, L2, L0 }, { L3, L0, L0, L0 }, { L0, L3, L0, L0 }, { L1, L3, L0, L0 }, { L0, L1, L3, L0 },
+	{ L2, L3, L0, L0 }, { L0, L2, L3, L0 }, { L1, L2, L3, L0 }, { L0, L1, L2, L3 },
+};
+#undef L0
+#undef L1
+#undef L2
+#undef L3
+
 #endif
 
 // A chunk's lists and what the search reads, copied out of the chunk and the fluid: the vector stores may alias anything,
@@ -110,6 +129,29 @@ B2_FORCE_INLINE int PackPairs( b2fPairLists c, int n, int j0, int mask, b2fFloat
 		_mm256_storeu_ps( c.s + n, _mm256_permutevar8x32_ps( sj, perm ) );
 	}
 	return n + b2PopCount64( (uint64_t)mask );
+#elif defined( B2_CPU_WASM ) && defined( B2_SIMD_SSE2 )
+	v128_t perm = wasm_v128_load( b2fPackBytes[mask] );
+	v128_t lanes = wasm_i32x4_add( wasm_i32x4_make( 0, 1, 2, 3 ), wasm_i32x4_splat( first ) );
+	wasm_v128_store( c.j + n, wasm_i8x16_swizzle( lanes, perm ) );
+	wasm_v128_store( c.x + n, wasm_i8x16_swizzle( (v128_t)dx, perm ) );
+	wasm_v128_store( c.y + n, wasm_i8x16_swizzle( (v128_t)dy, perm ) );
+	if ( sized )
+	{
+		wasm_v128_store( c.s + n, wasm_i8x16_swizzle( (v128_t)sj, perm ) );
+	}
+	return n + b2PopCount64( (uint64_t)mask );
+#elif defined( B2_SIMD_NEON )
+	uint8x16_t perm = vld1q_u8( b2fPackBytes[mask] );
+	static const int32_t order[4] = { 0, 1, 2, 3 };
+	int32x4_t lanes = vaddq_s32( vld1q_s32( order ), vdupq_n_s32( first ) );
+	vst1q_s32( c.j + n, vreinterpretq_s32_u8( vqtbl1q_u8( vreinterpretq_u8_s32( lanes ), perm ) ) );
+	vst1q_f32( c.x + n, vreinterpretq_f32_u8( vqtbl1q_u8( vreinterpretq_u8_f32( dx ), perm ) ) );
+	vst1q_f32( c.y + n, vreinterpretq_f32_u8( vqtbl1q_u8( vreinterpretq_u8_f32( dy ), perm ) ) );
+	if ( sized )
+	{
+		vst1q_f32( c.s + n, vreinterpretq_f32_u8( vqtbl1q_u8( vreinterpretq_u8_f32( sj ), perm ) ) );
+	}
+	return n + b2PopCount64( (uint64_t)mask );
 #else
 	float xs[B2F_LANES], ys[B2F_LANES], ss[B2F_LANES];
 	StoreW( xs, dx );
@@ -118,9 +160,9 @@ B2_FORCE_INLINE int PackPairs( b2fPairLists c, int n, int j0, int mask, b2fFloat
 	{
 		StoreW( ss, sj );
 	}
-	for ( int bits = mask; bits != 0; bits &= bits - 1 )
+	// Every lane is written, and only one that is kept moves the end on: which lanes are is too random to branch on
+	for ( int k = 0; k < B2F_LANES; ++k )
 	{
-		int k = (int)b2CTZ32( (uint32_t)bits );
 		c.j[n] = first + k;
 		c.x[n] = xs[k];
 		c.y[n] = ys[k];
@@ -128,7 +170,7 @@ B2_FORCE_INLINE int PackPairs( b2fPairLists c, int n, int j0, int mask, b2fFloat
 		{
 			c.s[n] = ss[k];
 		}
-		n += 1;
+		n += mask >> k & 1;
 	}
 	return n;
 #endif
@@ -338,7 +380,10 @@ B2_FORCE_INLINE bool ChunkSearch( const b2fFluid* f, b2fPairChunk* chunk, b2fPai
 			{
 				SizedDensityLanes( c, sums, at + p, m - p, si, &a0, &b0 );
 #if B2F_LANES == 4
-				SizedDensityLanes( c, sums, at + p + 4, m - p - 4, si, &a1, &b1 );
+				if ( m - p > 4 )
+				{
+					SizedDensityLanes( c, sums, at + p + 4, m - p - 4, si, &a1, &b1 );
+				}
 #endif
 			}
 		}
@@ -348,7 +393,10 @@ B2_FORCE_INLINE bool ChunkSearch( const b2fFluid* f, b2fPairChunk* chunk, b2fPai
 			{
 				DensityLanes( c, sums, at + p, m - p, inv, &a0, &b0 );
 #if B2F_LANES == 4
-				DensityLanes( c, sums, at + p + 4, m - p - 4, inv, &a1, &b1 );
+				if ( m - p > 4 )
+				{
+					DensityLanes( c, sums, at + p + 4, m - p - 4, inv, &a1, &b1 );
+				}
 #endif
 			}
 		}
@@ -624,9 +672,12 @@ B2_FORCE_INLINE void ChunkMoves( const b2fFluid* f, const b2fPairChunk* chunk, b
 			MoveLanes( f, &a, sums, at + p, m - p, si, li, liquids, viscous, sized, size, group );
 #else
 			// The group's two halves, added as width 8 adds its two halves
-			float low[4], high[4];
+			float low[4], high[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			MoveLanes( f, &a, sums, at + p, m - p, si, li, liquids, viscous, sized, size, low );
-			MoveLanes( f, &a, sums, at + p + 4, m - p - 4, si, li, liquids, viscous, sized, size, high );
+			if ( m - p > 4 )
+			{
+				MoveLanes( f, &a, sums, at + p + 4, m - p - 4, si, li, liquids, viscous, sized, size, high );
+			}
 			for ( int k = 0; k < 4; ++k )
 			{
 				group[k] = low[k] + high[k];
