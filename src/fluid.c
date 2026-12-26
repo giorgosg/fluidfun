@@ -642,6 +642,7 @@ void b2FreeFluid( b2fFluid* f )
 	b2Array_Destroy( f->reactionBodies );
 	b2Array_Destroy( f->patches );
 	b2Array_Destroy( f->cellHold );
+	b2Array_Destroy( f->cellHoldLiquids );
 	b2fShapeBins* bins[3] = { &f->shapeBins, &f->fixedBins, &f->sleepBins };
 	for ( int i = 0; i < 3; ++i )
 	{
@@ -1003,14 +1004,15 @@ int b2fPickLiquid( b2fFluid* f, b2LiquidId liquidId )
 }
 
 // Marks the particles a call picks, the first in the fluid's order, up to the first that would take them past maxArea,
-// and clears the mark on the rest; and wakes every particle within grow of the bounds of those it marked. Returns what
-// it marked, summed as b2Fluid_Measure sums it, so a cap that call gave takes all it counted.
+// and clears the mark on the rest; and wakes every particle of a liquid they push on within grow of the bounds of those
+// it marked. Returns what it marked, summed as b2Fluid_Measure sums it, so a cap that call gave takes all it counted.
 static b2FluidAmount MarkInside( b2fFluid* f, int liquid, const b2fOutline* outline, float maxArea, float grow )
 {
 	b2fClearMarks( f );
 	b2Pos lower = { 0 }, upper = { 0 };
 	int count = 0;
 	double area = 0.0, mass = 0.0;
+	uint32_t wakes = 0;
 	for ( int i = 0; i < f->count; ++i )
 	{
 		if ( b2fPicks( f, liquid, outline, i ) == false )
@@ -1024,6 +1026,7 @@ static b2FluidAmount MarkInside( b2fFluid* f, int liquid, const b2fOutline* outl
 			break;
 		}
 		b2SetBit( &f->marked, (uint32_t)i );
+		wakes |= f->liquidSees[f->liquid[i]];
 		b2Pos p = f->pos[i];
 		lower.x = count == 0 || p.x < lower.x ? p.x : lower.x;
 		lower.y = count == 0 || p.y < lower.y ? p.y : lower.y;
@@ -1035,7 +1038,7 @@ static b2FluidAmount MarkInside( b2fFluid* f, int liquid, const b2fOutline* outl
 	}
 	if ( count > 0 )
 	{
-		b2fWakeBox( f, lower.x - grow, lower.y - grow, upper.x + grow, upper.y + grow );
+		b2fWakeBox( f, wakes, lower.x - grow, lower.y - grow, upper.x + grow, upper.y + grow );
 	}
 	return ( b2FluidAmount ){ count, (float)area, (float)mass };
 }

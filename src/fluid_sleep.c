@@ -70,12 +70,12 @@ void b2fWakeAll( b2fFluid* f )
 	f->springAsleep = 0;
 }
 
-void b2fWakeBox( b2fFluid* f, b2fCoord minX, b2fCoord minY, b2fCoord maxX, b2fCoord maxY )
+void b2fWakeBox( b2fFluid* f, uint32_t liquids, b2fCoord minX, b2fCoord minY, b2fCoord maxX, b2fCoord maxY )
 {
 	for ( int i = 0; i < f->count; ++i )
 	{
 		b2Pos p = f->pos[i];
-		if ( minX <= p.x && p.x <= maxX && minY <= p.y && p.y <= maxY )
+		if ( ( liquids >> f->liquid[i] & 1u ) != 0 && minX <= p.x && p.x <= maxX && minY <= p.y && p.y <= maxY )
 		{
 			b2fWakeParticle( f, i );
 		}
@@ -301,7 +301,7 @@ void b2fFindShell( b2fFluid* f, b2SubStepContext* context )
 // body may move into them: those within its shapes' bounds grown by half their larger side. MarkHeld holds awake the
 // awake particles in the cells those bounds touch, which takes in all of these, so none woken here falls asleep again
 // while the body is near. The grid's cells only gather candidates, so that particles far off along its edge, clamped
-// into its cells, stay asleep.
+// into its cells, stay asleep. Liquid the shape passes through sleeps on.
 bool b2fWakeHeld( b2fFluid* f )
 {
 	if ( f->settledCount == 0 || f->sleepOn == false )
@@ -336,9 +336,10 @@ bool b2fWakeHeld( b2fFluid* f )
 				for ( int k = grid->start.data[c]; k < grid->start.data[c + 1]; ++k )
 				{
 					// Just filed, the grid holds where particles are to go
-					int i = f->filePending ? f->order[k] : k;
+					int i = f->filePending ? f->permutation[k] : k;
 					b2Pos p = f->pos[i];
-					if ( f->asleep[i] != 0 && minX <= p.x && p.x <= maxX && minY <= p.y && p.y <= maxY )
+					bool collides = ( s->liquids >> f->liquid[i] & 1u ) != 0;
+					if ( f->asleep[i] != 0 && collides && minX <= p.x && p.x <= maxX && minY <= p.y && p.y <= maxY )
 					{
 						// Its sleep time starts again. With these bounds grown by a cell more than MarkHeld's, a particle
 						// woken outside the cells it holds that kept its sleep time fell asleep again at the end of the

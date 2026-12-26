@@ -108,12 +108,12 @@ static bool InsideSpawnShape( const b2fSpawnShape* s, b2Vec2 p )
 	}                                                                                                                          \
 	while ( 0 )
 
-// New liquid wakes what is asleep within the coarsest reach of where it goes; the new particles themselves start awake.
-// A spawn or emitter that adds none, as into a full fluid, wakes nothing.
-static void WakeAround( b2fFluid* f, b2Pos center, float halfWidth, float halfHeight )
+// New liquid wakes what is asleep within the coarsest reach of where it goes, of the liquids it pushes on; the new
+// particles themselves start awake. A spawn or emitter that adds none, as into a full fluid, wakes nothing.
+static void WakeAround( b2fFluid* f, int liquid, b2Pos center, float halfWidth, float halfHeight )
 {
 	float w = halfWidth + 2.0f * f->maxRadius, h = halfHeight + 2.0f * f->maxRadius;
-	b2fWakeBox( f, center.x - w, center.y - h, center.x + w, center.y + h );
+	b2fWakeBox( f, f->liquidSees[liquid], center.x - w, center.y - h, center.x + w, center.y + h );
 }
 
 // The lattice of a spawn, and which of its points a shape leaves out
@@ -259,7 +259,7 @@ static int WalkLattice( b2LiquidId liquidId, const b2fSpawnShape* s, const b2Vec
 	}
 	if ( velocity != NULL && count > 0 )
 	{
-		WakeAround( f, s->center, s->halfWidth, s->halfHeight );
+		WakeAround( f, liquid, s->center, s->halfWidth, s->halfHeight );
 	}
 	b2Free( lattice.blocked, LatticeBytes( &lattice ) );
 	return count;
@@ -643,7 +643,7 @@ static int AddParticles( b2LiquidId liquidId, const b2ParticleSpawnDef* def )
 			f->maxRadius = b2MaxFloat( f->maxRadius, 2.0f * b2fLatticeSize( coarsest ) );
 		}
 		float reach = 2.0f * f->maxRadius;
-		b2fWakeBox( f, lower.x - reach, lower.y - reach, upper.x + reach, upper.y + reach );
+		b2fWakeBox( f, f->liquidSees[liquid], lower.x - reach, lower.y - reach, upper.x + reach, upper.y + reach );
 		const bool* formed = f->springFormed != NULL ? f->springFormed + first : NULL;
 		b2RecParticles added = { n, f->pos + first, f->vx + first, f->vy + first, f->size + first, formed, shearStresses != NULL ? f->shear + first : NULL, wetness != NULL ? f->wetness + first : NULL };
 		B2_REC_SPAWN( liquidId, LiquidSpawnParticles, n, liquidId, added );
@@ -1000,7 +1000,7 @@ void b2fStepEmitters( b2fFluid* f, float timeStep )
 			if ( added > 0 )
 			{
 				b2Pos middle = b2OffsetPos( point1, b2MulAdd( ahead, 0.5f, mouth ) );
-				WakeAround( f, middle, 0.5f * b2AbsFloat( mouth.x ), 0.5f * b2AbsFloat( mouth.y ) );
+				WakeAround( f, emitter->liquid, middle, 0.5f * b2AbsFloat( mouth.x ), 0.5f * b2AbsFloat( mouth.y ) );
 			}
 			emitter->def.area -= (float)added * particleArea;
 		}

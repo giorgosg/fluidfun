@@ -1074,8 +1074,8 @@ bool b2fNeedsFiling( const b2fFluid* f )
 
 // The order filing puts the particles in, awake ones first, in order, and asleep ones after, sorted into the sleep grid,
 // takes effect with the next sort of the awake particles, which moves every particle once (b2fSortAwake). Until then
-// order lists the particles, as they still are, in that order, and the sleep grid holds them by where they will be:
-// particle order[k] is to go to k.
+// order lists the awake particles and then the asleep ones, each in the order they still are in, and the sleep grid
+// holds the asleep ones by where they will be: particle permutation[k] is to go to k.
 void b2fFileAsleep( b2fFluid* f, b2SubStepContext* context )
 {
 	int n = f->count;
