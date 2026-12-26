@@ -186,6 +186,7 @@ static void ApplySettings( LabDef* def )
 		{ "LAB_GRAVITY", &def->liquid.gravityScale },
 		{ "LAB_VISCOSITY", &def->liquid.viscosity },
 		{ "LAB_QUADRATIC", &def->liquid.tuning.quadraticViscosity },
+		{ "LAB_THICK", &def->liquid.kinematicViscosity },
 		{ "LAB_ADAPTIVE", &def->liquid.tuning.adaptiveRatio },
 		{ "LAB_ADAPTIVE_DEPTH", &def->fluid.adaptiveDepth },
 		{ "LAB_FAST", &def->liquid.tuning.adaptiveSpeed },

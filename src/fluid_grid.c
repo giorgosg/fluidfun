@@ -891,6 +891,10 @@ static void ReorderTask( int start, int end, int worker, void* context )
 		{
 			B2F_GRAIN_FIELDS( B2F_REORDER_FIELD )
 		}
+		if ( f->viscousChange != NULL )
+		{
+			B2F_THICK_FIELDS( B2F_REORDER_FIELD )
+		}
 #undef B2F_REORDER_FIELD
 
 		if ( i < active )
@@ -946,6 +950,10 @@ static void FinishReorder( b2fFluid* f, int first, int last, bool sleepFields )
 		{
 			B2F_GRAIN_FIELDS( B2F_SWAP_FIELD )
 		}
+		if ( f->viscousChange != NULL )
+		{
+			B2F_THICK_FIELDS( B2F_SWAP_FIELD )
+		}
 #undef B2F_SWAP_FIELD
 		return;
 	}
@@ -968,6 +976,10 @@ static void FinishReorder( b2fFluid* f, int first, int last, bool sleepFields )
 	if ( f->shear != NULL )
 	{
 		B2F_GRAIN_FIELDS( B2F_COPY_BACK )
+	}
+	if ( f->viscousChange != NULL )
+	{
+		B2F_THICK_FIELDS( B2F_COPY_BACK )
 	}
 #undef B2F_COPY_BACK
 }

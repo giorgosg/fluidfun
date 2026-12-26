@@ -1098,6 +1098,12 @@ void b2fRelaxDensity( b2fFluid* f, b2SubStepContext* context )
 			break;
 		}
 	}
+	// Thick liquid is slowed before the pressure is worked out, from where that leaves it. Slowed after, with the pressure of
+	// where it would have gone, it took half the stiffness.
+	if ( f->thick )
+	{
+		b2fRelaxViscosity( f, context );
+	}
 	b2SubStep_ParallelFor( context, PairDensityTask, f->pairChunkCount, 1, f );
 	if ( f->springy )
 	{
@@ -1130,6 +1136,7 @@ void b2fFreePairs( b2fFluid* f )
 	}
 	b2Free( f->pairCounts, (size_t)f->pairRoom * sizeof( int ) );
 	b2Free( f->pairState, (size_t)f->pairRoom * sizeof( b2fPairState ) );
+	b2fDestroyViscosity( f );
 }
 
 void b2fUpdateVelocities( b2fFluid* f, b2SubStepContext* context )

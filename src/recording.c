@@ -562,6 +562,7 @@ void b2RecW_LIQUIDDEF( b2RecBuffer* buf, b2LiquidDef v )
 {
 	b2RecW_F32( buf, v.density );
 	b2RecW_F32( buf, v.viscosity );
+	b2RecW_F32( buf, v.kinematicViscosity );
 	b2RecW_F32( buf, v.cohesion );
 	b2RecW_F32( buf, v.adhesion );
 	b2RecW_F32( buf, v.friction );

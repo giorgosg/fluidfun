@@ -10,9 +10,9 @@
 //   liquidsFiltered, adaptive and springy rebuilt by b2fUpdateLiquids from them, adaptive with whether the
 //   adaptive arrays were made.
 // - Each particle's position, velocity, size, density, id and liquid, its sleep time, smoothed velocity (or density
-//   to wake by) and whether it is asleep, its speedMemory, shear and springFormed where those arrays have been made, in the
-//   fluid's order, which the next sort keeps within a cell. prev is set at the start of every substep before anything
-//   reads it, so it is not written.
+//   to wake by) and whether it is asleep, its speedMemory, shear, viscousChange and springFormed where those arrays
+//   have been made, in the fluid's order, which the next sort keeps within a cell. prev is set at the start of every
+//   substep before anything reads it, so it is not written.
 // - The spring table, in its order, springs to particles that have gone included: the next spring pass removes them.
 // - maxRadius, which the last sort of a step set from sizes that the size pass has changed since, and which the next
 //   step's gather reads before it sorts.
@@ -32,7 +32,7 @@
 #include "recording.h"
 
 #define B2F_SNAP_MAGIC 0x444C4646u // 'FFLD'
-#define B2F_SNAP_VERSION 14u
+#define B2F_SNAP_VERSION 15u
 
 // The structs written whole. A change to any of them changes this, and an image of another layout is refused.
 static uint32_t FluidLayoutHash( void )
@@ -111,7 +111,7 @@ void b2fSerializeFluid( const b2World* world, b2RecBuffer* buf )
 
 	// Which of the optional arrays have been made: they stay once made, and a made spring array is carried by every
 	// sort, so the restored fluid makes the same ones
-	uint8_t made[4] = { f->adaptMass != NULL, f->speedMemory != NULL, f->springFormed != NULL, f->shear != NULL };
+	uint8_t made[5] = { f->adaptMass != NULL, f->speedMemory != NULL, f->springFormed != NULL, f->shear != NULL, f->viscousChange != NULL };
 	W( buf, made, sizeof( made ) );
 
 	size_t n = (size_t)f->count;
@@ -134,6 +134,10 @@ void b2fSerializeFluid( const b2World* world, b2RecBuffer* buf )
 		W( buf, f->shear, n * sizeof( b2Vec2 ) );
 		W( buf, f->wetness, n * sizeof( float ) );
 		W( buf, f->soaked, n * sizeof( float ) );
+	}
+	if ( f->viscousChange != NULL )
+	{
+		W( buf, f->viscousChange, n * sizeof( b2Vec2 ) );
 	}
 	if ( f->springFormed != NULL )
 	{
@@ -275,7 +279,7 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 	R( r, f->soakSpeed, sizeof( f->soakSpeed ) );
 	f->emitterCount = RCount( r, B2F_MAX_EMITTERS, 0 );
 	R( r, f->emitters, sizeof( f->emitters ) );
-	uint8_t made[4];
+	uint8_t made[5];
 	R( r, made, sizeof( made ) );
 	if ( r->ok == false )
 	{
@@ -300,7 +304,7 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 		return false;
 	}
 	// The arrays first, since whether the adaptive ones were made decides the passes (b2fUpdateLiquids)
-	b2fAllocateOptional( f, made[0] != 0, made[1] != 0, made[2] != 0, made[3] != 0 );
+	b2fAllocateOptional( f, made[0] != 0, made[1] != 0, made[2] != 0, made[3] != 0, made[4] != 0 );
 	b2fUpdateLiquids( f );
 
 	size_t n = (size_t)count;
@@ -334,6 +338,10 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 		R( r, f->shear, n * sizeof( b2Vec2 ) );
 		R( r, f->wetness, n * sizeof( float ) );
 		R( r, f->soaked, n * sizeof( float ) );
+	}
+	if ( made[4] )
+	{
+		R( r, f->viscousChange, n * sizeof( b2Vec2 ) );
 	}
 	if ( made[2] )
 	{
@@ -470,6 +478,10 @@ uint64_t b2fHashFluid( const b2World* world, uint64_t hash, bool deep )
 		hash = MixBits( hash, f->shear, (size_t)f->count * sizeof( b2Vec2 ) );
 		hash = MixBits( hash, f->wetness, (size_t)f->count * sizeof( float ) );
 		hash = MixBits( hash, f->soaked, (size_t)f->count * sizeof( float ) );
+	}
+	if ( f->viscousChange != NULL )
+	{
+		hash = MixBits( hash, f->viscousChange, (size_t)f->count * sizeof( b2Vec2 ) );
 	}
 	if ( f->springFormed != NULL )
 	{
