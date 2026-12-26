@@ -265,16 +265,6 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.controlMax = 0.8f;
 			break;
 
-		case lab_honey:
-			s.name = "Honey Race";
-			s.viewCenter = (b2Vec2){ 0.0f, 2.5f };
-			s.viewHalfWidth = 7.0f;
-			s.controlLabel = "Honey viscosity";
-			s.control = 20.0f;
-			s.controlMin = 1.0f;
-			s.controlMax = 40.0f;
-			break;
-
 		case lab_lava:
 			s.name = "Lava Lamp";
 			s.viewCenter = (b2Vec2){ 0.0f, 4.0f };
@@ -390,19 +380,6 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.controlMax = 60.0f;
 			break;
 
-		case lab_fold:
-			s.name = "Folding Honey";
-			s.viewCenter = (b2Vec2){ 0.0f, 1.5f };
-			s.viewHalfWidth = 4.2f;
-			s.color[0] = 240.0f;
-			s.color[1] = 170.0f;
-			s.color[2] = 50.0f;
-			s.controlLabel = "Pour speed";
-			s.control = 5.0f;
-			s.controlMin = 1.0f;
-			s.controlMax = 8.0f;
-			break;
-
 		case lab_damp:
 			s.name = "Damp Sand";
 			s.viewCenter = (b2Vec2){ 0.0f, 2.2f };
@@ -427,6 +404,22 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.control = 0.3f;
 			s.controlMin = 0.0f;
 			s.controlMax = 0.8f;
+			break;
+
+		case lab_vat:
+			s.name = "Honey Tank";
+			s.viewCenter = (b2Vec2){ 0.0f, 1.9f };
+			s.viewHalfWidth = 4.4f;
+			s.color[0] = 240.0f;
+			s.color[1] = 170.0f;
+			s.color[2] = 50.0f;
+			s.controlLabel = "Hole width";
+			s.control = 0.36f;
+			s.controlMin = 0.1f;
+			s.controlMax = 0.8f;
+			// From the plate to the hole, and the honey kept in the tank
+			s.tankHeight = 2.0f;
+			s.liquidHeight = 0.7f;
 			break;
 
 		case lab_heap:
@@ -525,26 +518,17 @@ void LabSceneSettings( LabSceneType type, LabDef* def )
 			def->liquid.tuning.spawnSpacing = 1.05f;
 			break;
 
+		case lab_vat:
+			def->liquid = b2MakeHoneyDef();
+			def->fluid.particleSpacing = 0.04f;
+			break;
+
 		case lab_soak:
 			// Dry at first, and damp sand's pull once it has taken water in
 			def->liquid = b2MakeSandDef();
 			def->liquid.porosity = 0.4f;
 			def->liquid.cohesion = 0.1f;
 			def->fluid.particleSpacing = 0.06f;
-			break;
-
-		case lab_fold:
-			// Honey with springs that give way (Clavet et al. 2005 section 5). Stiff enough that the thread bends where it lands
-			// rather than squashes, and slow enough to give way that it folds before it does. A thread of finer
-			// particles is softer with the same springs. All one size.
-			def->liquid = b2MakeHoneyDef();
-			def->liquid.springStiffness = 60000.0f;
-			def->liquid.plasticity = 4.0f;
-			def->liquid.yieldRatio = 0.05f;
-			def->liquid.friction = 0.85f;
-			def->liquid.tuning.spawnSpacing = b2DefaultLiquidDef().tuning.spawnSpacing;
-			def->liquid.tuning.adaptiveRatio = 1.0f;
-			def->fluid.particleSpacing = 0.04f;
 			break;
 
 		case lab_heap:
@@ -999,43 +983,6 @@ static b2FluidId CreateTap( b2WorldId worldId, LabScene* scene, const LabDef* de
 	return fluid;
 }
 
-// One lane of the race: a shelf with a block of liquid on it, a ramp of about 12 degrees, and a floor with a wall at
-// the end
-static void AddLane( b2LiquidId liquid, b2BodyId ground, float x0 )
-{
-	float top = 1.7f;
-	AddBox( ground, x0 + 5.7f, -0.2f, 5.9f, 0.2f, 0.0f, 0.0f );
-	AddBox( ground, x0 + 11.4f, 1.4f, 0.2f, 1.6f, 0.0f, 0.0f );
-	AddBox( ground, x0 - 0.2f, 0.5f * ( top + 3.0f ), 0.2f, 0.5f * ( top + 3.0f ), 0.0f, 0.0f );
-	AddBox( ground, x0 + 1.0f, top, 1.0f, 0.2f, 0.0f, 0.0f );
-	AddPlank( ground, (b2Vec2){ x0 + 1.9f, top + 0.05f }, (b2Vec2){ x0 + 10.0f, -0.1f }, 0.2f );
-	b2Liquid_SpawnBox( liquid, (b2Pos){ x0 + 0.05f, top + 0.25f }, (b2Pos){ x0 + 1.95f, top + 1.7f }, b2Vec2_zero );
-}
-
-// Water and honey run down two lanes from the same start. The Honey viscosity slider changes the honey as it runs.
-static b2FluidId CreateHoney( b2WorldId worldId, LabScene* scene, const LabDef* def )
-{
-	b2BodyId ground = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
-	b2FluidId fluid = CreateFluid( worldId, scene, def );
-
-	b2LiquidDef honey = def->liquid;
-	honey.density = 1.4f * def->liquid.density;
-	// Viscosity here only damps neighbours closing in, not shear, so on its own it does not slow honey down. Grip on
-	// the ramp and high cohesion make it hold together as a dome, where water spreads and runs.
-	honey.cohesion = 0.2f;
-	honey.adhesion = 0.05f;
-	honey.friction = 0.3f;
-	honey.viscosity = scene->control;
-	honey.tuning.spawnSpacing = b2MakeHoneyDef().tuning.spawnSpacing;
-	scene->second = honey;
-	b2LiquidId liquid = b2CreateLiquid( fluid, &honey );
-	scene->liquids[1] = liquid;
-
-	AddLane( scene->liquids[0], ground, -12.0f );
-	AddLane( liquid, ground, 0.5f );
-	return fluid;
-}
-
 // A closed glass of water with a light, thick liquid at the bottom and a heavy one at the top. They swap densities
 // every so often, so blobs keep rising and sinking past each other, as wax does in a lava lamp. At 4 substeps, water's
 // default cohesion and the moves scaled by the substep, the waxes swap at every turn, and the wax on the floor shakes
@@ -1217,27 +1164,50 @@ static b2FluidId CreateJelly( b2WorldId worldId, LabScene* scene, const LabDef* 
 	return fluid;
 }
 
-// A thread of thick honey pours onto a plate and folds to and fro where it lands. What runs over the plate's edges falls
-// into a sensor that the scene empties each step. Poured at 3 m/s or slower the thread stretches as it falls, and tears.
-#define LAB_FOLD_MOUTH 0.24f
+// A tank of thick honey with a hole in its floor, kept full by a tap. The honey hangs together from the tank down to the
+// plate, however slowly it runs, and folds where it lands. A thread straight from a tap does not: at 0.4 m/s its rows
+// fall out of each other's reach before springs can join them, and at 3 m/s a sixth of the particles still do.
+#define LAB_VAT_HALF 0.6f
+#define LAB_VAT_SLOPE 0.4f
+#define LAB_VAT_TAP 0.12f
 
-static b2FluidId CreateFold( b2WorldId worldId, LabScene* scene, const LabDef* def )
+static b2FluidRegion VatRegion( const LabScene* scene )
+{
+	float floor = scene->tankHeight;
+	return b2MakeBoxRegion( (b2Pos){ -LAB_VAT_HALF, floor }, (b2Pos){ LAB_VAT_HALF, floor + LAB_VAT_SLOPE + 1.5f } );
+}
+
+static b2FluidId CreateVat( b2WorldId worldId, LabScene* scene, const LabDef* def )
 {
 	b2BodyId ground = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
-	AddBox( ground, 0.0f, -1.0f, 4.0f, 0.1f, 0.0f, 0.0f );
-	AddBox( ground, 0.0f, 0.6f, 0.9f, 0.1f, 0.0f, 0.0f );
-	AddBox( ground, 0.0f, -0.2f, 0.15f, 0.7f, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -1.6f, 4.0f, 0.1f, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -0.1f, 0.9f, 0.1f, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -0.85f, 0.15f, 0.65f, 0.0f, 0.0f );
+	float r = 0.05f, floor = scene->tankHeight, hole = 0.5f * scene->control, top = floor + LAB_VAT_SLOPE + r;
+	for ( int i = -1; i <= 1; i += 2 )
+	{
+		float side = (float)i;
+		AddPlank( ground, (b2Vec2){ side * ( hole + r ), floor + r }, (b2Vec2){ side * ( LAB_VAT_HALF + r ), top }, r );
+		AddPlank( ground, (b2Vec2){ side * ( LAB_VAT_HALF + r ), top }, (b2Vec2){ side * ( LAB_VAT_HALF + r ), top + 1.2f }, r );
+	}
 	b2ShapeDef sensorDef = b2DefaultShapeDef();
 	sensorDef.isSensor = true;
-	b2Polygon drain = b2MakeOffsetBox( 4.0f, 0.3f, (b2Vec2){ 0.0f, -0.6f }, b2Rot_identity );
+	b2Polygon drain = b2MakeOffsetBox( 4.0f, 0.3f, (b2Vec2){ 0.0f, -1.2f }, b2Rot_identity );
 	scene->drain = b2CreatePolygonShape( ground, &sensorDef, &drain );
 	scene->drained = 0.0f;
 
 	b2FluidId fluid = CreateFluid( worldId, scene, def );
+	float s = 0.5f * def->fluid.particleSpacing, low = floor + LAB_VAT_SLOPE + 2.0f * r;
+	b2Vec2 corners[4] = { { -hole, floor + 2.0f * r + s }, { hole, floor + 2.0f * r + s }, { LAB_VAT_HALF - s, low }, { -LAB_VAT_HALF + s, low } };
+	b2Hull hull = b2ComputeHull( corners, 4 );
+	b2Polygon funnel = b2MakePolygon( &hull, 0.0f );
+	b2Liquid_SpawnBox( scene->liquids[0], (b2Pos){ -LAB_VAT_HALF + s, low + s }, (b2Pos){ LAB_VAT_HALF - s, low + scene->liquidHeight }, b2Vec2_zero );
+	b2Liquid_SpawnPolygon( scene->liquids[0], b2Pos_zero, b2Rot_identity, &funnel, b2Vec2_zero );
+	scene->keep = b2Fluid_Measure( fluid, scene->liquids[0], VatRegion( scene ) ).area;
+
 	b2EmitterDef tap = b2DefaultEmitterDef();
-	tap.point1 = (b2Pos){ -0.5f * LAB_FOLD_MOUTH, 3.4f };
-	tap.point2 = (b2Pos){ 0.5f * LAB_FOLD_MOUTH, 3.4f };
-	tap.velocity = (b2Vec2){ 0.0f, -scene->control };
+	tap.point1 = (b2Pos){ -0.5f * LAB_VAT_TAP, top + 1.5f };
+	tap.point2 = (b2Pos){ 0.5f * LAB_VAT_TAP, top + 1.5f };
 	scene->emitter = b2CreateEmitter( scene->liquids[0], &tap );
 	return fluid;
 }
@@ -1686,9 +1656,6 @@ b2FluidId LabCreateScene( b2WorldId worldId, LabScene* scene, const LabDef* def 
 		case lab_tap:
 			fluid = CreateTap( worldId, scene, def );
 			break;
-		case lab_honey:
-			fluid = CreateHoney( worldId, scene, def );
-			break;
 		case lab_lava:
 			fluid = CreateLava( worldId, scene, def );
 			break;
@@ -1719,8 +1686,8 @@ b2FluidId LabCreateScene( b2WorldId worldId, LabScene* scene, const LabDef* def 
 		case lab_blade:
 			fluid = CreateBlade( worldId, scene, def );
 			break;
-		case lab_fold:
-			fluid = CreateFold( worldId, scene, def );
+		case lab_vat:
+			fluid = CreateVat( worldId, scene, def );
 			break;
 		case lab_damp:
 			fluid = CreateDamp( worldId, scene, def );
@@ -1815,10 +1782,12 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 		}
 		break;
 
-		case lab_fold:
+		case lab_vat:
 		{
+			// The further the tank is below what it started with, the faster the tap
 			b2EmitterDef tap = b2Emitter_GetDef( scene->emitter );
-			tap.velocity = (b2Vec2){ 0.0f, -scene->control };
+			float missing = scene->keep - b2Fluid_Measure( fluid, scene->liquids[0], VatRegion( scene ) ).area;
+			tap.velocity = (b2Vec2){ 0.0f, -b2ClampFloat( 60.0f * missing, 0.0f, 5.0f ) };
 			b2Emitter_SetDef( scene->emitter, &tap );
 			scene->drained += b2Fluid_Remove( fluid, b2_nullLiquidId, b2MakeShapeRegion( scene->drain ), FLT_MAX ).area;
 		}
@@ -1878,14 +1847,6 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 			}
 		}
 		break;
-
-		case lab_honey:
-			if ( scene->second.viscosity != scene->control )
-			{
-				scene->second.viscosity = scene->control;
-				b2Liquid_SetDef( scene->liquids[1], &scene->second );
-			}
-			break;
 
 		case lab_lava:
 		{

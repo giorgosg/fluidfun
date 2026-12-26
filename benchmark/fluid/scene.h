@@ -25,7 +25,6 @@ typedef enum LabSceneType
 	lab_layers,
 	lab_chain,
 	lab_tap,
-	lab_honey,
 	lab_lava,
 	lab_space,
 	lab_plunge,
@@ -38,9 +37,9 @@ typedef enum LabSceneType
 	lab_blade,
 	lab_sand,
 	lab_beach,
-	lab_fold,
 	lab_damp,
 	lab_soak,
+	lab_vat,
 	lab_heap,
 	lab_tanks,
 	lab_sceneCount
