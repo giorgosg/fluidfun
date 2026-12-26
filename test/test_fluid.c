@@ -1295,6 +1295,69 @@ static int SensorOfTwo( b2WorldId worldId, b2FluidId fluidId, b2LiquidId liquids
 	return 0;
 }
 
+// Liquids that pass through each other are given sizes by themselves, wherever the others are: two pools so far apart that
+// their depths are measured apart, so that each part holds nothing of the other liquid, both awake and with the second
+// asleep while the first is stirred. Each once divided by zero.
+static int FluidFilterApart( void )
+{
+	for ( int scene = 0; scene < 2; ++scene )
+	{
+		float gap = scene == 0 ? 200.0f : 20.0f;
+		b2WorldDef worldDef = b2DefaultWorldDef();
+		b2WorldId worldId = b2CreateWorld( &worldDef );
+		b2BodyDef bodyDef = b2DefaultBodyDef();
+		b2BodyId groundId = b2CreateBody( worldId, &bodyDef );
+		b2ShapeDef shapeDef = b2DefaultShapeDef();
+		b2FluidDef def = b2DefaultFluidDef();
+		def.capacity = 1000;
+		b2FluidId fluidId = b2CreateFluid( worldId, &def );
+		b2LiquidId liquids[2];
+		for ( int l = 0; l < 2; ++l )
+		{
+			float x = (float)l * gap;
+			b2Polygon floor = b2MakeOffsetBox( 0.9f, 0.1f, ( b2Vec2 ){ x, -0.1f }, b2Rot_identity );
+			b2Polygon left = b2MakeOffsetBox( 0.1f, 1.0f, ( b2Vec2 ){ x - 0.8f, 1.0f }, b2Rot_identity );
+			b2Polygon right = b2MakeOffsetBox( 0.1f, 1.0f, ( b2Vec2 ){ x + 0.8f, 1.0f }, b2Rot_identity );
+			b2CreatePolygonShape( groundId, &shapeDef, &floor );
+			b2CreatePolygonShape( groundId, &shapeDef, &left );
+			b2CreatePolygonShape( groundId, &shapeDef, &right );
+
+			b2LiquidDef liquid = b2DefaultLiquidDef();
+			ENSURE( liquid.tuning.adaptiveRatio > 1.0f );
+			liquid.categoryBits = l == 0 ? 0x2 : 0x4;
+			liquid.maskBits = ~(uint64_t)( l == 0 ? 0x4 : 0x2 );
+			liquids[l] = b2CreateLiquid( fluidId, &liquid );
+			b2Liquid_SpawnBox( liquids[l], ( b2Pos ){ x - 0.65f, 0.05f }, ( b2Pos ){ x + 0.65f, 0.6f }, b2Vec2_zero );
+		}
+
+		int awake[2] = { 0, 0 }, total[2] = { 0, 0 };
+		for ( int i = 0; i < ( scene == 0 ? 60 : 1500 ); ++i )
+		{
+			b2Vec2 push = { i / 30 % 2 == 0 ? 0.1f : -0.1f, 0.0f };
+			b2Fluid_Accelerate( fluidId, liquids[0], b2MakeBoxRegion( ( b2Pos ){ -1.0f, 0.0f }, ( b2Pos ){ 1.0f, 2.0f } ), push );
+			b2World_Step( worldId, 1.0f / 60.0f, 4 );
+			b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+			awake[0] = awake[1] = total[0] = total[1] = 0;
+			for ( int k = 0; k < particles.count; ++k )
+			{
+				int l = particles.liquids[k] == b2Liquid_GetIndex( liquids[0] ) ? 0 : 1;
+				total[l] += 1;
+				awake[l] += particles.asleep[k] ? 0 : 1;
+			}
+			// A second of stirring beside the pool that sleeps
+			if ( scene == 1 && awake[1] == 0 && i % 60 == 59 )
+			{
+				break;
+			}
+		}
+		ENSURE( total[0] > 50 && total[1] > 50 );
+		ENSURE( awake[0] > 0 );
+		ENSURE( scene == 0 || awake[1] == 0 );
+		b2DestroyWorld( worldId );
+	}
+	return 0;
+}
+
 // What the liquid collides with: a grate it falls through, a crate it ignores and then lifts, two liquids that pass
 // through each other, a sensor that counts one of them, and an explosion that throws only one
 static int FluidFilter( void )
@@ -3902,6 +3965,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidSpawnPreview );
 	RUN_SUBTEST( FluidPush );
 	RUN_SUBTEST( FluidFilter );
+	RUN_SUBTEST( FluidFilterApart );
 	RUN_SUBTEST( FluidCrowdedSprings );
 	RUN_SUBTEST( FluidAdaptiveGravity );
 	RUN_SUBTEST( FluidCoarsenSpawns );

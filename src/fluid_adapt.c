@@ -352,11 +352,12 @@ static void BlendTask( int start, int end, int worker, void* context )
 }
 
 // Boxes count the particles of the liquids in counted, a bit per liquid, and give depths to those in measured, of the
-// particles in part. Returns false, measuring nothing, when part has no particles. Only the particles the pass sizes
-// (Evaluated) need depths: the boxes cover them and the reach of the largest box round them, and the depth of a cell
-// is worked out only where one of them reads it. While a spawn's sizes settle, before
-// it moves, its particles stand on the spawn lattice and count as liquid at rest, so it takes the sizes it keeps once
-// it has loosened or tightened to rest: counted by area, water would read over-full there and honey short.
+// particles in part. Returns false, measuring nothing, when part has none of measured that the pass sizes: with liquids
+// that pass through each other, part may hold only liquid that is neither counted nor measured, and boxes over it would
+// have no cells. Only the particles the pass sizes (Evaluated) need depths: the boxes cover them and the reach of the
+// largest box round them, and the depth of a cell is worked out only where one of them reads it. While a spawn's sizes
+// settle, before it moves, its particles stand on the spawn lattice and count as liquid at rest, so it takes the sizes
+// it keeps once it has loosened or tightened to rest: counted by area, water would read over-full there and honey short.
 static bool BoxMeasure( b2fFluid* f, b2SubStepContext* context, float* depth, float* flow, float reach, bool wantFlow,
 						uint32_t counted, uint32_t measured, int part, const b2fBox* near, const int* list, int first,
 						int last, bool settle )
@@ -386,6 +387,10 @@ static bool BoxMeasure( b2fFluid* f, b2SubStepContext* context, float* depth, fl
 		if ( Evaluated( f, i, settle ) == false )
 		{
 			all = false;
+			continue;
+		}
+		if ( ( measured >> f->liquid[i] & 1u ) == 0 )
+		{
 			continue;
 		}
 		if ( anySized == false )
