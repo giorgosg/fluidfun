@@ -38,6 +38,9 @@ for ( int i = 0; i < particles.count; ++i )
 }
 ```
 
+Or let `b2Fluid_BuildSurface` turn them into smooth filled shapes, as triangles and outlines
+([Drawing the liquid](@ref liquids)).
+
 The pool needs walls and a floor to stand in, made from shapes as for bodies.
 
 ## The liquids manual

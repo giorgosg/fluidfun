@@ -104,6 +104,8 @@ set(FLUIDFUN_SOURCE_FILES
 	fluid_solver.c
 	fluid_spawn.c
 	fluid_state.c
+	fluid_surface.c
+	fluid_surface_wide.inl
 	fluid_snapshot.c
 )
 

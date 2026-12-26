@@ -47,6 +47,41 @@ static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, 
 	}
 }
 
+// The outlines of the liquids' surface, but for sand's
+static void DrawSurface( SampleContext* context, b2FluidId fluid )
+{
+	b2LiquidId ids[B2_MAX_LIQUIDS];
+	int count = 0;
+	for ( int i = 0, all = b2Fluid_GetLiquids( fluid, ids, B2_MAX_LIQUIDS ); i < all; ++i )
+	{
+		if ( b2Liquid_GetDef( ids[i] ).frictionAngle == 0.0f )
+		{
+			ids[count++] = ids[i];
+		}
+	}
+	if ( count == 0 )
+	{
+		return;
+	}
+
+	b2FluidSurfaceDef def = b2DefaultFluidSurfaceDef();
+	def.origin = context->camera.center;
+	def.liquids = ids;
+	def.liquidCount = count;
+	def.triangles = false;
+	b2FluidSurface surface = b2Fluid_BuildSurface( fluid, &def );
+	for ( int i = 0; i < surface.loopCount; ++i )
+	{
+		const b2Vec2* points = surface.points + surface.loops[i].firstPoint;
+		int pointCount = surface.loops[i].pointCount;
+		for ( int k = 0; k < pointCount; ++k )
+		{
+			b2Pos p = b2OffsetPos( def.origin, points[k] ), q = b2OffsetPos( def.origin, points[k + 1 < pointCount ? k + 1 : 0] );
+			DrawLine( context->draw, p, q, b2_colorWhite );
+		}
+	}
+}
+
 class SampleFluid : public Sample
 {
 public:
@@ -107,6 +142,10 @@ public:
 		}
 		bool sand = b2Liquid_GetDef( m_scene->liquids[0] ).frictionAngle > 0.0f;
 		DrawLiquid( m_context, m_fluid, m_def->fluid.particleSpacing, pointSize, m_scene->color, sand, s_showAsleep );
+		if ( s_showSurface )
+		{
+			DrawSurface( m_context, m_fluid );
+		}
 	}
 
 	bool DrawControls() override
@@ -125,6 +164,7 @@ public:
 			b2Fluid_EnableSleep( m_fluid, m_def->fluid.enableSleep );
 		}
 		ImGui::Checkbox( "Show asleep", &s_showAsleep );
+		ImGui::Checkbox( "Show surface", &s_showSurface );
 
 		bool changed = false;
 		changed |= ImGui::SliderFloat( "Stiffness", &m_def->liquid.tuning.stiffness, 0.0f, 0.1f, "%.3f" );
@@ -222,6 +262,7 @@ public:
 	static inline LabDef s_defs[lab_sceneCount];
 	static inline LabScene s_scenes[lab_sceneCount];
 	static inline bool s_showAsleep = false;
+	static inline bool s_showSurface = false;
 
 	LabScene* m_scene;
 	LabDef* m_def;

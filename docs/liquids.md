@@ -359,9 +359,49 @@ b2Fluid_BlendVelocity( fluidId, b2_nullLiquidId, box, (b2Vec2){ 2.0f, 0.0f }, 0.
 `b2World_Explode` throws liquid as well as bodies. `b2Fluid_Explode` throws only the liquid. An explosion
 throws the liquids whose category is in its `maskBits`.
 
-## Drawing the particles
+## Drawing the liquid
 
-fluidfun draws nothing. `b2Fluid_GetParticles` gives you the fluid's own arrays, with no copy:
+fluidfun draws nothing. It gives you the liquid as filled shapes, ready for plain triangles, or as particles.
+
+### As shapes
+
+`b2Fluid_BuildSurface` joins the particles into smooth shapes, with no shader needed:
+
+```c
+b2FluidSurfaceDef def = b2DefaultFluidSurfaceDef();
+b2FluidSurface surface = b2Fluid_BuildSurface( fluidId, &def );
+for ( int i = 0; i < surface.partCount; ++i )
+{
+	// One part for each liquid
+	b2FluidSurfacePart part = surface.parts[i];
+	bool isOil = B2_ID_EQUALS( part.liquidId, oilId );
+	DrawTriangles( surface.vertices + part.firstVertex, part.vertexCount, isOil );
+
+	for ( int k = part.firstLoop; k < part.firstLoop + part.loopCount; ++k )
+	{
+		b2FluidSurfaceLoop loop = surface.loops[k];
+		DrawClosedLine( surface.points + loop.firstPoint, loop.pointCount );
+	}
+}
+```
+
+The vertices of all liquids are one array, so they can go to the GPU in one copy. The outlines go
+counter-clockwise around the liquid and clockwise around holes in it. Draw a line along them, shade the edge, or
+pull them back into the screen to make the sides of a solid.
+
+- **Give it the view.** Set `def.view` to what the camera sees, and liquid outside it costs next to nothing. In a
+  large world set `def.origin` to the camera's position too: what comes back is relative to it.
+- **Liquids drawn together share their edges**, with no gap between them. To draw liquids over each other, list
+  each group in `def.liquids` and call once a group.
+- **Leave sand out.** Its grains look better drawn one by one, as below.
+- **`def.cellSize` trades smoothness for time.** Twice as large takes about a quarter of the time. The default is half
+  a particle.
+- **Turn off what you do not use**, with `def.triangles` or `def.outlines`.
+- **It lasts until the next call.** A step does not change it.
+
+### As particles
+
+`b2Fluid_GetParticles` gives you the fluid's own arrays, with no copy:
 
 ```c
 b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
@@ -390,8 +430,9 @@ for ( int i = 0; i < liquidCount; ++i )
 
 - **Use each particle's size.** Particles deep in a pool are several times larger than those at the
   surface. Drawn all the same size, deep liquid looks full of holes.
-- **Circles leave gaps.** Circles of exactly `sizes[i]` only touch. For a solid look, draw each as a soft
-  blob larger than that, add the blobs up in a texture, and cut the result off at a threshold.
+- **Circles leave gaps.** Circles of exactly `sizes[i]` only touch. For a solid look, draw the liquid as shapes, as
+  above. With a shader you can do the same on the GPU: draw each particle as a soft blob larger than its size, add the blobs
+  up in a texture, and cut the result off at a threshold.
 - **The arrays last until the next step**, or until a call that changes the fluid. Read them again after
   either.
 - **Indices do not last.** Particles change order every step. To follow one, for a trail or to smooth its
