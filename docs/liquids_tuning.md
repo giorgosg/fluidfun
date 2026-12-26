@@ -32,6 +32,7 @@ their own adhesion and spawn spacing, and jelly and dough are held together by [
 | Finer detail | `particleSpacing` down, at a cost |
 | Less squash in deep liquid | `stiffness` and `nearStiffness` up together, a little |
 | Two liquids that cling to each other | `b2Liquid_SetCohesionBetween` |
+| Water that soaks into sand | `porosity` on the sand, and `b2Liquid_SetSoaking` |
 
 Everything but `particleSpacing` and `capacity` can change while the liquid runs. Get the definition, change
 it, and set it:
@@ -129,10 +130,32 @@ damp.tuning.spawnSpacing = 1.05f; // the pull packs the grains tighter
 - At the default `particleSpacing` walls up to 4 m high stand, if they are not much taller than they are wide.
 - Finer sand is weaker: at half the spacing the same `cohesion` holds about a quarter as much. Raise it, with more sub-steps.
 - From about 0.15 at 4 sub-steps damp sand can keep shaking, and at 0.3 it throws itself apart.
-- It stays as damp as you make it. Water does not soak in, and `cohesion` is one value for the whole liquid.
 
-Sand and a liquid in the same fluid push on each other but do not mix: water runs over sand, not into it. Sand takes
-about 1.6 times as long to step as water with as many particles, until it falls asleep.
+**Soaking** makes sand take water in, so that it gets damp by itself. Give the sand `porosity`, how much it can hold, and
+say which liquids soak into it and how fast:
+
+```c
+b2LiquidDef def = b2MakeSandDef();
+def.porosity = 0.4f;
+def.cohesion = 0.1f; // when damp
+b2LiquidId sand = b2CreateLiquid( fluidId, &def );
+b2Liquid_SetSoaking( sand, water, 1.0f ); // metres per second
+```
+
+- With `porosity`, `cohesion` is that of damp sand. Dry sand has none, and it goes again as the sand fills up: dry sand runs
+  out in a heap, damp sand stands, and soaked sand slumps. The *Soaking Sand* sample shows all three.
+- `soakedFrictionAngle` is the angle of soaked sand, 15 degrees in `b2MakeSandDef`, so it slumps flatter than dry sand. At
+  zero it runs like a liquid, and at `frictionAngle` it heaps like dry sand but traps water under it.
+- Each grain keeps 0.4 of what it can hold and passes on the rest, mostly down. A little water leaves a damp patch that
+  stops; a lot fills the sand from the bottom up.
+- A liquid soaks in only where you ask for it. Give a thick one, such as honey, a lower speed.
+- Wet sand is heavier by the liquid it took in. `b2FluidParticles::wetness` tells how wet each particle is, to draw it darker.
+- To start with wet sand, set `wetness`, after `b2Liquid_SetSoaking` so that it gets the right weight. 0.4 is damp and 1 soaked.
+- The liquid does not come out again, and sand that took in two liquids does not keep them apart.
+- Soaking sand takes about a quarter longer to step while it moves. It sleeps once the water in it is still.
+
+Without `porosity` sand and a liquid in the same fluid push on each other but do not mix: water runs over sand, not into it.
+Sand takes about 1.6 times as long to step as water with as many particles, until it falls asleep.
 
 ### The solver's settings
 
@@ -221,6 +244,12 @@ These come from the method itself. Each has a way round it.
   coarser spacing.*
 - **Sand bridges narrow holes**, as real sand does, and coarse grains deep down bridge wider ones: under 4 m of it a hole
   0.3 m wide stops, one of 0.5 m runs. *Lower `adaptiveRatio` where sand runs out through the bottom.*
+- **Water gets trapped under sand.** Sand that falls into water can close over some of it, and the water then holds the
+  sand up. Sand that soaks traps little at the default spacing; dry sand, and finer spacing, trap more. *Let the sand
+  soak, and lower `soakedFrictionAngle`, to 10 degrees.*
+- **A damp wall in a pool is slow to fall.** It stands until most of it is full: about 16 seconds at 1 m/s for one 1.2 m
+  wide, and over 40 for 2 m. *Raise the speed in `b2Liquid_SetSoaking`, or lower `cohesion`: 3 m/s, or half the
+  cohesion, takes 5 seconds.*
 - **Crates on a tiled floor can sit unevenly in liquid**, where the tiles meet. *Use one shape, or a chain,
   for the floor.*
 - **Bodies in tight containers report `submerged` loosely.** The surface is read from the liquid beside a

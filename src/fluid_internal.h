@@ -229,8 +229,15 @@ b2DeclareArray( b2fSpringWork );
 #define B2F_SPRING_FIELDS( X ) X( bool, springFormed )
 
 // A particle field only sand uses (fluid_shear.c), made once some liquid has a friction angle, and then sorted, copied and
-// cleared with the particle fields: the traceless part of the stress, xx and xy, positive where it squeezes
-#define B2F_GRAIN_FIELDS( X ) X( b2Vec2, shear )
+// cleared with the particle fields: the traceless part of the stress, xx and xy, positive where it squeezes; how wet
+// it is (fluid_soak.c), which for a particle of liquid is the share of it that sand has taken in; and the mass a grain has
+// taken in, over its area
+#define B2F_GRAIN_FIELDS( X ) X( b2Vec2, shear ) X( float, wetness ) X( float, soaked )
+
+// How full a grain's room is when it is as damp as it can hold: it passes on only what is over it, as Rungjiratananon et
+// al. 2008 section 4.4, and its cohesion is highest there, as Lenaerts and Dutre 2009 Eq. 6. The value is where Robert and
+// Soga 2013 found wet sand strongest, as Tampubolon et al. 2017 section 3.4 give it.
+#define B2F_DAMP 0.4f
 
 // Where a particle id is this substep, for finding spring partners
 typedef struct b2fIdSlot
@@ -759,7 +766,12 @@ struct b2fFluid
 	uint32_t springLiquids;
 	// The liquids with a friction angle, a bit each, and the sine of each one's angle (fluid_shear.c)
 	uint32_t grainLiquids;
-	float grainSine[B2F_MAX_LIQUIDS];
+	float grainSine[B2F_MAX_LIQUIDS], soakedSine[B2F_MAX_LIQUIDS];	 // soakedSine for soakedFrictionAngle
+	// How fast each liquid, second, soaks into each sand (b2Liquid_SetSoaking). The sand with porosity, a bit each, and the
+	// liquids that soak into some of it; and how fast each sand passes on what it holds (fluid_soak.c).
+	float soakSpeed[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
+	uint32_t porousLiquids, soakingLiquids;
+	float passSpeed[B2F_MAX_LIQUIDS];
 	float cohesionBetween[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
 	b2fLiquidPair liquidPairs[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
 	// For each liquid a bit for every liquid it pushes on, itself always included, and whether some pair of live
@@ -1021,6 +1033,38 @@ static inline float b2fStepScale( float h )
 	return scale < B2F_STEP_SCALE_MAX ? scale : B2F_STEP_SCALE_MAX;
 }
 
+// How much of its liquid's cohesion a particle has: with porosity, it goes up to damp and down again to soaked
+// (Lenaerts and Dutre 2009, Eq. 6, with none when dry)
+static inline float b2fBond( const b2fFluid* f, int i )
+{
+	if ( ( f->porousLiquids >> f->liquid[i] & 1u ) == 0 )
+	{
+		return 1.0f;
+	}
+	float w = f->wetness[i];
+	return w < B2F_DAMP ? w * ( 1.0f / B2F_DAMP ) : ( w < 1.0f ? ( 1.0f - w ) * ( 1.0f / ( 1.0f - B2F_DAMP ) ) : 0.0f );
+}
+
+// The sine of a grain's friction angle: with porosity it goes from damp to soaked, as the friction of Lenaerts and Dutre 2009
+// section 3 does, to what the soaked sand has instead of none
+static inline float b2fGrainSine( const b2fFluid* f, int i )
+{
+	int l = f->liquid[i];
+	float sine = f->grainSine[l];
+	if ( ( f->porousLiquids >> l & 1u ) != 0 && f->wetness[i] > B2F_DAMP )
+	{
+		sine += ( f->soakedSine[l] - sine ) * ( ( f->wetness[i] - B2F_DAMP ) * ( 1.0f / ( 1.0f - B2F_DAMP ) ) );
+	}
+	return sine;
+}
+
+// A particle's mass over its area: its liquid's density, and for sand what it has taken in
+static inline float b2fDensity( const b2fFluid* f, int i )
+{
+	float density = f->liquids[f->liquid[i]].def.density;
+	return f->porousLiquids != 0 ? density + f->soaked[i] : density;
+}
+
 static inline void b2fCopyParticle( b2fFluid* f, int to, int from )
 {
 #define B2F_COPY_FIELD( type, name ) f->name[to] = f->name[from];
@@ -1253,6 +1297,16 @@ void b2fShearGradientTask( int start, int end, int worker, void* context );
 void b2fShearStressTask( int start, int end, int worker, void* context );
 b2Vec2 b2fShearAsleepMove( const b2fFluid* f, int i, int j, float dx, float dy, float l, float q, float ih );
 void b2fShearWallMove( const b2fFluid* f, int i, float radius, float friction, b2fContact* contact );
+
+// fluid_soak.c
+// At the end of a step's last substep: sand takes in the liquid beside it and passes it on
+void b2fSoak( b2fFluid* f, b2SubStepContext* context );
+// After a step's reports and changes of size: removes the particles of liquid that sand has taken in
+void b2fRemoveSoaked( b2fFluid* f );
+// Makes a new grain this wet, with the weight of the first liquid that soaks into its sand
+void b2fSetWetness( b2fFluid* f, int i, float wetness );
+// A particle's area at rest, but for what sand has taken in of it
+double b2fAreaLeft( const b2fFluid* f, int i );
 void b2fAddEarlierSums( const b2fFluid* f, int c, float* own, const float* all, int floats );
 
 void b2fPairMovesW4( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );

@@ -157,7 +157,7 @@ int b2fExplode( b2fFluid* f, const b2ExplosionDef* def )
 		{
 			scale = b2ClampFloat( ( reach - d ) / falloff, 0.0f, 1.0f );
 		}
-		float density = f->liquids[f->liquid[i]].def.density;
+		float density = b2fDensity( f, i );
 		if ( scale == 0.0f || density <= 0.0f )
 		{
 			continue;

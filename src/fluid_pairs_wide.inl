@@ -468,6 +468,7 @@ typedef struct b2fPairMoveArea
 	const unsigned char* liquid;
 	b2fPairTerms one;
 	float inv;
+	float bond, density;	 // of the particle whose pairs these are, in a fluid with sand that takes liquid in (b2fBond)
 } b2fPairMoveArea;
 
 // The lanes whose particles are sand, when some liquids are not
@@ -479,6 +480,19 @@ static inline int GrainLanes( const b2fFluid* f, const unsigned char* liquid, co
 		mask |= (int)( f->grainLiquids >> liquid[j[k]] & 1u ) << k;
 	}
 	return mask;
+}
+
+// Each end's share of its pair's move, over the even share, in a fluid with sand that takes liquid in: twice the other's
+// density over the sum of both (b2fLiquidPair's weight), each particle's own with what it took in
+static inline void PairWeights( const b2fFluid* f, int first, const int* j, float density, b2fFloatW* mine, b2fFloatW* theirs )
+{
+	float other[B2F_LANES];
+	for ( int k = 0; k < B2F_LANES; ++k )
+	{
+		other[k] = b2fDensity( f, first + j[k] );
+	}
+	b2fFloatW a = SplatW( density ), b = LoadW( other ), s = DivW( SplatW( 2.0f ), AddW( a, b ) );
+	*mine = MulW( b, s ), *theirs = MulW( a, s );
 }
 
 // The moves of the pairs from p0 on, lanes past left masked: added to the other particles' sums, and their sum for the
@@ -515,6 +529,17 @@ B2_FORCE_INLINE void MoveLanes( const b2fFluid* f, const b2fPairMoveArea* a, b2f
 	else
 	{
 		pull = SplatW( a->one.pull ), sigma = SplatW( a->one.sigma ), beta = SplatW( a->one.beta );
+	}
+	if ( f->porousLiquids != 0 )
+	{
+		// Each end's cohesion goes by how wet it is, and the pair has the mean
+		float bonds[B2F_LANES];
+		for ( int k = 0; k < B2F_LANES; ++k )
+		{
+			bonds[k] = 0.5f * ( a->bond + b2fBond( f, a->c.first + j[k] ) );
+		}
+		pull = MulW( pull, LoadW( bonds ) );
+		PairWeights( f, a->c.first, j, a->density, &mineW, &theirsW );
 	}
 
 	int on = ListLanes( left ) & LessW( SplatW( 1e-6f ), l );
@@ -588,6 +613,8 @@ B2_FORCE_INLINE void ChunkMoves( const b2fFluid* f, const b2fPairChunk* chunk, b
 		}
 		b2fPairState si = a.state[i - first];
 		int li = a.liquid[i];
+		a.bond = f->porousLiquids != 0 ? b2fBond( f, i ) : 1.0f;
+		a.density = b2fDensity( f, i );
 		b2fFloatW size = sized ? SplatW( f->size[i] ) : ZeroW();
 		float total[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		for ( int p = 0; p < m; p += 8 )
@@ -761,7 +788,7 @@ B2_FORCE_INLINE void GradientLanes( const b2fFluid* f, const b2fPairLists* c, b2
 
 // The stress's moves of the pairs from p0 on, lanes past left masked, in part as MoveLanes gives them. Only pairs of
 // sand: a liquid beside it holds no shear, so the sand's edge there is free of it, as at the air.
-B2_FORCE_INLINE void ShearLanes( const b2fFluid* f, const b2fPairLists* c, b2fPairMove* sums, int p0, int left, b2Vec2 mine, int li,
+B2_FORCE_INLINE void ShearLanes( const b2fFluid* f, const b2fPairLists* c, b2fPairMove* sums, int p0, int left, b2Vec2 mine, int i, int li,
 								 bool mixed, bool sized, b2fFloatW size, float part[4] )
 {
 	const int* j = c->j + p0;
@@ -779,6 +806,10 @@ B2_FORCE_INLINE void ShearLanes( const b2fFluid* f, const b2fPairLists* c, b2fPa
 			a[k] = f->pairTerms[li][lj].weight, b[k] = f->pairTerms[lj][li].weight;
 		}
 		wi = LoadW( a ), wj = LoadW( b );
+		if ( f->porousLiquids != 0 )
+		{
+			PairWeights( f, c->first, j, b2fDensity( f, i ), &wi, &wj );
+		}
 	}
 	GatherVectors( f->shearNow + c->first, j, &xx, &xy );
 	xx = AddW( xx, SplatW( mine.x ) ), xy = AddW( xy, SplatW( mine.y ) );
@@ -828,7 +859,7 @@ B2_FORCE_INLINE void ChunkShear( const b2fFluid* f, const b2fPairChunk* chunk, b
 			}
 			else
 			{
-				ShearLanes( f, &c, moves, at + p, m - p, mine, li, mixed, sized, size, group );
+				ShearLanes( f, &c, moves, at + p, m - p, mine, i, li, mixed, sized, size, group );
 			}
 #if B2F_LANES == 4
 			float high[8];
@@ -839,7 +870,7 @@ B2_FORCE_INLINE void ChunkShear( const b2fFluid* f, const b2fPairChunk* chunk, b
 			}
 			else
 			{
-				ShearLanes( f, &c, moves, at + p, m - p, mine, li, mixed, sized, size, high );
+				ShearLanes( f, &c, moves, at + p, m - p, mine, i, li, mixed, sized, size, high );
 			}
 			for ( int k = 0; k < width; ++k )
 			{
@@ -883,7 +914,8 @@ void B2F_WIDE( b2fShearGradients )( const b2fFluid* f, const b2fPairChunk* c, b2
 
 void B2F_WIDE( b2fShearMoves )( const b2fFluid* f, const b2fPairChunk* c, b2fPairMove* sums )
 {
-	bool mixed = f->liquidCount > 1;
+	// Sand that takes liquid in has a weight for each grain
+	bool mixed = f->liquidCount > 1 || f->porousLiquids != 0;
 	if ( f->pairSettings.sized )
 	{
 		mixed ? ChunkShear( f, c, NULL, sums, true, true ) : ChunkShear( f, c, NULL, sums, false, true );

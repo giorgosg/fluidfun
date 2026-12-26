@@ -689,6 +689,10 @@ static void SleepMoves( const b2fFluid* f, int i, b2fPairState si, b2fPairMove* 
 			float l = sqrtf( d2 ), q = 1.0f - l * ih, rl = 1.0f / l;
 			float e = ( si.pressure + sj.pressure ) * q + ( ( si.nearPressure + sj.nearPressure ) * q ) * q;
 			float pull = t->pull;
+			if ( f->porousLiquids != 0 )
+			{
+				pull = pull * ( 0.5f * ( b2fBond( f, i ) + b2fBond( f, j ) ) );
+			}
 			// Grains push each other and what is beside them but never pull, as in MoveLanes
 			if ( e < 0.0f && ( f->grainLiquids >> li & 1u || f->grainLiquids >> f->liquid[j] & 1u ) )
 			{
@@ -700,7 +704,16 @@ static void SleepMoves( const b2fFluid* f, int i, b2fPairState si, b2fPairMove* 
 				pull = pull * h;
 			}
 			e -= ( pull * q ) * ( 1.0f - 2.0f * q );
-			weight *= t->weight;
+			if ( f->porousLiquids != 0 )
+			{
+				// Each by its own weight, with what it took in, as PairWeights
+				float mine = b2fDensity( f, i ), theirs = b2fDensity( f, j );
+				weight *= 2.0f * theirs / ( mine + theirs );
+			}
+			else
+			{
+				weight *= t->weight;
+			}
 			float d = e * rl * weight;
 			out->x -= d * dx;
 			out->y -= d * dy;
@@ -939,7 +952,8 @@ static void PairSettings( b2fFluid* f )
 	set->sized = f->adaptive;
 	float h = f->radius, dt = f->h, step = b2fStepScale( dt ), scale = set->sized ? 0.5f * step : 0.5f * step * h;
 	set->inv = 1.0f / h;
-	set->liquids = f->liquidCount > 1;
+	// Sand that takes liquid in has a weight for each grain, which only the loops for several liquids look up
+	set->liquids = f->liquidCount > 1 || f->porousLiquids != 0;
 	set->trim = Trims( f, &f->grid );
 	set->viscous = false;
 	for ( int a = 0; a < f->liquidCount; ++a )

@@ -148,6 +148,20 @@ typedef struct b2LiquidDef
 	/// With a friction angle, friction is Coulomb's coefficient against shapes: the
 	/// sand slides along a shape once pushed sideways harder than friction times what presses it on.
 	float frictionAngle;
+	/// How much liquid a particle of sand can take in, as a share of its own area, from 0 to 1. Real sand is about 0.4. Zero,
+	/// the default, takes none in. b2Liquid_SetSoaking says which liquids soak into it. Only for liquids with a frictionAngle.
+	///
+	/// With porosity, cohesion is that of sand which is as damp as it can hold, 0.4 of the way to full: dry sand has none, and
+	/// it goes again as the sand fills up. So dry sand firms up when wetted, and damp sand slumps when soaked.
+	float porosity;
+	/// The angle of internal friction of sand with porosity when it is soaked, in radians. From damp to soaked the sand goes
+	/// from frictionAngle to this. Lower, soaked sand slumps flatter, and at zero it runs like a liquid. b2MakeSandDef
+	/// has 15 degrees.
+	float soakedFrictionAngle;
+	/// How full new particles of sand with porosity are, from 0, dry, to 1, soaked. Damp sand, which holds best, is 0.4. The
+	/// default is 0. They weigh as if the first liquid that soaks into the sand had wetted them, so call b2Liquid_SetSoaking
+	/// before spawning wet sand.
+	float wetness;
 	/// Scale on the world's gravity for this liquid. Zero makes it weightless.
 	float gravityScale;
 	/// Springs between neighbouring particles, which make the liquid elastic, after Clavet et al. 2005. Stiffness per
@@ -213,7 +227,7 @@ typedef struct b2FluidDef
 	int capacity;
 	/// The most particles the fluid will grow to hold. Each particle of room takes 288 bytes with uniform sizes, 314
 	/// once some liquid has adaptive sizes, as the default liquid does, and 322 once one also has adaptiveSpeed;
-	/// springs add 28 to 44, sand 16, and a build for large worlds 32 more. Springs themselves take 12 bytes each, and 24 more
+	/// springs add 28 to 44, sand 32, and a build for large worlds 32 more. Springs themselves take 12 bytes each, and 24 more
 	/// for the scratch steps work them out in, which is kept, so about 220 bytes for each particle of jelly, which has
 	/// about 6. So the default of 1,000,000 is up to 0.33 GB, or 0.37 GB with springs and about 0.6 GB full of jelly.
 	/// While it doubles it briefly holds the old arrays as well. A capacity above this is kept as the most. The fluid
@@ -391,6 +405,19 @@ B2_API void b2Liquid_SetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB,
 /// A liquid with itself gives its own b2LiquidDef::cohesion. A new liquid starts at zero with every other.
 B2_API float b2Liquid_GetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB );
 
+/// Lets a liquid soak into sand with b2LiquidDef::porosity, at a speed: how fast it sinks through the sand, in length units
+/// per second. It spreads sideways and up at about the same rate over a particle's width. It starts at zero, which keeps the
+/// liquid out. 1 m/s suits water: real sand is far slower, too slow to see.
+///
+/// A particle of the liquid beside sand with room gives itself up to it, and is removed once it is all gone. A grain keeps
+/// what it can hold, 0.4 of its room, and passes on the rest, mostly down, at the fastest of the speeds of the liquids that
+/// soak into its sand. It gets heavier by what it took in. The liquid does not come out again. A grain has one wetness, whatever
+/// it took in. The two have to collide (b2LiquidDef::categoryBits), and sand does not soak into sand.
+B2_API void b2Liquid_SetSoaking( b2LiquidId sandId, b2LiquidId liquidId, float speed );
+
+/// How fast a liquid soaks into sand, as b2Liquid_SetSoaking last set it
+B2_API float b2Liquid_GetSoaking( b2LiquidId sandId, b2LiquidId liquidId );
+
 /**@}*/
 
 /**
@@ -506,6 +533,9 @@ typedef struct b2ParticleSpawnDef
 	/// The shear stress each particle holds, as b2FluidParticles::shearStresses, or null for none. Without it settled
 	/// sand slips a little until it holds itself again. Liquids that are not sand leave it out.
 	const b2Vec2* shearStresses;
+	/// How wet each particle is, as b2FluidParticles::wetness, or null for b2LiquidDef::wetness in sand with porosity and
+	/// zero in other liquids
+	const float* wetness;
 	/// How many springs, zero or more. Springs need ids.
 	int springCount;
 	/// The springs, or null with a springCount of zero. The whole of b2FluidSprings::springs will do for a part of the
@@ -816,6 +846,10 @@ typedef struct b2FluidParticles
 	/// what the push along x is over that along y, and y the shear between them, in the units of b2LiquidTuning::stiffness
 	/// times density. It is zero for other liquids. Null while no liquid of the fluid has been sand.
 	const b2Vec2* shearStresses;
+	/// How wet each particle is, from 0 to 1. For sand with b2LiquidDef::porosity it is how full its room is. For liquid
+	/// that soaks into sand it is how much of the particle has gone, which its size does not show. Null while no liquid of the
+	/// fluid has been sand.
+	const float* wetness;
 	/// Kernel density of liquid at rest, which densities are compared with
 	float restDensity;
 } b2FluidParticles;

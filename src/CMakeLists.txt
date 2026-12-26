@@ -97,6 +97,7 @@ set(FLUIDFUN_SOURCE_FILES
 	fluid_push.c
 	fluid_sleep.c
 	fluid_shear.c
+	fluid_soak.c
 	fluid_solver.c
 	fluid_spawn.c
 	fluid_state.c

@@ -49,7 +49,7 @@ typedef struct b2World b2World;
 // Recording format version. Any mismatch refuses to load. The minor tracks op stream layout
 // changes that keep the 32 byte header shape.
 #define B2_REC_VERSION_MAJOR 4
-#define B2_REC_VERSION_MINOR 2
+#define B2_REC_VERSION_MINOR 3
 
 // fluidfun: the fork's own format, in a field Box2D reserves, so that the fork never takes a version number upstream
 // Box2D may give a format of its own. 'FF' and the fork's format number, which counts changes to the fluid's records
@@ -164,6 +164,8 @@ typedef struct b2RecParticles
 	const bool* springsFormed;
 	// Null for liquids that are not sand and for sand given none
 	const b2Vec2* shearStresses;
+	// Null when the call gave none, and while no liquid of the fluid has been sand
+	const float* wetness;
 } b2RecParticles;
 typedef b2RecParticles b2RecCType_PARTICLES;
 // The springs given with them, or a block of them, by the new particles' ids

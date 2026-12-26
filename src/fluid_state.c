@@ -110,7 +110,7 @@ static void FindLiquids( b2fFluid* f, int liveLiquids, int onlyLiquid )
 		const b2fContact* contacts = f->contacts + B2F_CONTACTS_PER_PARTICLE * i;
 		int count = f->contactCount[i];
 		float ratio = f->size[i] / fineSize;
-		float m = f->liquids[f->liquid[i]].mass * ratio * ratio;
+		float m = f->liquids[f->liquid[i]].mass * ratio * ratio * ( b2fDensity( f, i ) / f->liquids[f->liquid[i]].def.density );
 		for ( int c = 0; c < count; ++c )
 		{
 			// Once per body, as the solver counts it
@@ -640,10 +640,10 @@ b2FluidAmount b2Fluid_Measure( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRe
 			continue;
 		}
 
-		double a = b2fRestArea( f->size[i] );
+		double a = b2fAreaLeft( f, i );
 		count += 1;
 		area += a;
-		mass += a * f->liquids[f->liquid[i]].def.density;
+		mass += a * b2fDensity( f, i );
 	}
 	return ( b2FluidAmount ){ count, (float)area, (float)mass };
 }

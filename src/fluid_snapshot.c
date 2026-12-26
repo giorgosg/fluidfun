@@ -32,7 +32,7 @@
 #include "recording.h"
 
 #define B2F_SNAP_MAGIC 0x444C4646u // 'FFLD'
-#define B2F_SNAP_VERSION 13u
+#define B2F_SNAP_VERSION 14u
 
 // The structs written whole. A change to any of them changes this, and an image of another layout is refused.
 static uint32_t FluidLayoutHash( void )
@@ -105,6 +105,7 @@ void b2fSerializeFluid( const b2World* world, b2RecBuffer* buf )
 	WI( buf, f->liquidCount );
 	W( buf, f->liquids, sizeof( f->liquids ) );
 	W( buf, f->cohesionBetween, sizeof( f->cohesionBetween ) );
+	W( buf, f->soakSpeed, sizeof( f->soakSpeed ) );
 	WI( buf, f->emitterCount );
 	W( buf, f->emitters, sizeof( f->emitters ) );
 
@@ -131,6 +132,8 @@ void b2fSerializeFluid( const b2World* world, b2RecBuffer* buf )
 	if ( f->shear != NULL )
 	{
 		W( buf, f->shear, n * sizeof( b2Vec2 ) );
+		W( buf, f->wetness, n * sizeof( float ) );
+		W( buf, f->soaked, n * sizeof( float ) );
 	}
 	if ( f->springFormed != NULL )
 	{
@@ -269,6 +272,7 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 	f->liquidCount = RCount( r, B2F_MAX_LIQUIDS, 0 );
 	R( r, f->liquids, sizeof( f->liquids ) );
 	R( r, f->cohesionBetween, sizeof( f->cohesionBetween ) );
+	R( r, f->soakSpeed, sizeof( f->soakSpeed ) );
 	f->emitterCount = RCount( r, B2F_MAX_EMITTERS, 0 );
 	R( r, f->emitters, sizeof( f->emitters ) );
 	uint8_t made[4];
@@ -328,6 +332,8 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 	if ( made[3] )
 	{
 		R( r, f->shear, n * sizeof( b2Vec2 ) );
+		R( r, f->wetness, n * sizeof( float ) );
+		R( r, f->soaked, n * sizeof( float ) );
 	}
 	if ( made[2] )
 	{
@@ -462,6 +468,8 @@ uint64_t b2fHashFluid( const b2World* world, uint64_t hash, bool deep )
 	if ( f->shear != NULL )
 	{
 		hash = MixBits( hash, f->shear, (size_t)f->count * sizeof( b2Vec2 ) );
+		hash = MixBits( hash, f->wetness, (size_t)f->count * sizeof( float ) );
+		hash = MixBits( hash, f->soaked, (size_t)f->count * sizeof( float ) );
 	}
 	if ( f->springFormed != NULL )
 	{
