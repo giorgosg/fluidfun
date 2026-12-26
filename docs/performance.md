@@ -35,6 +35,37 @@ Still liquid falls asleep and costs almost nothing. Once the pool of 10,000 abov
 0.19 ms on one worker and 0.14 ms on six. Anything that keeps the liquid moving, such as a running emitter or
 a body pushing through it, keeps the liquid near it awake.
 
+### Calls that wake the whole world {#waking-the-world}
+
+Some calls wake **every particle of every liquid in the world**, however far away. If you keep most of a large world
+asleep so that a step stays cheap, plan around them: after one such call, the steps cost what they would with all of
+it moving. The more liquid you had asleep, the longer those steps take, and it needs at least half a second, often
+much longer, to fall asleep again.
+
+| Call | Wakes everything |
+|---|---|
+| `b2CreateLiquid`, `b2DestroyLiquid` | always, also for a liquid with no particles |
+| `b2Liquid_SetDef` | always, also with the same settings |
+| `b2Liquid_SetCohesionBetween`, `b2Liquid_SetSoaking` | when the value changes |
+| `b2Shape_SetLiquidAdhesion` | when the value changes |
+| `b2Fluid_SetAdaptiveDepth`, `b2Fluid_SetAdaptiveFullBox` | when the value changes |
+| `b2World_SetGravity` | when the value changes |
+| `b2Fluid_EnableSleep`, `b2World_EnableSleeping` | when sleep is turned off |
+
+For example, 60 pools with 43,000 particles in all, everything asleep, take 1.4 ms a step on four workers. After one
+`b2CreateLiquid` a step takes 20 ms, and the last of the liquid falls asleep only 30 seconds later. Spawning a drop
+into one of the pools instead wakes about 1,100 particles, and a step takes 4.4 ms.
+
+So in a large world:
+
+- **Create every liquid at the start**, with its settings, cohesion and soaking, also those you need only later. A
+  liquid without particles costs next to nothing. A fluid holds up to 16.
+- **Bring a liquid in by spawning it.** Spawning wakes only the liquid near the new particles.
+- **Take a liquid out with `b2Fluid_Remove`**, and keep the empty liquid for the next time. It wakes the liquid in a
+  box around all that one call removed, so remove liquid that lies in several places with a call for each.
+- **Do not change settings every step**, as to fade a density. While the waxes of the *Lava Lamp* sample swap, no
+  liquid in its world can sleep.
+
 ## Bodies in the liquid
 
 Particles near a body stay fine, so bodies add particles. With 20 crates dropped into the pool of 10,000, the
