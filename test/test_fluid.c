@@ -1297,10 +1297,10 @@ static int SensorOfTwo( b2WorldId worldId, b2FluidId fluidId, b2LiquidId liquids
 
 // Liquids that pass through each other are given sizes by themselves, wherever the others are: two pools so far apart that
 // their depths are measured apart, so that each part holds nothing of the other liquid, both awake and with the second
-// asleep while the first is stirred. Each once divided by zero.
+// asleep while the first is stirred; and one pool, with nothing yet of the second liquid. Each once divided by zero.
 static int FluidFilterApart( void )
 {
-	for ( int scene = 0; scene < 2; ++scene )
+	for ( int scene = 0; scene < 3; ++scene )
 	{
 		float gap = scene == 0 ? 200.0f : 20.0f;
 		b2WorldDef worldDef = b2DefaultWorldDef();
@@ -1327,11 +1327,14 @@ static int FluidFilterApart( void )
 			liquid.categoryBits = l == 0 ? 0x2 : 0x4;
 			liquid.maskBits = ~(uint64_t)( l == 0 ? 0x4 : 0x2 );
 			liquids[l] = b2CreateLiquid( fluidId, &liquid );
-			b2Liquid_SpawnBox( liquids[l], ( b2Pos ){ x - 0.65f, 0.05f }, ( b2Pos ){ x + 0.65f, 0.6f }, b2Vec2_zero );
+			if ( scene < 2 || l == 0 )
+			{
+				b2Liquid_SpawnBox( liquids[l], ( b2Pos ){ x - 0.65f, 0.05f }, ( b2Pos ){ x + 0.65f, 0.6f }, b2Vec2_zero );
+			}
 		}
 
 		int awake[2] = { 0, 0 }, total[2] = { 0, 0 };
-		for ( int i = 0; i < ( scene == 0 ? 60 : 1500 ); ++i )
+		for ( int i = 0; i < ( scene == 1 ? 1500 : 60 ); ++i )
 		{
 			b2Vec2 push = { i / 30 % 2 == 0 ? 0.1f : -0.1f, 0.0f };
 			b2Fluid_Accelerate( fluidId, liquids[0], b2MakeBoxRegion( ( b2Pos ){ -1.0f, 0.0f }, ( b2Pos ){ 1.0f, 2.0f } ), push );
@@ -1350,9 +1353,9 @@ static int FluidFilterApart( void )
 				break;
 			}
 		}
-		ENSURE( total[0] > 50 && total[1] > 50 );
+		ENSURE( total[0] > 50 && ( scene < 2 ? total[1] > 50 : total[1] == 0 ) );
 		ENSURE( awake[0] > 0 );
-		ENSURE( scene == 0 || awake[1] == 0 );
+		ENSURE( scene != 1 || awake[1] == 0 );
 		b2DestroyWorld( worldId );
 	}
 	return 0;
