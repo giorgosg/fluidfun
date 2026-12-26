@@ -1048,6 +1048,9 @@ struct b2fFluid
 	// Scratch for laying out axes: which bins along x and along y hold particles
 	b2BitSet axisBits[2];
 
+	// What b2Fluid_BuildSurface made last and its scratch, NULL until it is called (fluid_surface.c)
+	struct b2fSurface* surface;
+
 	b2FluidProfile profile;
 	// This step's substeps, which ran inside the solver's, for the world's profile
 	float subStepTime;
@@ -1455,6 +1458,42 @@ void b2fRemoveSoaked( b2fFluid* f );
 void b2fSetWetness( b2fFluid* f, int i, float wetness );
 // A particle's area at rest, but for what sand has taken in of it
 double b2fAreaLeft( const b2fFluid* f, int i );
+
+// fluid_surface.c
+void b2fFreeSurface( b2fFluid* f );
+// The surface is worked out over a grid of corners fixed in the world, in blocks this many corners a side: a strip of
+// blocks along x at a time, holding only the blocks with liquid.
+#define B2F_SURFACE_SHIFT 4
+#define B2F_SURFACE_BLOCK ( 1 << B2F_SURFACE_SHIFT )
+// A particle's blob reaches this many times its size, and is this high at its middle, so that blobs of liquid at rest,
+// a particle for each square of its size, add up to 1: scale (1 - r^2 / R^2)^2 has the integral scale pi R^2 / 3
+#define B2F_BLOB_REACH 1.5f
+#define B2F_BLOB_SCALE ( 3.0f / ( B2_PI * B2F_BLOB_REACH * B2F_BLOB_REACH ) )
+
+// A particle as a blob on the corners: the first corner within its reach and how many there are each way, that corner's
+// offset from the particle, in cells, and one over its reach squared, in cells
+typedef struct b2fBlob
+{
+	int column, row, columns, rows;
+	float x, y, inverse;
+	int liquid;
+} b2fBlob;
+
+// The strip being worked out: B2F_SURFACE_BLOCK rows of cells, so one more of corners, the last shared with the next
+// strip. Each liquid in it has a plane of corners, rows of stride. columnOf gives each block along x its place in the rows.
+typedef struct b2fSurfaceStrip
+{
+	int firstRow, firstBlock, stride;
+	size_t planeSize;
+	const int* columnOf;
+	const int* planeOf;
+	float* planes;
+} b2fSurfaceStrip;
+
+// fluid_surface_wide.inl
+void b2fAddBlobsW4( const b2fBlob* blobs, const int* list, int count, const b2fSurfaceStrip* strip );
+void b2fAddBlobsW8( const b2fBlob* blobs, const int* list, int count, const b2fSurfaceStrip* strip );
+
 void b2fAddEarlierSums( const b2fFluid* f, int c, float* own, const float* all, int floats );
 
 void b2fPairMovesW4( const b2fFluid* f, const b2fPairChunk* chunk, b2fPairMove* sums );

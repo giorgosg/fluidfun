@@ -681,6 +681,7 @@ void b2FreeFluid( b2fFluid* f )
 		b2fFreeAxis( f->partAxes + i );
 		b2DestroyBitSet( f->axisBits + i );
 	}
+	b2fFreeSurface( f );
 	b2fFreeState( f );
 	b2Free( f, sizeof( b2fFluid ) );
 }

@@ -917,6 +917,89 @@ B2_API b2FluidSprings b2Fluid_GetSprings( b2FluidId fluidId );
 /**@}*/
 
 /**
+ * @defgroup fluid_surface Surface
+ * The liquids as filled shapes, ready to draw with plain triangles or lines.
+ * @{
+ */
+
+/// What b2Fluid_BuildSurface draws, and how finely. Set only what you need on b2DefaultFluidSurfaceDef.
+typedef struct b2FluidSurfaceDef
+{
+	/// The point of the world that everything given back is relative to, so that it fits floats in a large world: the
+	/// middle of the screen, or zero, the default, for world positions. Moving it does not change the surface's shape.
+	b2Pos origin;
+	/// The part of the world to draw, relative to origin. The surface is right inside it, and liquid out of reach of it is
+	/// left out, which saves its time. Everything by default.
+	b2AABB view;
+	/// The liquids to draw, liquidCount of them, or every liquid if liquidCount is zero, the default. Those drawn together
+	/// share their edges where they meet, with no gap and no overlap. Leave out sand, which looks better drawn as
+	/// grains, and liquids that are drawn over each other, which take a call each.
+	const b2LiquidId* liquids;
+	int liquidCount;
+	/// How long the sides of the grid's cells are that the surface is cut along. Smaller is smoother and takes longer, by the
+	/// square of it. Zero, the default, is half of b2FluidDef::particleSpacing. Never less than a sixteenth of that.
+	float cellSize;
+	/// How much liquid counts as inside, with 1 in the middle of liquid at rest. At 0.35, the default, a particle on its own is
+	/// about as large as its size, and a pool ends about a quarter of a particle past its outermost particles. Lower makes it
+	/// fatter and joins drops sooner.
+	float threshold;
+	/// Whether to give triangles, and whether to give outlines. Both by default.
+	bool triangles;
+	bool outlines;
+	/// Used internally to detect a valid definition. DO NOT SET.
+	int internalValue;
+} b2FluidSurfaceDef;
+
+/// Every liquid together, all of it, as triangles and outlines in world positions
+B2_API b2FluidSurfaceDef b2DefaultFluidSurfaceDef( void );
+
+/// One liquid's part of a surface
+typedef struct b2FluidSurfacePart
+{
+	b2LiquidId liquidId;
+	/// Its triangles: vertexCount vertices from firstVertex on, three a triangle
+	int firstVertex, vertexCount;
+	/// Its outlines: loopCount loops from firstLoop on
+	int firstLoop, loopCount;
+} b2FluidSurfacePart;
+
+/// A closed outline, pointCount points from firstPoint on, with a side from the last to the first. The liquid is on its left: it
+/// goes counter-clockwise around liquid and clockwise around a hole in it.
+typedef struct b2FluidSurfaceLoop
+{
+	int firstPoint, pointCount;
+} b2FluidSurfaceLoop;
+
+/// The liquids' surface, from b2Fluid_BuildSurface. The arrays belong to the fluid. They are good until the next call of
+/// b2Fluid_BuildSurface for it, and until it is destroyed; a step does not change them.
+typedef struct b2FluidSurface
+{
+	/// Each liquid that has any of it, by b2Liquid_GetIndex
+	const b2FluidSurfacePart* parts;
+	int partCount;
+	/// The corners of the triangles, three each, counter-clockwise, relative to b2FluidSurfaceDef::origin
+	const b2Vec2* vertices;
+	int vertexCount;
+	/// The outlines, and their points, relative to the same origin. Null if there are none.
+	const b2FluidSurfaceLoop* loops;
+	int loopCount;
+	const b2Vec2* points;
+	int pointCount;
+	/// The length of a cell's side it was cut with
+	float cellSize;
+} b2FluidSurface;
+
+/// Works out the surface of liquids as they are now: triangles to fill them with, and outlines, to draw a line along or
+/// to make a solid's sides from. Liquid that sand has partly taken in is drawn as large as what is left of it.
+///
+/// The time goes by the area of liquid in the view over the area of a cell: about 0.05 ms for every 1000 particles at the finest
+/// size on a desktop computer, and 0.1 ms in a browser on it. It runs on the thread that calls it. Call it between steps, once
+/// for each picture; while all the liquid sleeps the last one still holds.
+B2_API b2FluidSurface b2Fluid_BuildSurface( b2FluidId fluidId, const b2FluidSurfaceDef* def );
+
+/**@}*/
+
+/**
  * @defgroup fluid_body Bodies and Events
  * What the liquid does to bodies and sensor shapes, and what began and ended.
  * @{

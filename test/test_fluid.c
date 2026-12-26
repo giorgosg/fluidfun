@@ -2746,6 +2746,18 @@ static int FluidInvalidDefs( void )
 	ENSURE( b2Emitter_GetDef( emitterId ).area == FLT_MAX );
 	b2FluidRegion place = b2MakeBoxRegion( ( b2Pos ){ -1.0f, -1.0f }, ( b2Pos ){ 1.0f, 1.0f } );
 	FLUID_REJECTS( b2Fluid_Remove( fluidId, waterId, place, NAN ) );
+	for ( int k = 0; k < 3; ++k )
+	{
+		b2FluidSurfaceDef badSurface = b2DefaultFluidSurfaceDef();
+		badSurface.cellSize = bad[k];
+		FLUID_REJECTS( b2Fluid_BuildSurface( fluidId, &badSurface ) );
+		badSurface = b2DefaultFluidSurfaceDef();
+		badSurface.threshold = bad[k];
+		FLUID_REJECTS( b2Fluid_BuildSurface( fluidId, &badSurface ) );
+		badSurface = b2DefaultFluidSurfaceDef();
+		badSurface.view.upperBound.x = k < 2 ? bad[k] : -INFINITY;
+		FLUID_REJECTS( b2Fluid_BuildSurface( fluidId, &badSurface ) );
+	}
 
 	// A def that skipped its default function fails the cookie assert, where asserts are built in
 #if !defined( NDEBUG ) || defined( B2_ENABLE_ASSERT )
@@ -3346,6 +3358,413 @@ static int FluidSand( void )
 	return 0;
 }
 
+// The area inside a part's outlines, or, with triangles, that of its triangles
+static double SurfaceArea( const b2FluidSurface* s, const b2FluidSurfacePart* part, bool triangles )
+{
+	double area = 0.0;
+	if ( triangles )
+	{
+		for ( int i = part->firstVertex; i < part->firstVertex + part->vertexCount; i += 3 )
+		{
+			area += 0.5 * (double)b2Cross( b2Sub( s->vertices[i + 1], s->vertices[i] ), b2Sub( s->vertices[i + 2], s->vertices[i] ) );
+		}
+		return area;
+	}
+	for ( int k = part->firstLoop; k < part->firstLoop + part->loopCount; ++k )
+	{
+		const b2Vec2* points = s->points + s->loops[k].firstPoint;
+		for ( int i = 1; i + 1 < s->loops[k].pointCount; ++i )
+		{
+			area += 0.5 * (double)b2Cross( b2Sub( points[i], points[0] ), b2Sub( points[i + 1], points[0] ) );
+		}
+	}
+	return area;
+}
+
+// How many times a part's outlines go around a point, counter-clockwise
+static int SurfaceWinding( const b2FluidSurface* s, const b2FluidSurfacePart* part, b2Vec2 p )
+{
+	int winding = 0;
+	for ( int k = part->firstLoop; k < part->firstLoop + part->loopCount; ++k )
+	{
+		const b2Vec2* points = s->points + s->loops[k].firstPoint;
+		int count = s->loops[k].pointCount;
+		for ( int i = 0; i < count; ++i )
+		{
+			b2Vec2 a = points[i], b = points[i + 1 < count ? i + 1 : 0];
+			if ( ( a.y <= p.y ) != ( b.y <= p.y ) )
+			{
+				float side = b2Cross( b2Sub( b, a ), b2Sub( p, a ) );
+				winding += b.y > a.y ? ( side > 0.0f ? 1 : 0 ) : ( side < 0.0f ? -1 : 0 );
+			}
+		}
+	}
+	return winding;
+}
+
+static int SurfaceIsSound( const b2FluidSurface* s )
+{
+	int vertices = 0, loops = 0, points = 0;
+	for ( int k = 0; k < s->partCount; ++k )
+	{
+		const b2FluidSurfacePart* part = s->parts + k;
+		ENSURE( b2Liquid_IsValid( part->liquidId ) );
+		int odd = part->vertexCount % 3;
+		ENSURE( part->firstVertex == vertices && odd == 0 && part->firstLoop == loops );
+		vertices += part->vertexCount;
+		loops += part->loopCount;
+		for ( int i = part->firstVertex; i < part->firstVertex + part->vertexCount; i += 3 )
+		{
+			ENSURE( b2Cross( b2Sub( s->vertices[i + 1], s->vertices[i] ), b2Sub( s->vertices[i + 2], s->vertices[i] ) ) > -1e-6f );
+		}
+		if ( part->vertexCount > 0 && part->loopCount > 0 )
+		{
+			double area = SurfaceArea( s, part, true );
+			ENSURE( area > 0.0 && fabs( SurfaceArea( s, part, false ) - area ) < 1e-3 * area + 1e-6 );
+		}
+	}
+	for ( int k = 0; k < s->loopCount; ++k )
+	{
+		ENSURE( s->loops[k].firstPoint == points && s->loops[k].pointCount >= 3 );
+		points += s->loops[k].pointCount;
+	}
+	ENSURE( vertices == s->vertexCount && loops == s->loopCount && points == s->pointCount );
+	return 0;
+}
+
+// The surface against the sum it is cut from, worked out here for every corner of the grid: three liquids in scattered
+// particles of many sizes, over several blocks of corners. Each corner is inside the outlines of the liquid with the most
+// there, once, and of no other, and the triangles cover what the outlines hold.
+static int FluidSurfaceCorners( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidDef def = b2DefaultFluidDef();
+	def.particleSpacing = 0.1f;
+	b2FluidId fluidId = b2CreateFluid( worldId, &def );
+
+	enum
+	{
+		liquidCount = 3,
+		each = 120
+	};
+	b2LiquidId liquids[liquidCount];
+	b2Pos positions[liquidCount][each];
+	float sizes[liquidCount][each];
+	uint32_t random = 12345;
+	for ( int l = 0; l < liquidCount; ++l )
+	{
+		b2LiquidDef liquid = b2DefaultLiquidDef();
+		liquids[l] = b2CreateLiquid( fluidId, &liquid );
+		for ( int i = 0; i < each; ++i )
+		{
+			float r[3];
+			for ( int k = 0; k < 3; ++k )
+			{
+				random = random * 1664525u + 1013904223u;
+				r[k] = (float)( random >> 8 ) / 16777216.0f;
+			}
+			positions[l][i] = (b2Pos){ -1.7f + 3.0f * r[0], -1.4f + 3.0f * r[1] };
+			sizes[l][i] = 0.06f + 0.3f * r[2] * r[2] * r[2];
+		}
+		b2ParticleSpawnDef spawn = b2DefaultParticleSpawnDef();
+		spawn.count = each;
+		spawn.positions = positions[l];
+		spawn.sizes = sizes[l];
+		ENSURE( b2Liquid_SpawnParticles( liquids[l], &spawn ) == each );
+	}
+
+	b2FluidSurfaceDef surfaceDef = b2DefaultFluidSurfaceDef();
+	b2FluidSurface s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	ENSURE( s.partCount == liquidCount && s.cellSize == 0.05f );
+	ENSURE( SurfaceIsSound( &s ) == 0 );
+
+	int inside = 0, meeting = 0;
+	for ( int cy = -40; cy <= 44; ++cy )
+	{
+		for ( int cx = -46; cx <= 38; ++cx )
+		{
+			b2Vec2 corner = { (float)cx * s.cellSize, (float)cy * s.cellSize };
+			float sums[liquidCount] = { 0 }, total = 0.0f;
+			for ( int l = 0; l < liquidCount; ++l )
+			{
+				for ( int i = 0; i < each; ++i )
+				{
+					float dx = corner.x - (float)positions[l][i].x, dy = corner.y - (float)positions[l][i].y, reach = 1.5f * sizes[l][i];
+					float w = 1.0f - ( dx * dx + dy * dy ) / ( reach * reach );
+					sums[l] += w > 0.0f ? 3.0f / ( B2_PI * 2.25f ) * w * w : 0.0f;
+				}
+				total += sums[l];
+			}
+			int most = 0;
+			for ( int l = 1; l < liquidCount; ++l )
+			{
+				most = sums[l] > sums[most] ? l : most;
+			}
+			bool close = fabsf( total - surfaceDef.threshold ) < 1e-3f;
+			for ( int l = 0; l < liquidCount; ++l )
+			{
+				close = close || ( l != most && sums[most] - sums[l] < 1e-3f );
+			}
+			if ( close )
+			{
+				continue;
+			}
+			bool in = total > surfaceDef.threshold;
+			inside += in ? 1 : 0;
+			meeting += in && sums[most] < 0.9f * total ? 1 : 0;
+			for ( int l = 0; l < liquidCount; ++l )
+			{
+				ENSURE( SurfaceWinding( &s, s.parts + l, corner ) == ( in && l == most ? 1 : 0 ) );
+			}
+		}
+	}
+	ENSURE( inside > 1000 && meeting > 300 );
+
+	// Together they cover what one liquid of all the particles would, but for where three kinds meet in a cell
+	double area = 0.0;
+	for ( int l = 0; l < liquidCount; ++l )
+	{
+		area += SurfaceArea( &s, s.parts + l, true );
+	}
+	float cells = (float)inside * s.cellSize * s.cellSize;
+	ENSURE( fabs( area - (double)cells ) < 0.05 * area );
+
+	// The narrower SIMD gives the very same surface
+	int vertexCount = s.vertexCount, pointCount = s.pointCount;
+	b2Vec2* vertices = malloc( (size_t)vertexCount * sizeof( b2Vec2 ) );
+	b2Vec2* points = malloc( (size_t)pointCount * sizeof( b2Vec2 ) );
+	memcpy( vertices, s.vertices, (size_t)vertexCount * sizeof( b2Vec2 ) );
+	memcpy( points, s.points, (size_t)pointCount * sizeof( b2Vec2 ) );
+	b2World_EnableSSE2Fallback( worldId, true );
+	s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	ENSURE( s.vertexCount == vertexCount && s.pointCount == pointCount );
+	ENSURE( memcmp( vertices, s.vertices, (size_t)vertexCount * sizeof( b2Vec2 ) ) == 0 );
+	ENSURE( memcmp( points, s.points, (size_t)pointCount * sizeof( b2Vec2 ) ) == 0 );
+
+	// Only a view of it: what is inside the view is the same, and what is far from it is left out
+	surfaceDef.view = (b2AABB){ { -0.5f, -0.5f }, { 0.5f, 0.5f } };
+	b2FluidSurface part = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	ENSURE( SurfaceIsSound( &part ) == 0 );
+	ENSURE( part.vertexCount < vertexCount / 2 );
+	int found = 0;
+	for ( int i = 0, k = 0; i < vertexCount; i += 3 )
+	{
+		b2Vec2 v = vertices[i];
+		bool viewed = true;
+		for ( int j = 0; j < 3; ++j )
+		{
+			viewed = viewed && fabsf( vertices[i + j].x ) < 0.5f && fabsf( vertices[i + j].y ) < 0.5f;
+		}
+		if ( viewed == false || i >= vertexCount )
+		{
+			continue;
+		}
+		// In the same order, but for rectangles that end elsewhere: find it from the start again if need be
+		bool match = false;
+		for ( int tried = 0; tried < part.vertexCount && match == false; tried += 3, k = k + 3 < part.vertexCount ? k + 3 : 0 )
+		{
+			match = memcmp( part.vertices + k, vertices + i, 3 * sizeof( b2Vec2 ) ) == 0;
+		}
+		found += match ? 1 : 0;
+		ENSURE( match || fabsf( vertices[i + 1].x - v.x ) + fabsf( vertices[i + 2].x - v.x ) > 1.5f * s.cellSize );
+	}
+	ENSURE( found > 100 );
+
+	free( vertices );
+	free( points );
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
+// The surface of liquid as a game has it: a drop, a ring with its hole, a pool that moves, liquid with sand in it, and
+// drops far apart
+static int FluidSurface( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	worldDef.gravity = b2Vec2_zero;
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidDef def = b2DefaultFluidDef();
+	b2FluidId fluidId = b2CreateFluid( worldId, &def );
+	const float spacing = def.particleSpacing;
+
+	// No liquid, no surface
+	b2FluidSurfaceDef surfaceDef = b2DefaultFluidSurfaceDef();
+	b2FluidSurface s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	ENSURE( s.partCount == 0 && s.vertexCount == 0 && s.loopCount == 0 && s.cellSize == 0.5f * spacing );
+
+	// A particle on its own is about as large as its size
+	b2LiquidDef liquid = b2DefaultLiquidDef();
+	b2LiquidId waterId = b2CreateLiquid( fluidId, &liquid ), oilId = b2CreateLiquid( fluidId, &liquid );
+	b2ParticleSpawnDef spawn = b2DefaultParticleSpawnDef();
+	b2Pos one = { 0.31f, -0.17f };
+	spawn.count = 1;
+	spawn.positions = &one;
+	b2Liquid_SpawnParticles( waterId, &spawn );
+	surfaceDef.cellSize = 0.1f * spacing;
+	s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	ENSURE( SurfaceIsSound( &s ) == 0 && s.partCount == 1 && s.loopCount == 1 );
+	for ( int i = 0; i < s.pointCount; ++i )
+	{
+		ENSURE_SMALL( b2Distance( s.points[i], (b2Vec2){ 0.31f, -0.17f } ) - 0.5f * spacing, 0.1f * spacing );
+	}
+	b2FluidRegion all = b2MakeBoxRegion( (b2Pos){ -1.0f, -1.0f }, (b2Pos){ 1.0f, 1.0f } );
+	b2Fluid_Remove( fluidId, b2_nullLiquidId, all, FLT_MAX );
+
+	// One that reaches a single corner is a diamond around it, on each side of where the grid's blocks meet too
+	surfaceDef.cellSize = 0.2f;
+	for ( int i = 0; i < 4; ++i )
+	{
+		one = (b2Pos){ i % 2 == 0 ? 0.0f : -0.2f, i / 2 == 0 ? 0.0f : -0.2f };
+		b2Liquid_SpawnParticles( waterId, &spawn );
+		s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+		ENSURE( SurfaceIsSound( &s ) == 0 && s.loopCount == 1 && s.pointCount == 4 );
+		ENSURE( SurfaceWinding( &s, s.parts, b2ToVec2( one ) ) == 1 );
+		b2Fluid_Remove( fluidId, b2_nullLiquidId, all, FLT_MAX );
+	}
+	surfaceDef.cellSize = 0.0f;
+
+	// A ring goes counter-clockwise outside and clockwise around its hole, and has the area of its particles
+	enum
+	{
+		most = 2000
+	};
+	b2Pos* positions = malloc( most * sizeof( b2Pos ) );
+	int count = 0;
+	for ( float y = -1.0f; y < 1.0f; y += spacing )
+	{
+		for ( float x = -1.0f; x < 1.0f; x += spacing )
+		{
+			float r = sqrtf( x * x + y * y );
+			if ( 0.4f < r && r < 0.8f )
+			{
+				positions[count++] = (b2Pos){ x, y };
+			}
+		}
+	}
+	spawn.count = count;
+	spawn.positions = positions;
+	b2Liquid_SpawnParticles( waterId, &spawn );
+	s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	ENSURE( SurfaceIsSound( &s ) == 0 && s.partCount == 1 && s.loopCount == 2 );
+	ENSURE( SurfaceWinding( &s, s.parts, (b2Vec2){ 0.6f, 0.0f } ) == 1 && SurfaceWinding( &s, s.parts, b2Vec2_zero ) == 0 );
+	double ring = SurfaceArea( &s, s.parts, true ), particles = (double)( (float)count * spacing * spacing );
+	ENSURE( fabs( ring - particles ) < 0.1 * particles );
+
+	// The same shape from another origin, and only what was asked for
+	b2FluidSurfaceDef moved = surfaceDef;
+	moved.origin = (b2Pos){ 0.123f, 4.567f };
+	int pointCount = s.pointCount, vertexCount = s.vertexCount;
+	b2Vec2 point = s.points[5];
+	s = b2Fluid_BuildSurface( fluidId, &moved );
+	ENSURE( s.pointCount == pointCount && s.vertexCount == vertexCount );
+	ENSURE_SMALL( s.points[5].x + 0.123f - point.x, 1e-5f );
+	ENSURE_SMALL( s.points[5].y + 4.567f - point.y, 1e-5f );
+	moved.triangles = false;
+	s = b2Fluid_BuildSurface( fluidId, &moved );
+	ENSURE( SurfaceIsSound( &s ) == 0 && s.pointCount == pointCount && s.vertexCount == 0 );
+	moved.triangles = true;
+	moved.outlines = false;
+	s = b2Fluid_BuildSurface( fluidId, &moved );
+	ENSURE( SurfaceIsSound( &s ) == 0 && s.pointCount == 0 && s.loopCount == 0 && s.vertexCount == vertexCount );
+
+	// Filled with oil, the two share the edge between them, and only one is drawn if only one is asked for
+	count = 0;
+	for ( float y = -1.0f; y < 1.0f; y += spacing )
+	{
+		for ( float x = -1.0f; x < 1.0f; x += spacing )
+		{
+			if ( x * x + y * y <= 0.4f * 0.4f )
+			{
+				positions[count++] = (b2Pos){ x, y };
+			}
+		}
+	}
+	spawn.count = count;
+	b2Liquid_SpawnParticles( oilId, &spawn );
+	s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	ENSURE( SurfaceIsSound( &s ) == 0 && s.partCount == 2 && s.parts[0].loopCount == 2 && s.parts[1].loopCount == 1 );
+	ENSURE( B2_ID_EQUALS( s.parts[0].liquidId, waterId ) && B2_ID_EQUALS( s.parts[1].liquidId, oilId ) );
+	b2FluidSurfaceLoop edge = s.loops[s.parts[1].firstLoop], hole = s.loops[s.parts[0].firstLoop + 1];
+	hole = hole.pointCount == edge.pointCount ? hole : s.loops[s.parts[0].firstLoop];
+	ENSURE( hole.pointCount == edge.pointCount );
+	for ( int i = 0; i < edge.pointCount; ++i )
+	{
+		bool shared = false;
+		for ( int k = 0; k < hole.pointCount; ++k )
+		{
+			b2Vec2 a = s.points[edge.firstPoint + i], b = s.points[hole.firstPoint + k];
+			shared = shared || ( a.x == b.x && a.y == b.y );
+		}
+		ENSURE( shared );
+	}
+	surfaceDef.liquids = &oilId;
+	surfaceDef.liquidCount = 1;
+	s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	ENSURE( s.partCount == 1 && B2_ID_EQUALS( s.parts[0].liquidId, oilId ) );
+	surfaceDef.liquidCount = 0;
+
+	// A step leaves it alone. Drops far away take no more room, and one too far for floats is left out.
+	count = 0;
+	b2Pos drops[4] = { { 9000.0f, 0.0f }, { -9000.0f, 9000.0f }, { 0.0f, -9000.0f }, { 1.0e6f, 0.0f } };
+	spawn.count = 4;
+	spawn.positions = drops;
+	int before = b2GetByteCount();
+	s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	int loopCount = s.loopCount;
+	b2Liquid_SpawnParticles( waterId, &spawn );
+	s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	ENSURE( SurfaceIsSound( &s ) == 0 && s.loopCount == loopCount + 3 );
+	ENSURE( b2GetByteCount() - before < 8 << 20 );
+	b2Vec2 first = s.vertices[0];
+	b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	ENSURE( s.vertices[0].x == first.x && s.vertices[0].y == first.y );
+	// Seen from there, it is drawn
+	surfaceDef.origin = drops[3];
+	surfaceDef.view = (b2AABB){ { -1.0f, -1.0f }, { 1.0f, 1.0f } };
+	s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	ENSURE( s.partCount == 1 && s.loopCount == 1 );
+
+	free( positions );
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
+// Liquid that sand has partly taken in is drawn as large as what is left of it
+static int FluidSurfaceSoaked( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidDef def = b2DefaultFluidDef();
+	b2FluidId fluidId = b2CreateFluid( worldId, &def );
+	b2LiquidDef water = b2DefaultLiquidDef(), sand = b2MakeSandDef();
+	sand.porosity = 0.4f;
+	b2LiquidId sandId = b2CreateLiquid( fluidId, &sand ), waterId = b2CreateLiquid( fluidId, &water );
+	b2Liquid_SetSoaking( sandId, waterId, 1.0f );
+	b2Pos positions[3] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 2.0f, 0.0f } };
+	float wetness[3] = { 0.0f, 0.5f, 0.9f };
+	b2ParticleSpawnDef spawn = b2DefaultParticleSpawnDef();
+	spawn.count = 3;
+	spawn.positions = positions;
+	spawn.wetness = wetness;
+	ENSURE( b2Liquid_SpawnParticles( waterId, &spawn ) == 3 );
+
+	b2FluidSurfaceDef surfaceDef = b2DefaultFluidSurfaceDef();
+	surfaceDef.cellSize = 0.0625f * def.particleSpacing;
+	b2FluidSurface s = b2Fluid_BuildSurface( fluidId, &surfaceDef );
+	ENSURE( SurfaceIsSound( &s ) == 0 && s.loopCount == 3 );
+	double areas[3];
+	for ( int i = 0; i < 3; ++i )
+	{
+		b2FluidSurfacePart loop = { waterId, 0, 0, i, 1 };
+		areas[(int)( s.points[s.loops[i].firstPoint].x + 0.5f )] = SurfaceArea( &s, &loop, false );
+	}
+	ENSURE( fabs( areas[1] / areas[0] - 0.5 ) < 0.05 && fabs( areas[2] / areas[0] - 0.1 ) < 0.03 );
+
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
 int FluidTest( void )
 {
 	RUN_SUBTEST( FluidLifetime );
@@ -3376,5 +3795,8 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidSizeSteps );
 	RUN_SUBTEST( FluidSearchSubSteps );
 	RUN_SUBTEST( FluidSand );
+	RUN_SUBTEST( FluidSurface );
+	RUN_SUBTEST( FluidSurfaceCorners );
+	RUN_SUBTEST( FluidSurfaceSoaked );
 	return 0;
 }

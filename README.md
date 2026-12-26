@@ -107,6 +107,11 @@ for ( int i = 0; i < particles.count; ++i )
 	// draw particle i at p, size across
 }
 
+// Or draw the liquid as smooth filled shapes: triangles, and outlines around them, for each liquid
+b2FluidSurfaceDef surfaceDef = b2DefaultFluidSurfaceDef();
+b2FluidSurface surface = b2Fluid_BuildSurface( fluid, &surfaceDef );
+// draw surface.vertices, three a triangle, surface.vertexCount in all
+
 // What the liquid did to a body over the last step, and what began and ended, as Box2D gives sensor events
 b2FluidBodyState state = b2Fluid_GetBodyState( fluid, crateId );
 if ( state.inLiquid )
