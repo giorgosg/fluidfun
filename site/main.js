@@ -7,22 +7,25 @@ const KEEP_CONTROL = -1e9;
 const STEP = 1 / 60;
 const DRAG = 1; // pointer_drag in demo.c
 
-// Liquids by index, as red, green, blue. `scene` is LabSceneType in benchmark/fluid/scene.h, and
-// `view` the part of the world to fit in: left, bottom, right, top.
-const WATER = [0.12, 0.55, 0.74], AMBER = [0.93, 0.62, 0.16], ROSE = [0.82, 0.27, 0.33];
+// Liquids by index, as red, green, blue. `scene` is a LabSceneType of benchmark/fluid/scene.h without its lab_, and `view`
+// the part of the world to fit in: left, bottom, right, top. build.sh reads the names from here, so keep one to a line.
+const WATER = [0.12, 0.55, 0.74], AMBER = [0.93, 0.62, 0.16], ROSE = [0.82, 0.27, 0.33], SAND = [0.90, 0.74, 0.46];
 const SCENES = [
-	{ scene: 21, view: [-5.8, -0.5, 5.8, 6.2], name: 'Sprinkler', text: 'Two emitters ride a spinning arm, and the water leaves with the arm’s own speed.', colors: [WATER] },
-	{ scene: 4, view: [-9, -3.2, 14, 9.8], name: 'Water Wheel', text: 'Falling water turns a wheel on a joint. A drain feeds it back to the top.', colors: [WATER] },
-	{ scene: 10, view: [-6, -0.5, 6, 8], name: 'Three Liquids', text: 'Stacked the wrong way up, they sort themselves by density. Let them pull on each other and they mix.', colors: [WATER, AMBER, ROSE] },
-	{ scene: 14, view: [-3.5, -0.5, 3.5, 9], name: 'Lava Lamp', text: 'Two waxes trade densities every few seconds, so one sinks as the other rises.', colors: [WATER, AMBER, ROSE] },
-	{ scene: 13, view: [-12.4, -0.5, 12.4, 5.5], name: 'Honey Race', text: 'Water and honey, each down its own slope. Thin the honey as it runs to speed it up.', colors: [WATER, AMBER] },
-	{ scene: 19, view: [-5, -0.4, 5, 5.5], name: 'Jelly And Dough', text: 'Springs between particles. The jelly pulls back to its shape, and the dough keeps the dent.', colors: [[0.80, 0.30, 0.45], [0.90, 0.74, 0.48]] },
-	{ scene: 17, view: [-3.8, -0.3, 3.8, 3.9], name: 'Quicksilver', text: 'Mercury is 13.6 times as dense as water. Blocks of iron, brass and lead float on it, and only the gold goes under.', colors: [[0.55, 0.60, 0.65]] },
-	{ scene: 18, view: [-3.8, -0.3, 3.8, 4], name: 'Slime Stairs', text: 'Thick and sticky, and in no hurry to reach the bottom.', colors: [[0.36, 0.68, 0.27]] },
-	{ scene: 0, view: [-12.8, -0.5, 12.8, 12], name: 'Tank', text: 'The classic dam break, with five crates from light to heavy.', colors: [WATER] },
+	{ scene: 'soak', view: [-4.9, -1, 4.9, 3.6], colors: [SAND, WATER], text: 'Dry sand in two moulds, and a little water for one. When the moulds open, the damp heap stands and the dry one runs. More water brings the damp one down too. Press in the air to pour your own.' },
+	{ scene: 'layers', view: [-6, -0.5, 6, 8], colors: [WATER, AMBER, ROSE], text: 'Stacked the wrong way up, they sort themselves by density. Let them pull on each other and they mix.' },
+	{ scene: 'vat', view: [-3, -0.85, 3, 4.4], colors: [AMBER], text: 'Honey thick enough to pour as one thread, which folds over itself where it lands.' },
+	{ scene: 'jelly', view: [-6, -0.4, 6, 6.4], colors: [[0.80, 0.30, 0.45], [0.90, 0.74, 0.48]], text: 'Springs between particles. The jelly pulls back to its shape, and the dough keeps the dent.' },
+	{ scene: 'slime', view: [-3.8, -0.3, 3.8, 4], colors: [[0.36, 0.68, 0.27]], text: 'Thick and sticky, and in no hurry to reach the bottom.' },
+	{ scene: 'sand', view: [-8.3, -0.5, 8.3, 8], colors: [SAND], text: 'Sand pours into a heap and holds its slope. Light crates rest on it and heavy ones dig in. Lower its friction angle and it runs like water.' },
+	{ scene: 'tank', view: [-12.8, -0.5, 12.8, 12], colors: [WATER], text: 'The classic dam break, with five crates from light to heavy.' },
+	{ scene: 'blade', view: [-5.5, -0.5, 5.5, 8.3], colors: [WATER], text: 'A blade thinner than a particle, spinning fast. The water goes round with it rather than through it.' },
+	{ scene: 'wheel', view: [-10, -2.6, 16, 12], colors: [WATER], text: 'Falling water turns a wheel on a joint. A drain feeds it back to the top.' },
+	{ scene: 'lava', view: [-3.5, -0.5, 3.5, 9], colors: [WATER, AMBER, ROSE], text: 'Two waxes trade densities every few seconds, so one sinks as the other rises.' },
+	{ scene: 'damp', view: [-7.3, -0.5, 7.3, 4.6], colors: [[0.72, 0.54, 0.31]], text: 'Damp sand stands as walls and towers over a gate, until a ball comes along. The press leaves its print in the bed.' },
+	{ scene: 'sprinkler', view: [-5.8, -0.5, 5.8, 6.2], colors: [WATER], text: 'Two emitters ride a spinning arm, and the water leaves with the arm’s own speed.' },
+	{ scene: 'mercury', view: [-3.8, -0.3, 3.8, 3.9], colors: [[0.55, 0.60, 0.65]], text: 'Mercury is 13.6 times as dense as water. Blocks of iron, brass and lead float high on it. Gold is heavier still, and sinks in.' },
+	{ scene: 'basin', view: [-3, -0.5, 4.5, 5.2], colors: [WATER], text: 'A tap fills a basin until it spills over, a fan blows the stream aside, and a drain takes the rest.' },
 ];
-// These read their slider only when they are built
-const REBUILD = new Set(['Nozzle width', 'Hole width', 'Ball density']);
 
 const SKY = [0.906, 0.945, 0.937], DEEP = [0.043, 0.188, 0.271];
 const INK = '#12303f', CRATE = '#f3a83b', CRATE_EDGE = '#b8711a', DRIVEN = '#5d7683';
@@ -34,14 +37,14 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const BLOB_VERTEX = `#version 300 es
 layout(location = 0) in vec2 corner;
 layout(location = 1) in vec4 particle;
-layout(location = 2) in float speed;
+layout(location = 2) in vec2 look; // speed, shade
 uniform vec4 view;
 uniform vec3 colors[3];
 out vec2 offset;
 out vec3 color;
 void main() {
 	offset = corner;
-	color = mix(colors[int(particle.w) % 3], vec3(1.0), 0.45 * clamp(speed / 9.0, 0.0, 1.0));
+	color = look.y * mix(colors[int(particle.w) % 3], vec3(1.0), 0.45 * clamp(look.x / 9.0, 0.0, 1.0));
 	vec2 p = particle.xy + 1.3 * particle.z * corner;
 	gl_Position = vec4(2.0 * (p - view.xy) / (view.zw - view.xy) - 1.0, 0.0, 1.0);
 }`;
@@ -77,6 +80,8 @@ void main() {
 	vec4 f = texture(field, at);
 	float edge = max(fwidth(f.a), 0.02);
 	float inside = smoothstep(0.5 - edge, 0.5 + edge, f.a);
+	// The deep pool's coarse particles leave gaps along its floor
+	inside = max(inside, depth * step(at.y, 0.01));
 	vec3 color = f.rgb / max(f.a, 0.001);
 	color = mix(color, vec3(1.0), 0.35 * (1.0 - smoothstep(0.5, 1.0, f.a)));
 	color = mix(color, deep, depth * smoothstep(0.34, 0.0, at.y));
@@ -125,7 +130,7 @@ function makeSurface(canvas) {
 	gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 0);
 	gl.vertexAttribDivisor(1, 1);
 	gl.enableVertexAttribArray(2);
-	gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 24, 16);
+	gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 24, 16);
 	gl.vertexAttribDivisor(2, 1);
 
 	const surfaceArray = gl.createVertexArray();
@@ -188,7 +193,7 @@ const css = (c) => `rgb(${c.map((v) => Math.round(255 * v)).join(' ')})`;
 function drawCircles(context, data, count, scale, view, height, colors) {
 	for (let i = 0; i < count; ++i) {
 		const at = 6 * i;
-		context.fillStyle = css(colors[data[at + 3] % colors.length]);
+		context.fillStyle = css(colors[data[at + 3] % colors.length].map((v) => Math.min(1, v * data[at + 5])));
 		context.beginPath();
 		context.arc((data[at] - view[0]) * scale, height - (data[at + 1] - view[1]) * scale, 0.6 * data[at + 2] * scale, 0, 7);
 		context.fill();
@@ -199,13 +204,14 @@ function drawCircles(context, data, count, scale, view, height, colors) {
 function drawShapes(context, data, scale, view, height, letters) {
 	const X = (x) => (x - view[0]) * scale, Y = (y) => height - (y - view[1]) * scale;
 	context.lineJoin = context.lineCap = 'round';
-	for (let i = 0; i < data.length;) {
+	// Fixed shapes last, over what moves into them
+	for (const fixed of [false, true]) for (let i = 0; i < data.length;) {
 		const [type, letter, closed, radius, count] = data.subarray(i, i + 5);
 		const p = data.subarray(i + 5, i + 5 + 2 * count);
 		i += 5 + 2 * count;
 
 		// The lettered pool's walls are the page's own edges
-		if (letters && type === 0) {
+		if ((type === 0) !== fixed || (letters && type === 0)) {
 			continue;
 		}
 		const color = type === 2 ? CRATE : type === 1 ? DRIVEN : INK;
@@ -426,6 +432,11 @@ async function start() {
 	const stage = new Demo(module, 1, document.querySelector('#stage-demo'), {});
 	const list = document.querySelector('#scenes'), text = document.querySelector('#scene-text');
 	const slider = document.querySelector('#control'), label = document.querySelector('#control-label');
+	// Where each scene is in demo.c's list, by name
+	const places = new Map();
+	for (let i = 0, key; (key = module._demo_scene_key(i)) !== 0; ++i) {
+		places.set(module.UTF8ToString(key), i);
+	}
 	const choose = (index) => {
 		const choice = SCENES[index];
 		for (const [i, button] of [...list.children].entries()) {
@@ -433,7 +444,7 @@ async function start() {
 		}
 		text.textContent = choice.text;
 		stage.box = choice.view;
-		stage.open(choice.scene, choice.colors);
+		stage.open(places.get(choice.scene), choice.colors);
 		const name = module._demo_control_label(1);
 		label.parentElement.hidden = name === 0;
 		if (name !== 0) {
@@ -445,14 +456,14 @@ async function start() {
 	SCENES.forEach((choice, index) => {
 		const button = document.createElement('button');
 		button.type = 'button';
-		button.textContent = choice.name;
+		button.textContent = module.UTF8ToString(module._demo_scene_name(places.get(choice.scene)));
 		button.addEventListener('click', () => choose(index));
 		list.append(button);
 	});
 	slider.addEventListener('input', () => {
 		stage.control = Number(slider.value);
 		module._demo_set_control(1, stage.control);
-		if (REBUILD.has(label.textContent)) {
+		if (module._demo_control_rebuilds(1)) {
 			stage.open(stage.scene, stage.colors, stage.control);
 		}
 	});

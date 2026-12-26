@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fluidfun: liquids for Box2D</title>
-<meta name="description" content="Particle liquids inside Box2D v3. Water, honey, jelly and more that bodies float in, push and get pushed by.">
+<meta name="description" content="Particle liquids inside Box2D v3. Water, honey, jelly, sand and more that bodies float in, push and get pushed by.">
 <meta name="theme-color" content="#e7f1ef">
 <link rel="icon" href="fluidfun.svg" type="image/svg+xml">
 <link rel="preload" href="rubik.woff2" as="font" type="font/woff2" crossorigin>
@@ -21,7 +21,7 @@
 	</nav>
 	<div class="pitch">
 		<h1>Liquids for Box2D</h1>
-		<p>fluidfun is a fork of Box2D v3 with water, honey, jelly and more inside its solver. Bodies float in them, push them, and get carried away.</p>
+		<p>fluidfun is a fork of Box2D v3 with water, honey, jelly and sand inside its solver. Bodies float in them, push them, and get carried away.</p>
 	</div>
 	<div class="demo" id="hero-demo">
 		<canvas class="liquid" aria-hidden="true"></canvas>
@@ -80,6 +80,8 @@ b2FluidParticles particles = b2Fluid_GetParticles( fluid );</code></pre>
 		<h2 id="facts">What it does</h2>
 		<dl>
 			<div><dt>Pushes both ways</dt><dd>The liquid runs in every solver sub-step, so light bodies float and heavy ones sink without any buoyancy code of yours.</dd></div>
+			<div><dt>Heaps sand</dt><dd>Sand holds a slope and carries what stands on it. Water soaks in: damp sand stands as a wall, and soaked sand slumps.</dd></div>
+			<div><dt>Pours thick</dt><dd>Thick liquids stretch, drag on what they touch and fold as they land, and stay stable however thick you make them.</dd></div>
 			<div><dt>Spends particles where they show</dt><dd>They are fine at the surface and around bodies, and grow with depth. Still liquid falls asleep.</dd></div>
 			<div><dt>Uses Box2D’s threads</dt><dd>It runs on the world’s workers, and gives the same result with any number of them.</dd></div>
 			<div><dt>Answers questions</dt><dd>How much of a body is under, how full a sensor is, where the surface stands, and events when liquid comes and goes.</dd></div>

@@ -96,6 +96,8 @@ typedef struct LabScene
 	// One setting a scene can be driven by, or a null label if it has none
 	const char* controlLabel;
 	float control, controlMin, controlMax;
+	// The setting is built into the scene, so a change shows only once the scene is made again
+	bool controlRebuilds;
 
 	// Every moving or drawn body, for tests and frame dumps. Crates come first in tank scenes.
 	b2BodyId bodies[LAB_MAX_BODIES];
