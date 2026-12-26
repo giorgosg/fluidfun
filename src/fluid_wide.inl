@@ -211,6 +211,9 @@ static inline void OffsetsW( const b2Pos* p, b2fCoord x, b2fCoord y, b2fFloatW* 
 
 // Four lanes, SSE2, which wasm builds compile to SIMD128
 #include <emmintrin.h>
+#if defined( B2_CPU_WASM )
+#include <wasm_simd128.h>
+#endif
 
 typedef __m128 b2fFloatW;
 #define B2F_LANES 4
