@@ -221,6 +221,9 @@ What the library does to save time, and how to help it:
   take several short steps a frame, make it larger: with four steps of 1/240 s, 8 takes about a quarter less time than
   2 and the liquid settles as fine. If the steps are not shorter, lower `adaptiveRate` as much as you raise it, or the
   liquid gets coarser.
+- **Fewer searches.** With several substeps a step, the liquid finds its neighbours once every
+  `b2FluidDef::searchSubSteps` of them, 4 by default, which saves about a fifth of the time. Springs, sand and thick
+  liquid search in every substep, and so does liquid with 1 substep a step.
 - **Sleep.** Still liquid falls asleep and costs almost nothing until something disturbs it. Emitters,
   drains and fans that you leave running keep the liquid near them awake. A drain
   or pump that takes nothing does not.

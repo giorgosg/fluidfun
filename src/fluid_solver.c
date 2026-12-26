@@ -15,7 +15,8 @@ static inline float TensileClamp( float excess, float tensile )
 
 // Whether a grid's windows can be cut to the span the radius reaches (b2fWindowSpan): not where a liquid with springs,
 // whose pass moves particles after the sort, has particles away from where the grid was built from, nor in a cut grid,
-// whose cells are not a fixed size apart, nor in one over the bulk alone, whose edge cells hold particles beyond them
+// whose cells are not a fixed size apart, nor in one over the bulk alone, whose edge cells hold particles beyond them.
+// Nor for a substep that keeps an earlier one's order, or a search that looks ahead.
 static inline bool Trims( const b2fFluid* f, const b2fGrid* grid )
 {
 	return grid->uniformWindow > 0 && grid->cut == false && grid->bulkOnly == false && f->springy == false;
@@ -193,7 +194,8 @@ static void ShellDensityTask( int start, int end, int worker, void* context )
 	(void)worker;
 	b2fFluid* f = context;
 	// A grid with no particles is not searched
-	bool trim[2] = { f->activeCount > 0 && Trims( f, &f->grid ), f->settledCount > 0 && Trims( f, &f->sleepGrid ) };
+	bool trim[2] = { f->activeCount > 0 && f->pairSettings.again == false && Trims( f, &f->grid ),
+					 f->settledCount > 0 && Trims( f, &f->sleepGrid ) };
 	bool uniform = UsesUniformPasses( f );
 	int width = f->world->simdWidth;
 	for ( int k = start; k < end; ++k )
@@ -827,6 +829,25 @@ static void PairSearchTask( int start, int end, int worker, void* context )
 	}
 }
 
+static void PairsAgainTask( int start, int end, int worker, void* context )
+{
+	(void)worker;
+	b2fFluid* f = context;
+	for ( int c = start; c < end; ++c )
+	{
+		const b2fPairChunk* chunk = f->pairChunks + c;
+		b2fPairDensity* sums = f->pairDensity + chunk->at;
+#if defined( B2_SIMD_HAS_WIDTH_8 )
+		if ( f->world->simdWidth == 8 )
+		{
+			b2fPairsAgainW8( f, chunk, sums );
+			continue;
+		}
+#endif
+		b2fPairsAgainW4( f, chunk, sums );
+	}
+}
+
 // Adds into chunk c's sums for its own particles those of the chunks before it whose pairs reach them, nearest first.
 // Each chunk's task writes only its own particles' sums, which the chunks after it never read.
 void b2fAddEarlierSums( const b2fFluid* f, int c, float* own, const float* all, int floats )
@@ -954,7 +975,7 @@ static void PairSettings( b2fFluid* f )
 	set->inv = 1.0f / h;
 	// Sand that takes liquid in has a weight for each grain, which only the loops for several liquids look up
 	set->liquids = f->liquidCount > 1 || f->porousLiquids != 0;
-	set->trim = Trims( f, &f->grid );
+	set->trim = set->ahead == 0.0f && Trims( f, &f->grid );
 	set->viscous = false;
 	for ( int a = 0; a < f->liquidCount; ++a )
 	{
@@ -1009,6 +1030,11 @@ static void PlanPairChunks( b2fFluid* f )
 				furthest = b2MaxInt( furthest, f->cell[i] + f->window[i] * ( grid->width + 1 ) + 1 );
 			}
 		}
+		for ( int i = chunk->first; i < chunk->last && f->closing; ++i )
+		{
+			int window = ( r == 0 ? f->window[i] : r ) + f->closingCells.data[i];
+			furthest = b2MaxInt( furthest, f->cell[i] + window * ( grid->width + 1 ) + 1 );
+		}
 		furthest = b2MinInt( furthest, cells );
 		chunk->reach = b2MaxInt( grid->start.data[furthest], chunk->last );
 		chunk->at = at;
@@ -1061,22 +1087,9 @@ static void PlanPairChunks( b2fFluid* f )
 	}
 }
 
-// The pairs are scratch for this call, grown here on the thread that runs the substep, outside the parallel loops. Not
-// on the world's arena: the substep runs inside the solver's tasks, while b2SplitIslandTask may be allocating from it on
-// another thread.
-void b2fRelaxDensity( b2fFluid* f, b2SubStepContext* context )
+// Lists the awake particles' pairs, and adds up their densities
+static void SearchPairs( b2fFluid* f, b2SubStepContext* context )
 {
-	PairSettings( f );
-	if ( f->shellCount > 0 )
-	{
-		GrowPairs( f, f->shellCount );
-		b2SubStep_ParallelFor( context, ShellDensityTask, f->shellCount, 256, f );
-	}
-	if ( f->activeCount == 0 )
-	{
-		return;
-	}
-
 	PlanPairChunks( f );
 	// A chunk whose lists ran out of room is given twice the room and searched again, alone, which gives what it would
 	// have given with the room from the start
@@ -1097,6 +1110,33 @@ void b2fRelaxDensity( b2fFluid* f, b2SubStepContext* context )
 		{
 			break;
 		}
+	}
+	f->pairsListed = true;
+}
+
+// The shell's pairs are scratch for this call, grown here on the thread that runs the substep, outside the parallel loops. Not
+// on the world's arena: the substep runs inside the solver's tasks, while b2SplitIslandTask may be allocating from it on
+// another thread.
+void b2fRelaxDensity( b2fFluid* f, b2SubStepContext* context )
+{
+	PairSettings( f );
+	if ( f->shellCount > 0 )
+	{
+		GrowPairs( f, f->shellCount );
+		b2SubStep_ParallelFor( context, ShellDensityTask, f->shellCount, 256, f );
+	}
+	if ( f->activeCount == 0 )
+	{
+		return;
+	}
+
+	if ( f->pairSettings.again )
+	{
+		b2SubStep_ParallelFor( context, PairsAgainTask, f->pairChunkCount, 1, f );
+	}
+	else
+	{
+		SearchPairs( f, context );
 	}
 	// Thick liquid is slowed before the pressure is worked out, from where that leaves it. Slowed after, with the pressure of
 	// where it would have gone, it took half the stiffness.

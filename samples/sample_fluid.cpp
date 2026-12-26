@@ -143,6 +143,10 @@ public:
 		{
 			b2Fluid_SetAdaptiveSteps( m_fluid, m_def->fluid.adaptiveSteps );
 		}
+		if ( ImGui::SliderInt( "Substeps a search", &m_def->fluid.searchSubSteps, 1, 8 ) )
+		{
+			b2Fluid_SetSearchSubSteps( m_fluid, m_def->fluid.searchSubSteps );
+		}
 		changed |= ImGui::SliderFloat( "Full box", &m_def->fluid.adaptiveFullBox, 0.5f, 1.2f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Size tolerance", &m_def->liquid.tuning.adaptiveTolerance, 0.0f, 0.45f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Split/merge limit", &m_def->liquid.tuning.adaptiveLimit, 1.5f, 4.0f, "%.2f" );

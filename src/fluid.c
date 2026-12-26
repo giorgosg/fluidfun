@@ -149,6 +149,7 @@ b2FluidDef b2DefaultFluidDef( void )
 	def.adaptiveDepth = 12.0f * b2_lengthUnitsPerMeter;
 	def.adaptiveFullBox = 0.9f;
 	def.adaptiveSteps = 2;
+	def.searchSubSteps = 4;
 	def.capacity = 4096;
 	def.maxCapacity = 1000000;
 	def.enableSleep = true;
@@ -165,6 +166,7 @@ static bool IsValidFluidDef( const b2FluidDef* def )
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->adaptiveDepth ) && def->adaptiveDepth > 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->adaptiveFullBox ) && def->adaptiveFullBox > 0.0f, false );
 	B2_CHECK_INPUT_RETURN( def->adaptiveSteps >= 1, false );
+	B2_CHECK_INPUT_RETURN( def->searchSubSteps >= 1, false );
 	B2_CHECK_INPUT_RETURN( def->capacity >= 0 && def->maxCapacity >= 0, false );
 	return true;
 }
@@ -624,6 +626,8 @@ void b2FreeFluid( b2fFluid* f )
 		b2fFreeAxis( &grids[i]->ay );
 	}
 	b2Array_Destroy( f->cellAwake );
+	b2Array_Destroy( f->closingCells );
+	b2Array_Destroy( f->blockSpeeds );
 	b2Array_Destroy( f->pairs );
 	b2fFreePairs( f );
 	b2Array_Destroy( f->shapes );
@@ -731,6 +735,20 @@ void b2Fluid_SetAdaptiveSteps( b2FluidId fluidId, int adaptiveSteps )
 int b2Fluid_GetAdaptiveSteps( b2FluidId fluidId )
 {
 	return b2fGetFluid( fluidId )->def.adaptiveSteps;
+}
+
+// How often the liquid searches changes nothing for the asleep, so this wakes none
+void b2Fluid_SetSearchSubSteps( b2FluidId fluidId, int searchSubSteps )
+{
+	B2_CHECK_INPUT( searchSubSteps >= 1 );
+	b2fFluid* f = b2fGetFluid( fluidId );
+	f->def.searchSubSteps = searchSubSteps;
+	B2_REC( f->world, FluidSetSearchSubSteps, fluidId, searchSubSteps );
+}
+
+int b2Fluid_GetSearchSubSteps( b2FluidId fluidId )
+{
+	return b2fGetFluid( fluidId )->def.searchSubSteps;
 }
 
 void b2Fluid_EnableSleep( b2FluidId fluidId, bool flag )
@@ -1327,6 +1345,7 @@ bool b2PrepareFluid( b2fFluid* f, float timeStep, int subStepCount )
 	f->prepareTicks = b2GetTicks();
 	memset( &f->profile, 0, sizeof( f->profile ) );
 	f->stepSubStepCount = subStepCount;
+	f->pairsListed = false;
 
 	// The last substep's push on the bodies, which the last step left for Box2D to take before it integrates again
 	b2fApplyPending( f );
@@ -1413,6 +1432,20 @@ void b2FluidBeforeSubStep( b2fFluid* f )
 	b2fApplyPending( f );
 }
 
+// Whether this substep sorts the awake particles and searches for their pairs, or goes by an earlier one's order and
+// lists (b2FluidDef::searchSubSteps). The step's first substep always does, since anything may have changed between
+// steps, and so does one after some particle fell asleep or woke, which changes the awake ones. Springs, thick liquid
+// and sand read the lists in passes of their own, which take each pair listed to be within reach, so with any of those
+// every substep searches.
+static bool PlanSearch( b2fFluid* f, int subStepIndex )
+{
+	int round = f->def.searchSubSteps, place = subStepIndex % round;
+	bool keeps = f->springy == false && f->thick == false && f->grainLiquids == 0;
+	int later = keeps ? b2MinInt( round - 1 - place, f->stepSubStepCount - 1 - subStepIndex ) : 0;
+	b2fSetSearch( f, keeps && place > 0 && f->pairsListed, later > 0 ? (float)later * f->h : 0.0f );
+	return f->pairSettings.again == false;
+}
+
 void b2FluidSubStep( b2SubStepContext* context, int subStepIndex, float h, b2fFluid* f )
 {
 	f->stepTime += h;
@@ -1471,7 +1504,15 @@ void b2FluidSubStep( b2SubStepContext* context, int subStepIndex, float h, b2fFl
 	else
 	{
 		b2fPredict( f, context );
-		b2fSortAwake( f, context );
+		if ( PlanSearch( f, subStepIndex ) )
+		{
+			b2fSortAwake( f, context );
+			b2fFindClosing( f, context, f->pairSettings.ahead );
+		}
+		else
+		{
+			b2fFindSleepCells( f, context );
+		}
 	}
 	f->profile.sort += b2GetMillisecondsAndReset( &ticks ) - ( f->profile.sleep - sleepStart );
 

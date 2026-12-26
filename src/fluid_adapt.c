@@ -1291,8 +1291,8 @@ static inline bool IsGiver( const b2fFluid* f, int i )
 }
 
 // The neighbours that may take i's mass, in the order the exchange meets them. Particles have moved since the grid was
-// sorted, by under one cell in the last substep, so the search goes one cell further. Returns how many, or -1 when
-// there are more than room for.
+// last sorted, up to def.searchSubSteps substeps ago, mostly by under one cell, so the search goes one cell further. It
+// misses partners that moved more. Returns how many, or -1 when there are more than room for.
 static int FindCandidates( const b2fFluid* f, int i, const b2fLiquidSizes* liquid, float give, int* out, int room )
 {
 	float reachI = 2.0f * b2fLatticeSize( f->size[i] ), reach2 = reachI * reachI;
@@ -1758,6 +1758,9 @@ static void SettleMerged( b2fFluid* f, b2SubStepContext* context )
 	b2fGatherShapes( f );
 	b2fReturnViscousBodies( f );
 
+	// Every iteration sorts, and searches for itself alone
+	b2fSetSearch( f, false, 0.0f );
+	f->closing = false;
 	b2fSettlePass pass = { .f = f };
 	for ( int iteration = 0; iteration < B2F_SETTLE_ITERATIONS; ++iteration )
 	{
