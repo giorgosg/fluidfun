@@ -69,11 +69,12 @@ So in a large world:
 ## Bodies in the liquid
 
 Particles near a body stay fine, so bodies add particles. With 20 crates dropped into the pool of 10,000, the
-default sizes keep 3,811 particles instead of 1,855, and a step takes 3.91 ms on one worker while it moves.
+default sizes keep 3,474 particles instead of 1,848, and a step takes 3.91 ms on one worker while it moves.
+By 45 seconds it is all asleep, and a step takes 0.39 ms.
 
-Floating bodies can also keep a pool awake. This one looks still after 30 seconds, but it moves a little under the
-crates and had not fallen asleep after 90, so a step still takes about 4 ms. With slightly more or less liquid, or
-other numbers of crates, 3 of 8 such pools were asleep after 45 seconds, and a step then takes about 0.4 ms.
+Floating bodies can keep a pool awake longer than it would be alone. Of 28 such pools, with 4 to 23 crates, 23 were
+asleep after 45 seconds. In the others the liquid went on moving slowly under the crates, and a step costs as much as
+while it moves.
 
 ## Against LiquidFun
 
@@ -107,8 +108,8 @@ bodies differently. So these compare the cost of the same scene, not of the same
 
 ## How it was measured
 
-- **Versions:** fluidfun main on 27 December 2026 (commit b84dee9e), and LiquidFun's latest source
-  (commit 7f20402).
+- **Versions:** fluidfun main on 27 December 2026 (commit b84dee9e, and for the crates also
+  [#146](https://github.com/giorgosg/fluidfun/pull/146)), and LiquidFun's latest source (commit 7f20402).
 - **Build:** both built with GCC 15.2 at `-O3 -DNDEBUG`, and fluidfun as a Release build. Building
   LiquidFun with `-march=native` gained it 0 to 3%.
 - **Machine:** a six-core x86 desktop processor from 2018, with AVX2, on a Linux desktop. Runs during which
