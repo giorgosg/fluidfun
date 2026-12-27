@@ -4,8 +4,8 @@ A liquid's cost follows the number of awake particles, and three things set it: 
 liquid needs, how many workers step it, and how much of it is asleep. For the settings that change these,
 see [Tuning Liquids](@ref liquids_tuning).
 
-As a guide, the Tank sample, a dam break with floating crates and about 4000 particles, takes 4.3 ms a step
-on one worker and 2.1 ms on six.
+As a guide, the Tank sample, a dam break with floating crates and about 4000 particles, takes 3.7 ms a step
+on one worker and 1.6 ms on six.
 
 ## How it scales
 
@@ -20,11 +20,11 @@ brackets is how many particles it has after 4 seconds.
 
 | Particles spawned | One size, 1 worker | One size, 6 workers | Default sizes, 1 worker | Default sizes, 6 workers |
 |---|---|---|---|---|
-| 2,000 | 1.36 | 0.83 | 0.80 (603) | 0.65 |
-| 5,000 | 3.19 | 1.24 | 1.33 (1,154) | 0.87 |
-| 10,000 | 6.24 | 2.01 | 2.09 (1,854) | 1.20 |
-| 20,000 | 12.41 | 3.51 | 3.32 (3,057) | 1.53 |
-| 50,000 | 32.77 | 8.25 | 5.89 (5,477) | 2.39 |
+| 2,000 | 1.27 | 0.72 | 0.73 (605) | 0.60 |
+| 5,000 | 3.13 | 1.17 | 1.18 (1,136) | 0.72 |
+| 10,000 | 5.73 | 1.97 | 1.91 (1,862) | 0.97 |
+| 20,000 | 11.89 | 3.29 | 2.96 (3,118) | 1.36 |
+| 50,000 | 31.49 | 7.93 | 5.25 (5,510) | 1.98 |
 
 Times are in ms a step. Default sizes gain the most in deep, wide pools. Small containers are nearly all
 surface and gain little.
@@ -32,7 +32,7 @@ surface and gain little.
 ## Liquid at rest
 
 Still liquid falls asleep and costs almost nothing. Once the pool of 10,000 above has settled, a step takes
-0.19 ms on one worker and 0.14 ms on six. Anything that keeps the liquid moving, such as a running emitter or
+0.21 ms on one worker and 0.16 ms on six. Anything that keeps the liquid moving, such as a running emitter or
 a body pushing through it, keeps the liquid near it awake.
 
 ### Calls that wake the whole world {#waking-the-world}
@@ -69,8 +69,12 @@ So in a large world:
 ## Bodies in the liquid
 
 Particles near a body stay fine, so bodies add particles. With 20 crates dropped into the pool of 10,000, the
-default sizes keep 3,522 particles instead of 1,854, and a step takes 4.34 ms on one worker while it moves.
-Once settled, it takes 0.39 ms.
+default sizes keep 3,474 particles instead of 1,848, and a step takes 3.91 ms on one worker while it moves.
+By 45 seconds it is all asleep, and a step takes 0.39 ms.
+
+Floating bodies can keep a pool awake longer than it would be alone. Of 28 such pools, with 4 to 23 crates, 23 were
+asleep after 45 seconds. In the others the liquid went on moving slowly under the crates, and a step costs as much as
+while it moves.
 
 ## Against LiquidFun
 
@@ -79,34 +83,37 @@ thread, and its SIMD code is written only for ARM's NEON, so on x86 it runs with
 built in both. Both liquids rest 0.08 m apart, and LiquidFun takes 3 particle iterations, what its
 `b2CalculateParticleIterations` recommends for this scene.
 
-| Particles spawned | LiquidFun | fluidfun, one size, 1 worker | fluidfun, default sizes, 1 worker | fluidfun, default sizes, 6 workers |
-|---|---|---|---|---|
-| 2,000 | 0.78 | 1.36 | 0.80 | 0.65 |
-| 5,000 | 1.95 | 3.19 | 1.33 | 0.87 |
-| 10,000 | 4.08 | 6.24 | 2.09 | 1.20 |
-| 20,000 | 8.35 | 12.41 | 3.32 | 1.53 |
-| 50,000 | 22.16 | 32.77 | 5.89 | 2.39 |
+| Particles spawned | LiquidFun | fluidfun, one size, 1 worker | fluidfun, one size, 6 workers | fluidfun, default sizes, 1 worker | fluidfun, default sizes, 6 workers |
+|---|---|---|---|---|---|
+| 2,000 | 0.76 | 1.27 | 0.72 | 0.73 | 0.60 |
+| 5,000 | 2.05 | 3.13 | 1.17 | 1.18 | 0.72 |
+| 10,000 | 4.19 | 5.73 | 1.97 | 1.91 | 0.97 |
+| 20,000 | 8.96 | 11.89 | 3.29 | 2.96 | 1.36 |
+| 50,000 | 23.46 | 31.49 | 7.93 | 5.25 | 1.98 |
 
-- **With the same particles on one thread, LiquidFun is faster**: fluidfun takes 1.5 to 1.7 times as
+- **With the same particles on one thread, LiquidFun is faster**: fluidfun takes 1.3 to 1.7 times as
   long. Part of that is that fluidfun takes 4 substeps a step and LiquidFun 3 iterations. At 3 substeps, fluidfun
-  takes 1.14 to 1.37 times as long.
-- **With default sizes**, fluidfun on one worker is level with LiquidFun at 2,000 particles, and 3.8 times
-  as fast at 50,000. On six workers it is 1.2 to 9.3 times as fast.
-- **At rest**, LiquidFun has no sleep for particles, so the settled pool of 10,000 still takes 4.25 ms a
-  step, against fluidfun's 0.19 ms.
-- **With the 20 crates**, while the liquid moves, LiquidFun takes 4.82 ms a step and fluidfun's default
-  sizes 4.34 ms.
+  takes 1.04 to 1.32 times as long.
+- **With the same particles on six workers**, fluidfun is level with LiquidFun's one thread at 2,000 particles, 1.8 times
+  as fast at 5,000 and 3 times as fast at 50,000.
+- **With default sizes**, fluidfun on one worker is level with LiquidFun at 2,000 particles, and 4.5 times
+  as fast at 50,000. On six workers it is 1.3 to 12 times as fast.
+- **At rest**, LiquidFun has no sleep for particles, so the settled pool of 10,000 still takes 4.68 ms a
+  step, against fluidfun's 0.21 ms.
+- **With the 20 crates**, while the liquid moves, LiquidFun takes 5.13 ms a step and fluidfun's default
+  sizes 3.91 ms.
 
 The two are different methods and do not give the same liquid: they settle to different depths and push
 bodies differently. So these compare the cost of the same scene, not of the same result.
 
 ## How it was measured
 
-- **Versions:** fluidfun main in December 2026, after v3.3.0.0-beta.1, and LiquidFun's latest source
-  (commit 7f20402).
+- **Versions:** fluidfun main on 27 December 2026 (commit b84dee9e, and for the crates also
+  [#146](https://github.com/giorgosg/fluidfun/pull/146)), and LiquidFun's latest source (commit 7f20402).
 - **Build:** both built with GCC 15.2 at `-O3 -DNDEBUG`, and fluidfun as a Release build. Building
   LiquidFun with `-march=native` gained it 0 to 3%.
-- **Machine:** a six-core x86 desktop processor from 2018, with AVX2, on Linux, otherwise idle.
+- **Machine:** a six-core x86 desktop processor from 2018, with AVX2, on a Linux desktop. Runs during which
+  other programs used more than 1.5 cores were repeated.
 - **Timing:** 60 steps a second; fluidfun at its default 4 substeps. Each time is the median of three runs,
   run in turn, of the mean step over the first 4 seconds. The settled times are over seconds 28 to 30.
 - **Liquid:** LiquidFun's default particle flags (no viscous or tensile flags, which cost it 7 to 15% more),
