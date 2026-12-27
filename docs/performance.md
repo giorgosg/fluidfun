@@ -82,17 +82,19 @@ thread, and its SIMD code is written only for ARM's NEON, so on x86 it runs with
 built in both. Both liquids rest 0.08 m apart, and LiquidFun takes 3 particle iterations, what its
 `b2CalculateParticleIterations` recommends for this scene.
 
-| Particles spawned | LiquidFun | fluidfun, one size, 1 worker | fluidfun, default sizes, 1 worker | fluidfun, default sizes, 6 workers |
-|---|---|---|---|---|
-| 2,000 | 0.76 | 1.27 | 0.73 | 0.60 |
-| 5,000 | 2.05 | 3.13 | 1.18 | 0.72 |
-| 10,000 | 4.19 | 5.73 | 1.91 | 0.97 |
-| 20,000 | 8.96 | 11.89 | 2.96 | 1.36 |
-| 50,000 | 23.46 | 31.49 | 5.25 | 1.98 |
+| Particles spawned | LiquidFun | fluidfun, one size, 1 worker | fluidfun, one size, 6 workers | fluidfun, default sizes, 1 worker | fluidfun, default sizes, 6 workers |
+|---|---|---|---|---|---|
+| 2,000 | 0.76 | 1.27 | 0.72 | 0.73 | 0.60 |
+| 5,000 | 2.05 | 3.13 | 1.17 | 1.18 | 0.72 |
+| 10,000 | 4.19 | 5.73 | 1.97 | 1.91 | 0.97 |
+| 20,000 | 8.96 | 11.89 | 3.29 | 2.96 | 1.36 |
+| 50,000 | 23.46 | 31.49 | 7.93 | 5.25 | 1.98 |
 
 - **With the same particles on one thread, LiquidFun is faster**: fluidfun takes 1.3 to 1.7 times as
   long. Part of that is that fluidfun takes 4 substeps a step and LiquidFun 3 iterations. At 3 substeps, fluidfun
   takes 1.04 to 1.32 times as long.
+- **With the same particles on six workers**, fluidfun is level with LiquidFun's one thread at 2,000 particles, 1.8 times
+  as fast at 5,000 and 3 times as fast at 50,000.
 - **With default sizes**, fluidfun on one worker is level with LiquidFun at 2,000 particles, and 4.5 times
   as fast at 50,000. On six workers it is 1.3 to 12 times as fast.
 - **At rest**, LiquidFun has no sleep for particles, so the settled pool of 10,000 still takes 4.68 ms a
