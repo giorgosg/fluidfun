@@ -1585,6 +1585,9 @@ static inline void CollideChunks( b2fFluid* f, int start, int end, bool settling
 			// How far the particle was moved out of shapes it was already inside, which gives it no speed. Kept apart from
 			// its last position until the end, since that is where the paths below start.
 			b2Vec2 extracted = b2Vec2_zero;
+			// The speed of the shapes that moved it, each times how far it did, and the sum of how far
+			b2Vec2 carrying = b2Vec2_zero;
+			float carried = 0.0f;
 
 			int bin = BinOf( bins, f->pos[i].x, f->pos[i].y );
 			for ( int k = bins->start.data[bin], binEnd = bins->start.data[bin + 1]; k < binEnd; ++k )
@@ -1734,6 +1737,8 @@ static inline void CollideChunks( b2fFluid* f, int start, int end, bool settling
 				inward = inward > 0.0f ? inward : 0.0f;
 				float excess = push < inward ? 0.0f : push - inward;
 				extracted = b2MulAdd( extracted, excess, n );
+				carrying = b2MulAdd( carrying, excess, ( b2Vec2 ){ bodyVx, bodyVy } );
+				carried += excess;
 				if ( body->awake )
 				{
 					float reactX = moveX - excess * n.x, reactY = moveY - excess * n.y;
@@ -1759,9 +1764,17 @@ static inline void CollideChunks( b2fFluid* f, int start, int end, bool settling
 				}
 			}
 
-			if ( settling == false )
+			// Being moved out gives no speed, but it stops what speed the particle has against it, seen from the shapes that
+			// moved it. One shape has already stopped that. In a gap that narrows between two bodies their pushes nearly
+			// cancel, and what is left of them put a wedged particle back every substep while it kept its speed into the gap
+			// for good, which kept the pool around it awake.
+			float extracted2 = b2LengthSquared( extracted );
+			if ( settling == false && extracted2 > 0.0f )
 			{
-				f->prev[i] = b2OffsetPos( f->prev[i], extracted );
+				b2Vec2 motion = b2Sub( b2SubPos( f->pos[i], f->prev[i] ), extracted );
+				motion = b2MulSub( motion, h / carried, carrying );
+				float stopped = b2ClampFloat( -b2Dot( motion, extracted ) / extracted2, 0.0f, 1.0f );
+				f->prev[i] = b2OffsetPos( f->prev[i], b2MulSV( 1.0f - stopped, extracted ) );
 			}
 
 			// Pinched and left inside the shape that pushed it first: out sideways, and at rest. Its velocity is that
