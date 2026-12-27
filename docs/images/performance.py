@@ -7,11 +7,11 @@ import math
 counts = [2000, 5000, 10000, 20000, 50000]
 # ms a step, the table in performance.md
 lines = [
-	("LiquidFun, 1 thread", "#444444", "6 4", [0.78, 1.95, 4.08, 8.35, 22.16]),
-	("fluidfun, one size, 1 worker", "#5aa0dc", "", [1.36, 3.19, 6.24, 12.41, 32.77]),
-	("fluidfun, one size, 6 workers", "#174a7a", "", [0.83, 1.24, 2.01, 3.51, 8.25]),
-	("fluidfun, default sizes, 1 worker", "#e8913a", "", [0.80, 1.33, 2.09, 3.32, 5.89]),
-	("fluidfun, default sizes, 6 workers", "#8a4208", "", [0.65, 0.87, 1.20, 1.53, 2.39]),
+	("LiquidFun, 1 thread", "#444444", "6 4", [0.76, 2.05, 4.19, 8.96, 23.46]),
+	("fluidfun, one size, 1 worker", "#5aa0dc", "", [1.27, 3.13, 5.73, 11.89, 31.49]),
+	("fluidfun, one size, 6 workers", "#174a7a", "", [0.72, 1.17, 1.97, 3.29, 7.93]),
+	("fluidfun, default sizes, 1 worker", "#e8913a", "", [0.73, 1.18, 1.91, 2.96, 5.25]),
+	("fluidfun, default sizes, 6 workers", "#8a4208", "", [0.60, 0.72, 0.97, 1.36, 1.98]),
 ]
 
 W, H = 640, 400
