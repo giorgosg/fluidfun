@@ -1004,8 +1004,18 @@ typedef struct b2FluidSurfaceDef
 	const b2LiquidId* liquids;
 	int liquidCount;
 	/// How long the sides of the grid's cells are that the surface is cut along. Smaller is smoother and takes longer, by the
-	/// square of it. Zero, the default, is half of b2FluidDef::particleSpacing. Never less than a sixteenth of that.
+	/// square of it. Zero, the default, leaves it to cellsPerParticle. Never less than a sixteenth of b2FluidDef::particleSpacing.
 	float cellSize;
+	/// How many cells go across the typical particle, to fit the cells to adaptive sizes: the median size of the particles
+	/// in the view, in steps of the square root of two, and never under particleSpacing. Two is a good number. Zero, the
+	/// default, is two across particleSpacing whatever sizes there are. That is slower where the liquid is coarse, but shows
+	/// every drop at least particleSpacing across, where larger cells can miss the smallest drops, which then blink as they
+	/// fly. Not used if cellSize is set.
+	float cellsPerParticle;
+	/// With cellsPerParticle, b2FluidSurface::cellSize of the last picture of the same liquids and view, or zero, the
+	/// default, for none. The cells stay as they were until the typical particle is 1.3 times larger or smaller than they
+	/// were for, so that the surface does not flicker between two steps.
+	float lastCellSize;
 	/// How much liquid counts as inside, with 1 in the middle of liquid at rest. At 0.35, the default, a particle on its own is
 	/// about as large as its size, and a pool ends about a quarter of a particle past its outermost particles. Lower makes it
 	/// fatter and joins drops sooner.

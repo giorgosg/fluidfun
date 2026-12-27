@@ -136,6 +136,64 @@ static inline int FloorToInt( double v )
 	return (int)( v + 2.0 * B2F_SURFACE_FAR ) - 2 * B2F_SURFACE_FAR;
 }
 
+// The sizes a typical particle is rounded to: steps of the square root of two from particleSpacing up, so that liquid of
+// one size has the cells it asks for, and the grid stays put while a median drifts within a step
+#define B2F_SURFACE_STEPS 32
+static inline float StepSize( int step )
+{
+	return (float)( 1 << ( step >> 1 ) ) * ( ( step & 1 ) != 0 ? 1.41421356f : 1.0f );
+}
+static inline int NearestStep( float size )
+{
+	// Twice the logarithm of the size to base two, rounded, is the exponent of its square times the square root of two
+	float v = 1.41421356f * size * size;
+	uint32_t bits;
+	memcpy( &bits, &v, sizeof( bits ) );
+	return b2ClampInt( (int)( bits >> 23 ) - 127, 0, B2F_SURFACE_STEPS - 1 );
+}
+
+// The cell for b2FluidSurfaceDef::cellsPerParticle: from the median size of the particles in the view, rounded to a step,
+// or the last one again while the median is within B2F_SURFACE_HOLD of what it was for. A step's edge is 1.19 from its
+// middle, so the median has to go a tenth past it, and as far back again, for the cell to change twice.
+#define B2F_SURFACE_HOLD 1.3f
+static float FitCell( const b2fFluid* f, const b2FluidSurfaceDef* def, uint32_t liquids )
+{
+	const float spacing = f->def.particleSpacing, inverse = 1.0f / spacing;
+	// What the last cell was for, if it was a step's. One made with another setting does not count.
+	float last = def->lastCellSize * def->cellsPerParticle * inverse;
+	last = last > 0.5f && last < FLT_MAX && fabsf( last - StepSize( NearestStep( last ) ) ) < 1e-3f * last ? last : 0.0f;
+	const float low = last / B2F_SURFACE_HOLD, high = last * B2F_SURFACE_HOLD;
+
+	const double lowX = (double)def->origin.x + (double)def->view.lowerBound.x, highX = (double)def->origin.x + (double)def->view.upperBound.x;
+	const double lowY = (double)def->origin.y + (double)def->view.lowerBound.y, highY = (double)def->origin.y + (double)def->view.upperBound.y;
+	int counts[B2F_SURFACE_STEPS] = { 0 }, total = 0, under = 0, over = 0;
+	for ( int i = 0; i < f->count; ++i )
+	{
+		float size = b2fDrawnSize( f, i );
+		double x = (double)f->pos[i].x, y = (double)f->pos[i].y, reach = (double)( B2F_BLOB_REACH * size );
+		if ( ( liquids >> f->liquid[i] & 1u ) == 0 || size <= 0.0f || x + reach <= lowX || x - reach >= highX || y + reach <= lowY || y - reach >= highY )
+		{
+			continue;
+		}
+		size *= inverse;
+		counts[NearestStep( size )] += 1;
+		under += size < low ? 1 : 0;
+		over += size > high ? 1 : 0;
+		total += 1;
+	}
+	if ( last > 0.0f && 2 * under <= total && 2 * over <= total )
+	{
+		return def->lastCellSize;
+	}
+	int step = 0;
+	// Without any particles it stays at the finest
+	for ( int below = counts[0]; 2 * below < total; below += counts[step] )
+	{
+		step += 1;
+	}
+	return StepSize( step ) * spacing / def->cellsPerParticle;
+}
+
 typedef struct b2fSurfaceBounds
 {
 	int minX, minY, maxX, maxY;
@@ -702,6 +760,8 @@ b2FluidSurface b2Fluid_BuildSurface( b2FluidId fluidId, const b2FluidSurfaceDef*
 	B2_CHECK_DEF( def );
 	B2_CHECK_INPUT_RETURN( b2IsValidAABB( def->view ), empty );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->cellSize ) && def->cellSize >= 0.0f, empty );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->cellsPerParticle ) && def->cellsPerParticle >= 0.0f, empty );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->lastCellSize ) && def->lastCellSize >= 0.0f, empty );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->threshold ) && def->threshold > 0.0f, empty );
 	b2fFluid* f = b2fGetFluid( fluidId );
 	uint32_t liquids;
@@ -726,7 +786,11 @@ b2FluidSurface b2Fluid_BuildSurface( b2FluidId fluidId, const b2FluidSurfaceDef*
 	}
 
 	float finest = B2F_SURFACE_FINEST * f->def.particleSpacing;
-	float cellSize = def->cellSize > 0.0f ? def->cellSize : 0.5f * f->def.particleSpacing;
+	float cellSize = def->cellSize;
+	if ( cellSize == 0.0f )
+	{
+		cellSize = def->cellsPerParticle > 0.0f ? FitCell( f, def, liquids ) : 0.5f * f->def.particleSpacing;
+	}
 	cellSize = cellSize > finest ? cellSize : finest;
 	const double cell = (double)cellSize;
 	// The corners are the world's, wherever the origin is, so the surface holds still as a camera moves. They are counted

@@ -3066,6 +3066,12 @@ static int FluidInvalidDefs( void )
 		badSurface.cellSize = bad[k];
 		FLUID_REJECTS( b2Fluid_BuildSurface( fluidId, &badSurface ) );
 		badSurface = b2DefaultFluidSurfaceDef();
+		badSurface.cellsPerParticle = bad[k];
+		FLUID_REJECTS( b2Fluid_BuildSurface( fluidId, &badSurface ) );
+		badSurface = b2DefaultFluidSurfaceDef();
+		badSurface.lastCellSize = bad[k];
+		FLUID_REJECTS( b2Fluid_BuildSurface( fluidId, &badSurface ) );
+		badSurface = b2DefaultFluidSurfaceDef();
 		badSurface.threshold = bad[k];
 		FLUID_REJECTS( b2Fluid_BuildSurface( fluidId, &badSurface ) );
 		badSurface = b2DefaultFluidSurfaceDef();
@@ -4258,6 +4264,106 @@ static int FluidSurface( void )
 	return 0;
 }
 
+// Cells fitted to the particles' sizes (b2FluidSurfaceDef::cellsPerParticle)
+static int FluidSurfaceCells( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidDef def = b2DefaultFluidDef();
+	def.particleSpacing = 0.1f;
+	b2FluidId fluidId = b2CreateFluid( worldId, &def );
+	b2LiquidDef liquid = b2DefaultLiquidDef();
+	b2LiquidId waterId = b2CreateLiquid( fluidId, &liquid ), oilId = b2CreateLiquid( fluidId, &liquid );
+	const float root = sqrtf( 2.0f );
+
+	// Without liquid, two across the finest size, as by default
+	b2FluidSurfaceDef surfaceDef = b2DefaultFluidSurfaceDef();
+	surfaceDef.cellsPerParticle = 2.0f;
+	ENSURE_SMALL( b2Fluid_BuildSurface( fluidId, &surfaceDef ).cellSize - 0.05f, 1e-6f );
+
+	// Water of size 0.2 with a few fine drops on the left, and oil at the finest size on the right
+	enum
+	{
+		count = 25
+	};
+	b2Pos positions[count];
+	float sizes[count];
+	for ( int i = 0; i < count; ++i )
+	{
+		positions[i] = (b2Pos){ -3.0f + 0.2f * (float)( i % 5 ), 0.2f * (float)( i / 5 ) };
+		sizes[i] = i % 5 == 0 ? 0.1f : 0.2f;
+	}
+	b2ParticleSpawnDef spawn = b2DefaultParticleSpawnDef();
+	spawn.count = count;
+	spawn.positions = positions;
+	spawn.sizes = sizes;
+	ENSURE( b2Liquid_SpawnParticles( waterId, &spawn ) == count );
+	for ( int i = 0; i < count; ++i )
+	{
+		positions[i].x += 6.0f;
+		sizes[i] = 0.1f;
+	}
+	ENSURE( b2Liquid_SpawnParticles( oilId, &spawn ) == count );
+
+	// By the liquids drawn, and by the view, from any origin
+	b2FluidSurfaceDef one = surfaceDef;
+	one.liquidCount = 1;
+	one.liquids = &waterId;
+	b2FluidSurface s = b2Fluid_BuildSurface( fluidId, &one );
+	ENSURE( SurfaceIsSound( &s ) == 0 && s.partCount == 1 );
+	ENSURE_SMALL( s.cellSize - 0.1f, 1e-6f );
+	one.liquids = &oilId;
+	ENSURE_SMALL( b2Fluid_BuildSurface( fluidId, &one ).cellSize - 0.05f, 1e-6f );
+	one = surfaceDef;
+	one.origin = (b2Pos){ -3.0f, 0.0f };
+	one.view = (b2AABB){ { -1.0f, -1.0f }, { 1.0f, 1.0f } };
+	ENSURE_SMALL( b2Fluid_BuildSurface( fluidId, &one ).cellSize - 0.1f, 1e-6f );
+	one.origin = (b2Pos){ 3.0f, 0.0f };
+	ENSURE_SMALL( b2Fluid_BuildSurface( fluidId, &one ).cellSize - 0.05f, 1e-6f );
+	one.origin = (b2Pos){ 0.0f, 50.0f };
+	s = b2Fluid_BuildSurface( fluidId, &one );
+	ENSURE( s.partCount == 0 );
+	ENSURE_SMALL( s.cellSize - 0.05f, 1e-6f );
+
+	// At the finest size it is the default surface. A cell size given wins, and cells have a least size.
+	one = surfaceDef;
+	one.liquids = &oilId;
+	one.liquidCount = 1;
+	int vertexCount = b2Fluid_BuildSurface( fluidId, &one ).vertexCount;
+	one.cellsPerParticle = 0.0f;
+	ENSURE( vertexCount > 0 && b2Fluid_BuildSurface( fluidId, &one ).vertexCount == vertexCount );
+	one.cellsPerParticle = 2.0f;
+	one.cellSize = 0.07f;
+	ENSURE( b2Fluid_BuildSurface( fluidId, &one ).cellSize == 0.07f );
+	one.cellSize = 0.0f;
+	one.cellsPerParticle = 1000.0f;
+	ENSURE( b2Fluid_BuildSurface( fluidId, &one ).cellSize == 0.1f / 16.0f );
+
+	// One particle whose size goes back and forth over the edge between two steps, which is at 0.1 * 2^(1/4) = 0.119. The
+	// cell changes with it each time, but not with the last one given, until the size is well past the edge.
+	b2FluidRegion all = b2MakeBoxRegion( (b2Pos){ -9.0f, -9.0f }, (b2Pos){ 9.0f, 9.0f } );
+	const float tries[6] = { 0.115f, 0.123f, 0.115f, 0.135f, 0.115f, 0.105f };
+	const float alone[6] = { 1.0f, root, 1.0f, root, 1.0f, 1.0f };
+	const float held[6] = { 1.0f, 1.0f, 1.0f, root, root, 1.0f };
+	b2FluidSurfaceDef hold = surfaceDef;
+	spawn.count = 1;
+	for ( int i = 0; i < 6; ++i )
+	{
+		b2Fluid_Remove( fluidId, b2_nullLiquidId, all, FLT_MAX );
+		sizes[0] = tries[i];
+		ENSURE( b2Liquid_SpawnParticles( waterId, &spawn ) == 1 );
+		ENSURE_SMALL( b2Fluid_BuildSurface( fluidId, &surfaceDef ).cellSize - 0.05f * alone[i], 1e-6f );
+		hold.lastCellSize = b2Fluid_BuildSurface( fluidId, &hold ).cellSize;
+		ENSURE_SMALL( hold.lastCellSize - 0.05f * held[i], 1e-6f );
+	}
+	// A last cell from another setting does not hold it
+	hold.lastCellSize = 0.056f;
+	ENSURE_SMALL( b2Fluid_BuildSurface( fluidId, &hold ).cellSize - 0.05f, 1e-6f );
+
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
 // Liquid that sand has partly taken in is drawn as large as what is left of it
 static int FluidSurfaceSoaked( void )
 {
@@ -4331,6 +4437,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidDrawParticles );
 	RUN_SUBTEST( FluidSurface );
 	RUN_SUBTEST( FluidSurfaceCorners );
+	RUN_SUBTEST( FluidSurfaceCells );
 	RUN_SUBTEST( FluidSurfaceSoaked );
 	return 0;
 }

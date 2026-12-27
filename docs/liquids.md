@@ -399,7 +399,21 @@ pull them back into the screen to make the sides of a solid.
   each group in `def.liquids` and call once a group.
 - **Leave sand out.** Its grains look better drawn one by one: see the next part.
 - **`def.cellSize` trades smoothness for time.** Twice as large takes about a quarter of the time. The default is half
-  a particle.
+  of `particleSpacing`, the finest size.
+- **For pools with adaptive sizes, set `def.cellsPerParticle` to 2.** Most of a deep pool's particles are coarser than
+  `particleSpacing`, and this fits the cells to the typical one in the view, two across it. A pool of 12,500 particles
+  took a third of the time, and looked the same. Pass the last surface's `cellSize` back in `def.lastCellSize`, one for
+  each surface you draw, so that the cells do not flicker between two sizes:
+
+  ```c
+  def.cellsPerParticle = 2.0f;
+  def.lastCellSize = m_cellSize; // zero at first
+  b2FluidSurface surface = b2Fluid_BuildSurface( fluidId, &def );
+  m_cellSize = surface.cellSize;
+  ```
+
+  Keep the default where single drops matter, as in spray: cells much larger than the finest drops miss some of them,
+  which then blink as they fly. With uniform sizes it changes nothing.
 - **Turn off what you do not use**, with `def.triangles` or `def.outlines`.
 - **It lasts until the next call.** A step does not change it.
 
