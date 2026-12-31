@@ -64,6 +64,8 @@ void SampleContext::Save()
 	fprintf( file, "  \"sampleIndex\": %d,\n", sampleIndex );
 	fprintf( file, "  \"newUser\": %d,\n", false );
 	fprintf( file, "  \"drawShapes\": %s,\n", debugDraw.drawShapes ? "true" : "false" );
+	fprintf( file, "  \"drawLiquids\": %s,\n", drawLiquids ? "true" : "false" );
+	fprintf( file, "  \"drawLiquidOutlines\": %s,\n", drawLiquidOutlines ? "true" : "false" );
 	fprintf( file, "  \"showMetrics\": %s,\n", showMetrics ? "true" : "false" );
 	fprintf( file, "  \"showProfile\": %s,\n", showProfile ? "true" : "false" );
 	fprintf( file, "  \"replayKeyframeBudgetMB\": %d,\n", replayKeyframeBudgetMB );
@@ -207,6 +209,30 @@ void SampleContext::Load()
 			else if ( strncmp( s, "false", 5 ) == 0 )
 			{
 				debugDraw.drawShapes = false;
+			}
+		}
+		else if ( jsoneq( data, &tokens[i], "drawLiquids" ) == 0 )
+		{
+			const char* s = data + tokens[i + 1].start;
+			if ( strncmp( s, "true", 4 ) == 0 )
+			{
+				drawLiquids = true;
+			}
+			else if ( strncmp( s, "false", 5 ) == 0 )
+			{
+				drawLiquids = false;
+			}
+		}
+		else if ( jsoneq( data, &tokens[i], "drawLiquidOutlines" ) == 0 )
+		{
+			const char* s = data + tokens[i + 1].start;
+			if ( strncmp( s, "true", 4 ) == 0 )
+			{
+				drawLiquidOutlines = true;
+			}
+			else if ( strncmp( s, "false", 5 ) == 0 )
+			{
+				drawLiquidOutlines = false;
 			}
 		}
 		else if ( jsoneq( data, &tokens[i], "showMetrics" ) == 0 )
@@ -601,6 +627,91 @@ void Sample::Step()
 		m_profiles[m_currentProfileIndex] = b2World_GetProfile( m_worldId );
 
 		m_profileWriteIndex += 1;
+	}
+}
+
+// Liquid 0 is blue, then amber and red. Speed lightens each toward white, and liquid 0 coarser than the finest size is
+// drawn greener. Sand that takes liquid in is drawn darker the wetter it is, and asleep particles darker still.
+static void DrawParticles( Draw* draw, b2FluidId fluid, float pointSize, const float* color, bool sand )
+{
+	b2FluidParticles particles = b2Fluid_GetParticles( fluid );
+	float spacing = b2Fluid_GetParticleSpacing( fluid );
+	static const float tints[3][3] = { { 40.0f, 110.0f, 255.0f }, { 230.0f, 170.0f, 40.0f }, { 200.0f, 40.0f, 60.0f } };
+	// A scene with a colour of its own for its first liquid has the usual blue for the second
+	bool own = color != nullptr && color[0] + color[1] + color[2] > 0.0f;
+	for ( int i = 0; i < particles.count; ++i )
+	{
+		float scale = particles.sizes[i] / spacing;
+		float speed = b2MinFloat( b2Length( { particles.velocitiesX[i], particles.velocitiesY[i] } ) / 8.0f, 1.0f );
+		int liquid = particles.liquids[i];
+		const float* tint = own && liquid == 0 ? color : tints[( own ? liquid - 1 : liquid ) % 3];
+		uint32_t red = (uint32_t)( tint[0] + ( 255.0f - tint[0] ) * speed );
+		uint32_t green = (uint32_t)( tint[1] + ( 255.0f - tint[1] ) * speed );
+		uint32_t blue = (uint32_t)( tint[2] + ( 255.0f - tint[2] ) * speed );
+		if ( liquid == 0 && sand && particles.wetness != nullptr )
+		{
+			// Dark once damp, and on to darkest when soaked
+			float wet = particles.wetness[i];
+			float dark =
+				1.0f - 0.45f * b2MinFloat( wet / 0.4f, 1.0f ) - 0.3f * b2MaxFloat( ( wet - 0.4f ) / 0.6f, 0.0f );
+			red = (uint32_t)( dark * (float)red );
+			green = (uint32_t)( dark * (float)green );
+			blue = (uint32_t)( dark * (float)blue );
+		}
+		// Coarse particles show greener, which sand would not look like itself in
+		if ( scale > 1.05f && liquid == 0 && sand == false )
+		{
+			green = b2MinInt( 255, (int)( (float)green + 60.0f * scale ) );
+		}
+		if ( particles.asleep[i] != 0 )
+		{
+			red = red * 2 / 5;
+			green = green * 2 / 5;
+			blue = blue * 2 / 5;
+		}
+		DrawPoint( draw, particles.positions[i], b2MaxFloat( 1.0f, pointSize * scale ),
+				   b2HexColor( ( red << 16 ) | ( green << 8 ) | blue ) );
+	}
+}
+
+void Sample::DrawFluid( float pointSize, const float* color )
+{
+	b2FluidId fluid = b2World_GetFluid( m_worldId );
+	if ( B2_IS_NULL( fluid ) )
+	{
+		return;
+	}
+
+	if ( m_context->drawLiquids )
+	{
+		b2LiquidId ids[B2_MAX_LIQUIDS];
+		bool firstIsSand = false;
+		for ( int i = 0, count = b2Fluid_GetLiquids( fluid, ids, B2_MAX_LIQUIDS ); i < count; ++i )
+		{
+			firstIsSand |= b2Liquid_GetIndex( ids[i] ) == 0 && b2Liquid_GetDef( ids[i] ).frictionAngle > 0.0f;
+		}
+		DrawParticles( m_draw, fluid, pointSize, color, firstIsSand );
+	}
+
+	if ( m_context->drawLiquidOutlines == false )
+	{
+		return;
+	}
+
+	b2FluidSurfaceDef def = b2DefaultFluidSurfaceDef();
+	def.origin = m_camera->center;
+	def.triangles = false;
+	b2FluidSurface surface = b2Fluid_BuildSurface( fluid, &def );
+	for ( int i = 0; i < surface.loopCount; ++i )
+	{
+		const b2Vec2* points = surface.points + surface.loops[i].firstPoint;
+		int pointCount = surface.loops[i].pointCount;
+		for ( int k = 0; k < pointCount; ++k )
+		{
+			b2Pos p = b2OffsetPos( def.origin, points[k] );
+			b2Pos q = b2OffsetPos( def.origin, points[k + 1 < pointCount ? k + 1 : 0] );
+			DrawLine( m_draw, p, q, b2_colorWhite );
+		}
 	}
 }
 
@@ -1479,6 +1590,8 @@ static void DrawMenuBar( SampleContext* context )
 			}
 			ImGui::Separator();
 			ImGui::MenuItem( "Shapes", nullptr, &context->debugDraw.drawShapes );
+			ImGui::MenuItem( "Liquids", nullptr, &context->drawLiquids );
+			ImGui::MenuItem( "Liquid Outlines", nullptr, &context->drawLiquidOutlines );
 			ImGui::MenuItem( "Chain Normals", nullptr, &context->debugDraw.drawChainNormals );
 			ImGui::MenuItem( "Joints", nullptr, &context->debugDraw.drawJoints );
 			ImGui::MenuItem( "Joint Extras", nullptr, &context->debugDraw.drawJointExtras );
@@ -1896,7 +2009,7 @@ static void DrawInfoPanel( SampleContext* context, float frameTime )
 		ImGui::PopItemWidth();
 
 		ImGui::Checkbox( "Sleep##Solver", &context->enableSleep );
-		HelpMarker( "Allow bodies to sleep, reducing simulation CPU cost." );
+		HelpMarker( "Allow bodies and liquids to sleep, reducing simulation CPU cost." );
 
 		ImGui::Checkbox( "Warm Starting##Solver", &context->enableWarmStarting );
 		HelpMarker( "Enable solver warm starting which usually improves stacking stability." );
