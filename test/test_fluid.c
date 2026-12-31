@@ -3221,6 +3221,37 @@ static int FluidInvalidDefs( void )
 	ENSURE( rejectAsserts == assertsBefore + 1 );
 #endif
 
+	// Calls that change the fluid are turned away while the world steps, as from one of its callbacks
+	b2FluidDef fluidBefore = b2DefaultFluidDef();
+	b2EmitterDef faster = b2Emitter_GetDef( emitterId );
+	faster.velocity.y = -2.0f;
+	b2World* world = b2GetWorldFromId( worldId );
+	assertsBefore = rejectAsserts;
+	world->locked = true;
+	b2Fluid_SetAdaptiveDepth( fluidId, 0.5f * fluidBefore.adaptiveDepth );
+	b2Fluid_SetAdaptiveFullBox( fluidId, 0.5f );
+	b2Fluid_SetAdaptiveSteps( fluidId, 7 );
+	b2Fluid_SetSearchSubSteps( fluidId, 7 );
+	b2Fluid_SetMaxCapacity( fluidId, 123456 );
+	b2Fluid_EnableSleep( fluidId, false );
+	b2Liquid_SetCohesionBetween( waterId, oilId, 0.01f );
+	b2Liquid_SetSoaking( waterId, oilId, 1.0f );
+	b2Emitter_SetDef( emitterId, &faster );
+	b2DestroyEmitter( emitterId );
+	world->locked = false;
+#if !defined( NDEBUG ) || defined( B2_ENABLE_ASSERT )
+	ENSURE( rejectAsserts == assertsBefore + 10 );
+#endif
+	ENSURE( b2Fluid_GetAdaptiveDepth( fluidId ) == fluidBefore.adaptiveDepth );
+	ENSURE( b2Fluid_GetAdaptiveFullBox( fluidId ) == fluidBefore.adaptiveFullBox );
+	ENSURE( b2Fluid_GetAdaptiveSteps( fluidId ) == fluidBefore.adaptiveSteps );
+	ENSURE( b2Fluid_GetSearchSubSteps( fluidId ) == fluidBefore.searchSubSteps );
+	ENSURE( b2Fluid_GetMaxCapacity( fluidId ) == fluidBefore.maxCapacity );
+	ENSURE( b2Fluid_IsSleepEnabled( fluidId ) );
+	ENSURE( b2Liquid_GetCohesionBetween( waterId, oilId ) == 0.03f );
+	ENSURE( b2Liquid_GetSoaking( waterId, oilId ) == 0.0f );
+	ENSURE( b2Emitter_IsValid( emitterId ) && b2Emitter_GetDef( emitterId ).velocity.y == -1.0f );
+
 	b2SetAssertCallback( TestAssertFcn );
 	b2SetLogCallback( TestLogFcn );
 	b2DestroyWorld( worldId );

@@ -14,6 +14,9 @@ extern "C" {
  * A world has one fluid (b2CreateFluid), which holds up to B2_MAX_LIQUIDS liquids (b2CreateLiquid). A fluid starts
  * empty: fill it with the spawn calls or with emitters, and b2World_Step steps it with the bodies. Read the particles
  * back with b2Fluid_GetParticles to draw them.
+ *
+ * Call whatever changes the fluid between steps. During b2World_Step, as from one of its callbacks, such a call is turned
+ * away with an assert and does nothing.
  * @{
  */
 
