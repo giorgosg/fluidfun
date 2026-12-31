@@ -55,7 +55,7 @@ typedef struct b2World b2World;
 // Box2D may give a format of its own. 'FF' and the fork's format number, which counts changes to the fluid's records
 // and snapshot section. A file with zero here was written by Box2D itself, has no fluid records, and loads as before;
 // any other value refuses to load. Box2D's own reader ignores the field, and skips the fluid's records as unknown.
-#define B2_REC_FORK_FLUIDFUN 0x4646000Eu
+#define B2_REC_FORK_FLUIDFUN 0x4646000Fu
 // The one opcode the fluid's records go out under, each with a subop from recording_fluid_ops.inl first
 #define B2_REC_OP_FLUID 0xFE
 
@@ -175,6 +175,13 @@ typedef struct b2RecSprings
 	const b2FluidSpring* springs;
 } b2RecSprings;
 typedef b2RecSprings b2RecCType_SPRINGS;
+// The corners of a b2Liquid_SpawnOutline call
+typedef struct b2RecOutline
+{
+	int count;
+	const b2Pos* points;
+} b2RecOutline;
+typedef b2RecOutline b2RecCType_OUTLINE;
 
 // Codegen pass 1a: arg structs, generated in recording.c, declared here for call sites.
 // These are typedef'd in recording.c before the write helpers, but must be visible
@@ -274,6 +281,7 @@ void b2RecW_AMOUNT( b2RecBuffer* buf, b2FluidAmount v );
 void b2RecW_REGION( b2RecBuffer* buf, b2FluidRegion v );
 void b2RecW_PARTICLES( b2RecBuffer* buf, b2RecParticles v );
 void b2RecW_SPRINGS( b2RecBuffer* buf, b2RecSprings v );
+void b2RecW_OUTLINE( b2RecBuffer* buf, b2RecOutline v );
 
 // Record framing
 void b2RecBeginRecord( b2Recording* rec, uint8_t opcode );

@@ -851,6 +851,27 @@ b2RecSprings b2RecR_SPRINGS( b2RecReader* rdr )
 	return ( b2RecSprings ){ count, rdr->springs };
 }
 
+// The corners and the count the call returned fill the rest of their record
+b2RecOutline b2RecR_OUTLINE( b2RecReader* rdr )
+{
+	b2RecOutline v = { 0 };
+	int count = b2RecR_I32( rdr );
+	if ( rdr->ok == false || count < 0 || (int64_t)count * (int64_t)sizeof( b2Pos ) + 4 != rdr->size - rdr->cursor )
+	{
+		rdr->ok = false;
+		return v;
+	}
+	if ( b2RecReserveScratch( rdr, (void**)&rdr->particlePositions, &rdr->particlePositionCap, count, (int)sizeof( b2Pos ) ) == false )
+	{
+		return v;
+	}
+	for ( int i = 0; i < count; ++i )
+	{
+		rdr->particlePositions[i] = b2RecR_POSITION( rdr );
+	}
+	return ( b2RecOutline ){ count, rdr->particlePositions };
+}
+
 // Overflow-safe growth for the player's accumulating draw arrays. Counts come from the replay
 // itself, not the file, so this only guards the byte-size multiply. Preserves keep elements.
 static void b2RecGrow( void** data, int* capacity, int need, int keep, int elemSize )
@@ -2465,6 +2486,15 @@ static void b2RecDispatch_LiquidSpawnSprings( const b2RecArgs_LiquidSpawnSprings
 	if ( b2RecLiquidOk( rdr, id ) )
 	{
 		b2fSpawnSprings( id, a->springs.springs, a->springs.count );
+	}
+}
+
+static void b2RecDispatch_LiquidSpawnOutline( const b2RecArgs_LiquidSpawnOutline* a, b2RecReader* rdr )
+{
+	b2LiquidId id = b2RecMakeLiquidId( rdr, a->liquid );
+	if ( b2RecLiquidOk( rdr, id ) )
+	{
+		b2RecCheckCount( rdr, "spawn", b2Liquid_SpawnOutline( id, a->outline.points, a->outline.count, a->velocity ) );
 	}
 }
 

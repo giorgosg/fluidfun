@@ -69,10 +69,23 @@ b2Liquid_SpawnBox( oilId, (b2Pos){ -4.0f, 2.0f }, (b2Pos){ 4.0f, 2.5f }, b2Vec2_
 b2Liquid_SpawnCircle( waterId, (b2Pos){ -2.0f, 5.0f }, 0.4f, (b2Vec2){ 3.0f, 0.0f } );
 ```
 
-There are also `b2Liquid_SpawnCapsule` and `b2Liquid_SpawnPolygon`. A few things to know:
+There are also `b2Liquid_SpawnCapsule`, `b2Liquid_SpawnPolygon` for a convex polygon, and `b2Liquid_SpawnOutline` for
+any closed outline, such as a pool drawn to fit a valley or a cave:
+
+```c
+b2Pos pool[] = { { -4.0f, 2.0f }, { -3.0f, 0.5f }, { 0.0f, 1.2f }, { 2.0f, 0.3f }, { 4.0f, 2.0f } };
+b2Liquid_SpawnOutline( waterId, pool, 5, b2Vec2_zero );
+```
+
+The corners go in order, clockwise or not, and may go in. The lines must not cross: `b2IsValidOutline` tells whether an
+outline can be filled, so an editor can ask while one is being drawn. To leave an island dry, go in to it along a line,
+round it the other way, and back out along the same line. The sample *Draw A Pool* draws outlines with the mouse.
+
+A few things to know:
 
 - **Spawning goes round shapes.** Points inside a solid shape, or very close to one, are left out. So
-  create the bodies first, then spawn the pool over them.
+  create the bodies first, then spawn the pool over them. A chain has no inside, so liquid spawned beyond
+  its front stays behind it: keep a pool's outline from reaching through one.
 - **Spawning does not go round liquid.** Liquid spawned inside other liquid is crammed in, and bursts out
   in the next step. Spawn where there is none.
 - **A large spawn costs time once**, in the next step, while its particles find their sizes. Spawn big
@@ -90,10 +103,11 @@ b2Liquid_PreviewBox( waterId, lower, upper, positions, count );
 b2Liquid_SpawnBox( waterId, lower, upper, b2Vec2_zero );
 ```
 
-The others are `b2Liquid_PreviewCircle`, `b2Liquid_PreviewCapsule` and `b2Liquid_PreviewPolygon`. They return how
-many particles the spawn would add, even when the array has room for fewer. That number times
-0.866 particleSpacing² is the area the liquid fills at rest. The next step after a spawn merges particles away from
-the surface into fewer, larger ones, so the liquid soon has fewer particles than the preview showed, but the same area.
+The others are `b2Liquid_PreviewCircle`, `b2Liquid_PreviewCapsule`, `b2Liquid_PreviewPolygon` and
+`b2Liquid_PreviewOutline`. They return how many particles the spawn would add, even when the array has room for
+fewer. That number times 0.866 particleSpacing² is the area the liquid fills at rest. The next step after a
+spawn merges particles away from the surface into fewer, larger ones, so the liquid soon has fewer particles
+than the preview showed, but the same area.
 
 To save liquid and make it again, in another world or a level file, read the particles and hand them to
 `b2Liquid_SpawnParticles`:
