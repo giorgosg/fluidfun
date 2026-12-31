@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-// Double density relaxation (Clavet et al. 2005) with viscosity, run as parallel passes over sorted particles. Viscosity
-// shares the move pass and the pairs the density pass found, each pair of awake particles found and worked out once. Pressure can be kept from pulling, with cohesion as a
-// separate pull. Liquids with springs get Clavet's springs and plasticity in a pass of their own before it.
+// Double density relaxation (Clavet et al. 2005) with damping, their viscosity, run as parallel passes over sorted
+// particles. Damping shares the move pass and the pairs the density pass found, each pair of awake particles found and
+// worked out once. Pressure can be kept from pulling, with cohesion as a separate pull. Liquids with springs get Clavet's
+// springs and plasticity in a pass of their own before it.
 #include "fluid_internal.h"
 
 #include "physics_world.h"
@@ -39,7 +40,7 @@ static inline int DensitySums( const b2fFluid* f, int i, const b2fSpan spans[2],
 // Densities for one particle of the shell, from current positions, keeping each neighbour within reach for ShellWakes. A
 // pair uses the mean of the two sizes and weights the other particle by its area, which keeps moves equal and opposite in
 // momentum when sizes differ. A neighbour of a liquid this particle's liquid does not push on is not counted and not
-// kept, so no pair move, viscosity or cohesion acts between them either. The loop over the neighbours is
+// kept, so no pair move, damping or cohesion acts between them either. The loop over the neighbours is
 // b2fDensityW4 or W8, which sum in eight partial sums in a fixed order, so every width gives the same result.
 static inline void Density( b2fFluid* f, int i, b2fPair* pairs, float* density, float* nearDensity, int width )
 {
@@ -238,7 +239,7 @@ static void ApplyTask( int start, int end, int worker, void* context )
 			f->dx[i] *= scale;
 			f->dy[i] *= scale;
 		}
-		// Viscosity changes velocity, and the position follows it for the rest of the substep. Velocity itself is
+		// Damping changes velocity, and the position follows it for the rest of the substep. Velocity itself is
 		// derived from the change in position at the end of the substep, so only the position needs the change.
 		f->pos[i].x += f->dx[i] + dt * f->viscX[i];
 		f->pos[i].y += f->dy[i] + dt * f->viscY[i];
@@ -982,13 +983,13 @@ static void PairSettings( b2fFluid* f )
 	{
 		const b2LiquidDef* def = &f->liquids[a].def;
 		f->pairPressure[a] = ( b2fPairPressure ){ scale * def->tuning.stiffness, scale * def->tuning.nearStiffness, def->tuning.tensilePressure };
-		set->viscous = set->viscous || ( f->liquids[a].alive && ( def->viscosity > 0.0f || def->tuning.quadraticViscosity > 0.0f ) );
+		set->viscous = set->viscous || ( f->liquids[a].alive && ( def->damping > 0.0f || def->tuning.impactDamping > 0.0f ) );
 		for ( int b = 0; b < f->liquidCount; ++b )
 		{
 			const b2fLiquidPair* pair = &f->liquidPairs[a][b];
 			float pull = set->sized ? 0.5f * pair->cohesion * step : 0.5f * pair->cohesion * step * h;
-			f->pairTerms[a][b] = ( b2fPairTerms ){ pair->weight, pull, 0.5f * dt * pair->viscosity,
-												  0.5f * dt * pair->quadraticViscosity };
+			f->pairTerms[a][b] = ( b2fPairTerms ){ pair->weight, pull, 0.5f * dt * pair->damping,
+												  0.5f * dt * pair->impactDamping };
 		}
 	}
 	set->one = f->pairTerms[0][0];

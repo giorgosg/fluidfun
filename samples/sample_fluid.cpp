@@ -86,9 +86,9 @@ public:
 		changed |= ImGui::SliderFloat( "Tensile pressure", &m_def->liquid.tuning.tensilePressure, 0.0f, 1.0f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Cohesion", &m_def->liquid.cohesion, 0.0f, 0.25f, "%.3f" );
 		changed |= ImGui::SliderFloat( "Adhesion", &m_def->liquid.adhesion, 0.0f, 0.5f, "%.3f" );
-		changed |= ImGui::SliderFloat( "Viscosity", &m_def->liquid.viscosity, 0.0f, 20.0f, "%.2f" );
-		changed |= ImGui::SliderFloat( "Thickness, m^2/s", &m_def->liquid.kinematicViscosity, 0.0f, 50.0f, "%.2f", ImGuiSliderFlags_Logarithmic );
-		changed |= ImGui::SliderFloat( "Quad viscosity", &m_def->liquid.tuning.quadraticViscosity, 0.0f, 5.0f, "%.2f" );
+		changed |= ImGui::SliderFloat( "Damping", &m_def->liquid.damping, 0.0f, 20.0f, "%.2f" );
+		changed |= ImGui::SliderFloat( "Viscosity, m^2/s", &m_def->liquid.viscosity, 0.0f, 50.0f, "%.2f", ImGuiSliderFlags_Logarithmic );
+		changed |= ImGui::SliderFloat( "Impact damping", &m_def->liquid.tuning.impactDamping, 0.0f, 5.0f, "%.2f" );
 		changed |= ImGui::SliderFloat( "Fast speed (0 off)", &m_def->liquid.tuning.adaptiveSpeed, 0.0f, 12.0f, "%.1f" );
 		// Only some steps change sizes, so the last count that was not zero
 		m_sizeChanges = p.sizeChanges > 0 ? p.sizeChanges : m_sizeChanges;
@@ -298,7 +298,7 @@ public:
 				{
 					b2Pos at = b2Body_GetPosition( m_crates[i] );
 					b2Pos surface;
-					m_level[i] = b2Fluid_GetSurfaceHeight( m_fluid, { at.x, 0.5f * s_depth }, &surface ) ? (float)surface.y : s_depth;
+					m_level[i] = b2Fluid_FindSurface( m_fluid, { at.x, 0.5f * s_depth }, &surface ) ? (float)surface.y : s_depth;
 					b2Body_SetLinearVelocity( m_crates[i], { 0.0f, -s_lowerSpeed } );
 				}
 				m_phase = phase_lowering;
@@ -527,7 +527,7 @@ public:
 
 		// The pool's level, read at the end of it farther from the bucket
 		b2Pos surface;
-		if ( b2Fluid_GetSurfaceHeight( m_fluid, { origin.x > 0.0f ? 0.5f - s_poolHalf : s_poolHalf - 0.5f, 0.0f }, &surface ) )
+		if ( b2Fluid_FindSurface( m_fluid, { origin.x > 0.0f ? 0.5f - s_poolHalf : s_poolHalf - 0.5f, 0.0f }, &surface ) )
 		{
 			b2Pos left = b2Body_GetWorldPoint( m_bucket, { -s_rimHalf, s_height } );
 			b2Pos right = b2Body_GetWorldPoint( m_bucket, { s_rimHalf, s_height } );

@@ -530,7 +530,7 @@ uint64_t b2fHashFluid( const b2World* world, uint64_t hash, bool deep )
 		hash = ( hash ^ (uint64_t)emitter->alive ) * B2_SNAP_FNV_PRIME;
 		hash = MixBits( hash, &emitter->travel, sizeof( float ) );
 		hash = MixBits( hash, &emitter->rows, sizeof( int ) );
-		hash = MixBits( hash, &emitter->def.area, sizeof( float ) );
+		hash = MixBits( hash, &emitter->def.supply, sizeof( float ) );
 	}
 	hash = MixBits( hash, &f->coarsenLiquids, sizeof( f->coarsenLiquids ) );
 	for ( int k = 0; k < f->coarsenNot.count; ++k )

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Implicit viscosity: liquids with b2LiquidDef::kinematicViscosity drag on every neighbour, sliding past or pulling
+// Implicit viscosity: liquids with b2LiquidDef::viscosity drag on every neighbour, sliding past or pulling
 // away as well as closing in, and stay stable however thick.
 //
 // After Weiler et al. 2018, "A Physically Consistent Implicit Viscosity Solver for SPH Fluids", section 4. Each pair
@@ -80,7 +80,7 @@ typedef struct b2fViscousPass
 
 static inline float Viscosity( const b2fFluid* f, int i )
 {
-	return f->liquids[f->liquid[i]].def.kinematicViscosity;
+	return f->liquids[f->liquid[i]].def.viscosity;
 }
 
 static inline float Mass( const b2fFluid* f, int i )

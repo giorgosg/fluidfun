@@ -184,9 +184,9 @@ static void ApplySettings( LabDef* def )
 		{ "LAB_COHESION", &def->liquid.cohesion },
 		{ "LAB_ADHESION", &def->liquid.adhesion },
 		{ "LAB_GRAVITY", &def->liquid.gravityScale },
+		{ "LAB_DAMPING", &def->liquid.damping },
+		{ "LAB_IMPACT_DAMPING", &def->liquid.tuning.impactDamping },
 		{ "LAB_VISCOSITY", &def->liquid.viscosity },
-		{ "LAB_QUADRATIC", &def->liquid.tuning.quadraticViscosity },
-		{ "LAB_THICK", &def->liquid.kinematicViscosity },
 		{ "LAB_ADAPTIVE", &def->liquid.tuning.adaptiveRatio },
 		{ "LAB_ADAPTIVE_DEPTH", &def->fluid.adaptiveDepth },
 		{ "LAB_FAST", &def->liquid.tuning.adaptiveSpeed },
@@ -1027,7 +1027,7 @@ int main( int argc, char** argv )
 						{
 							continue;
 						}
-						b2FluidBodyState state = b2Fluid_GetBodyState( fluid, scene.bodies[k] );
+						b2FluidBodyState state = b2Body_GetLiquidState( scene.bodies[k] );
 						float weight = b2Body_GetMass( scene.bodies[k] ) * g;
 						// The body's extent from its polygons' corners, since the bounds Box2D keeps are padded
 						b2ShapeId shapes[16];
@@ -1051,7 +1051,7 @@ int main( int argc, char** argv )
 						}
 						float level = 0.0f;
 						b2Pos beside = { right + 2.0f * def.fluid.particleSpacing, low }, surface = beside;
-						if ( high > low && b2Fluid_GetSurfaceHeight( fluid, beside, &surface ) )
+						if ( high > low && b2Fluid_FindSurface( fluid, beside, &surface ) )
 						{
 							level = (float)( ( surface.y - low ) / ( high - low ) );
 							level = level < 0.0f ? 0.0f : ( level > 1.0f ? 1.0f : level );

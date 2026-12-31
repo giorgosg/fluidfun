@@ -72,10 +72,10 @@ This fork's fluid (`box2d/fluidfun.h`) is recorded and snapshotted with the worl
 changes the fluid is recorded: `b2CreateFluid`, `b2DestroyFluid`, the `b2Fluid_Set*` setters and
 `b2Fluid_EnableSleep`,
 `b2CreateLiquid`, `b2DestroyLiquid`, `b2Liquid_SetDef`, `b2Liquid_SetCohesionBetween`,
-`b2Liquid_SetSoaking`, the `b2Liquid_Spawn*` calls, `b2Fluid_Remove`, `b2Fluid_Accelerate`, `b2Fluid_BlendVelocity`,
+`b2Liquid_SetSoaking`, the `b2Liquid_Spawn*` calls, `b2Fluid_Remove`, `b2Fluid_AddVelocity`, `b2Fluid_BlendVelocity`,
 `b2Fluid_Explode`, `b2CreateEmitter`, `b2DestroyEmitter` and `b2Emitter_SetDef`. `b2World_Explode`
 throws the liquid itself, so its record covers both. Queries and events (`b2Fluid_GetParticles`, `b2Fluid_GetDrawParticles`,
-`b2Fluid_Measure`, `b2Fluid_GetSurfaceHeight`, `b2Fluid_BuildSurface`, `b2Fluid_GetEvents`, the `b2Liquid_Preview*` calls and the rest) are not recorded,
+`b2Fluid_Measure`, `b2Fluid_FindSurface`, `b2Fluid_BuildSurface`, `b2Fluid_GetEvents`, the `b2Liquid_Preview*` calls and the rest) are not recorded,
 as Box2D records none of its own; on replay they give the same answers from the same state.
 
 What the fluid does inside a step, gathering shapes from the broad-phase trees, keeping bodies in

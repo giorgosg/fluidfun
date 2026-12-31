@@ -686,8 +686,8 @@ b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr )
 {
 	b2LiquidDef def = b2DefaultLiquidDef();
 	def.density = b2RecR_F32( rdr );
+	def.damping = b2RecR_F32( rdr );
 	def.viscosity = b2RecR_F32( rdr );
-	def.kinematicViscosity = b2RecR_F32( rdr );
 	def.cohesion = b2RecR_F32( rdr );
 	def.adhesion = b2RecR_F32( rdr );
 	def.friction = b2RecR_F32( rdr );
@@ -706,7 +706,7 @@ b2LiquidDef b2RecR_LIQUIDDEF( b2RecReader* rdr )
 	t->stiffness = b2RecR_F32( rdr );
 	t->nearStiffness = b2RecR_F32( rdr );
 	t->tensilePressure = b2RecR_F32( rdr );
-	t->quadraticViscosity = b2RecR_F32( rdr );
+	t->impactDamping = b2RecR_F32( rdr );
 	t->buoyancyAssist = b2RecR_F32( rdr );
 	t->addedMass = b2RecR_F32( rdr );
 	t->adaptiveRatio = b2RecR_F32( rdr );
@@ -728,7 +728,7 @@ b2EmitterDef b2RecR_EMITTERDEF( b2RecReader* rdr )
 	def.point2 = b2RecR_POSITION( rdr );
 	def.velocity = b2RecR_VEC2( rdr );
 	def.enabled = b2RecR_BOOL( rdr );
-	def.area = b2RecR_F32( rdr );
+	def.supply = b2RecR_F32( rdr );
 	return def;
 }
 
@@ -2489,14 +2489,14 @@ static void b2RecDispatch_FluidRemove( const b2RecArgs_FluidRemove* a, b2RecRead
 	}
 }
 
-static void b2RecDispatch_FluidAccelerate( const b2RecArgs_FluidAccelerate* a, b2RecReader* rdr )
+static void b2RecDispatch_FluidAddVelocity( const b2RecArgs_FluidAddVelocity* a, b2RecReader* rdr )
 {
 	b2FluidId id = b2RecMakeFluidId( rdr, a->fluid );
 	b2LiquidId liquid = b2RecMakeLiquidId( rdr, a->liquid );
 	if ( b2RecFluidOk( rdr, id ) && b2RecLiquidOk( rdr, liquid ) )
 	{
 		b2RecCheckCount( rdr, "accelerate",
-						 b2Fluid_Accelerate( id, liquid, b2RecMakeRegion( rdr, a->region ), a->velocityChange ) );
+						 b2Fluid_AddVelocity( id, liquid, b2RecMakeRegion( rdr, a->region ), a->velocityChange ) );
 	}
 }
 

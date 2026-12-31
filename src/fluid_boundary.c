@@ -2022,7 +2022,7 @@ static float SubmergedShare( const b2fFluid* f, const b2fBody* body, const b2fRe
 // along the direction away from the other shape: a body lighter than the liquid lifts off, a heavier one stays down,
 // and as particles fill the gap their push takes over and this fades. Reading the pressure in the gap from the depth
 // instead had to be right to a few percent of that pressure, many times the body's buoyancy in deep liquid, to tell
-// the two apart. It never pulls. The share of the body under liquid is the one b2Fluid_GetBodyState
+// the two apart. It never pulls. The share of the body under liquid is the one b2Body_GetLiquidState
 // reports.
 static void ApplyPatches( b2fFluid* f, b2fReaction* totals )
 {
@@ -2117,7 +2117,7 @@ static void ApplyPatches( b2fFluid* f, b2fReaction* totals )
 	}
 }
 
-// What b2Fluid_GetBodyState reports, summed over the step: the liquid's push once patches are applied, before added
+// What b2Body_GetLiquidState reports, summed over the step: the liquid's push once patches are applied, before added
 // mass shares the body's change of motion with the liquid, and the share of the body under liquid, the one patches
 // use, and all of it with liquid all the way round. Nothing here feeds back into the liquid or the bodies, except
 // sleep: an awake body with liquid within reach does not fall asleep this step, and a sleeping one wakes after it

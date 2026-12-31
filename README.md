@@ -94,7 +94,7 @@ b2EmitterId tapId = b2CreateEmitter( waterId, &tap );
 // Each frame. A drain is a sensor shape emptied between steps, and a fan one whose liquid is pushed along at
 // 5 m/s^2; then the world steps its fluid with the bodies.
 b2Fluid_Remove( fluid, b2_nullLiquidId, b2MakeShapeRegion( drainShapeId ), FLT_MAX );
-b2Fluid_Accelerate( fluid, b2_nullLiquidId, b2MakeShapeRegion( fanShapeId ), (b2Vec2){ 5.0f / 60.0f, 0.0f } );
+b2Fluid_AddVelocity( fluid, b2_nullLiquidId, b2MakeShapeRegion( fanShapeId ), (b2Vec2){ 5.0f / 60.0f, 0.0f } );
 b2World_Step( worldId, 1.0f / 60.0f, 4 );
 
 // What the fluid gives back is good until the next step or change to the fluid. Particles change order every step;
@@ -113,7 +113,7 @@ b2FluidSurface surface = b2Fluid_BuildSurface( fluid, &surfaceDef );
 // draw surface.vertices, three a triangle, surface.vertexCount in all
 
 // What the liquid did to a body over the last step, and what began and ended, as Box2D gives sensor events
-b2FluidBodyState state = b2Fluid_GetBodyState( fluid, crateId );
+b2FluidBodyState state = b2Body_GetLiquidState( crateId );
 if ( state.inLiquid )
 {
 	// state.submerged, from 0 to 1, and the liquid's push, state.force and state.torque
@@ -121,7 +121,7 @@ if ( state.inLiquid )
 b2FluidEvents events = b2Fluid_GetEvents( fluid );
 for ( int i = 0; i < events.sensorBeginCount; ++i )
 {
-	// events.sensorBeginEvents[i].liquidId reached .sensorShapeId; b2Fluid_GetSensorArea says how much of it is there
+	// events.sensorBeginEvents[i].liquidId reached .sensorShapeId; b2Shape_GetLiquidArea says how much of it is there
 }
 
 // Destroying the world destroys its fluid too

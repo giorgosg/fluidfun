@@ -48,7 +48,7 @@ B2_REC_FLUID_OP( 0x26, LiquidSpawnOutline, RET_I32, ARG( LIQUIDID, liquid ) ARG(
 
 B2_REC_FLUID_OP( 0x30, FluidRemove, RET_AMOUNT,
 				 ARG( FLUIDID, fluid ) ARG( LIQUIDID, liquid ) ARG( REGION, region ) ARG( F32, maxArea ) )
-B2_REC_FLUID_OP( 0x31, FluidAccelerate, RET_I32,
+B2_REC_FLUID_OP( 0x31, FluidAddVelocity, RET_I32,
 				 ARG( FLUIDID, fluid ) ARG( LIQUIDID, liquid ) ARG( REGION, region ) ARG( VEC2, velocityChange ) )
 B2_REC_FLUID_OP( 0x32, FluidBlendVelocity, RET_I32,
 				 ARG( FLUIDID, fluid ) ARG( LIQUIDID, liquid ) ARG( REGION, region ) ARG( VEC2, velocity ) ARG( F32, share ) )

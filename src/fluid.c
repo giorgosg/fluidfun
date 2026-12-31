@@ -21,7 +21,7 @@ b2LiquidDef b2DefaultLiquidDef( void )
 	def.tuning.tensilePressure = 0.5f;
 	def.cohesion = 0.02f;
 	def.adhesion = 0.02f;
-	def.viscosity = 0.5f;
+	def.damping = 0.5f;
 	def.friction = 0.1f;
 	def.gravityScale = 1.0f;
 	def.tuning.buoyancyAssist = 1.0f;
@@ -66,7 +66,7 @@ b2LiquidDef b2MakeHoneyDef( void )
 	def.cohesion = 0.2f;
 	def.adhesion = 0.05f;
 	def.friction = 0.85f;
-	def.kinematicViscosity = 1.0f * b2_lengthUnitsPerMeter * b2_lengthUnitsPerMeter;
+	def.viscosity = 1.0f * b2_lengthUnitsPerMeter * b2_lengthUnitsPerMeter;
 	// Uniform sizes: coarse particles cannot settle into place in liquid this thick, and a 3 m pool stood 15% too high
 	// (box2d-fluids findings section 165)
 	def.tuning.adaptiveRatio = 1.0f;
@@ -89,7 +89,7 @@ b2LiquidDef b2MakeSlimeDef( void )
 	b2LiquidDef def = b2DefaultLiquidDef();
 	def.cohesion = 0.25f;
 	def.adhesion = 0.05f;
-	def.viscosity = 10.0f;
+	def.damping = 10.0f;
 	def.friction = 0.5f;
 	def.tuning.spawnSpacing = 0.97f;
 	return def;
@@ -175,8 +175,8 @@ static bool IsValidLiquidDef( const b2LiquidDef* def )
 {
 	B2_CHECK_DEF( def );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->density ) && def->density > 0.0f, false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->damping ) && def->damping >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->viscosity ) && def->viscosity >= 0.0f, false );
-	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->kinematicViscosity ) && def->kinematicViscosity >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->cohesion ) && def->cohesion >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->adhesion ) && def->adhesion >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->friction ) && 0.0f <= def->friction && def->friction <= 1.0f, false );
@@ -193,7 +193,7 @@ static bool IsValidLiquidDef( const b2LiquidDef* def )
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->stiffness ) && t->stiffness >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->nearStiffness ) && t->nearStiffness >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->tensilePressure ) && 0.0f <= t->tensilePressure && t->tensilePressure <= 1.0f, false );
-	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->quadraticViscosity ) && t->quadraticViscosity >= 0.0f, false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->impactDamping ) && t->impactDamping >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->buoyancyAssist ) && t->buoyancyAssist >= 0.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->addedMass ) && 0.0f <= t->addedMass && t->addedMass <= 1.0f, false );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( t->adaptiveRatio ) && t->adaptiveRatio >= 1.0f, false );
@@ -354,7 +354,7 @@ void b2fUpdateLiquids( b2fFluid* f )
 			f->adaptive = f->adaptive || adaptive;
 			fastSpeed = fastSpeed || ( adaptive && liquid->def.tuning.adaptiveSpeed > 0.0f );
 			f->springy = f->springy || liquid->def.springStiffness > 0.0f;
-			f->thick = f->thick || liquid->def.kinematicViscosity > 0.0f;
+			f->thick = f->thick || liquid->def.viscosity > 0.0f;
 			f->springLiquids |= liquid->def.springStiffness > 0.0f ? b2fLiquidBit( a ) : 0u;
 			f->grainLiquids |= liquid->def.frictionAngle > 0.0f ? b2fLiquidBit( a ) : 0u;
 			f->grainSine[a] = b2ComputeCosSin( liquid->def.frictionAngle ).sine;
@@ -403,8 +403,8 @@ void b2fUpdateLiquids( b2fFluid* f )
 			f->liquidPairs[a][b] = ( b2fLiquidPair ){
 				.cohesion = f->cohesionBetween[a][b],
 				.weight = sum > 0.0f ? 2.0f * db->density / sum : 1.0f,
-				.viscosity = 0.5f * ( da->viscosity + db->viscosity ),
-				.quadraticViscosity = 0.5f * ( da->tuning.quadraticViscosity + db->tuning.quadraticViscosity ),
+				.damping = 0.5f * ( da->damping + db->damping ),
+				.impactDamping = 0.5f * ( da->tuning.impactDamping + db->tuning.impactDamping ),
 			};
 		}
 	}

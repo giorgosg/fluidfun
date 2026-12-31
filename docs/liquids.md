@@ -172,7 +172,7 @@ closed.enabled = false;
 b2Emitter_SetDef( tapId, &closed );
 ```
 
-An emitter runs until you stop it. To pour a fixed amount, set `area`, in square metres: with 2 it pours 2 m²
+An emitter runs until you stop it. To pour a fixed amount, set `supply`, in square metres: with 2 it pours 2 m²
 and stops, short by less than one particle. `b2Emitter_GetDef` tells how much is left.
 
 ### Removing liquid
@@ -212,7 +212,7 @@ b2EmitterDef outlet = b2DefaultEmitterDef();
 outlet.point1 = (b2Pos){ -4.0f, 8.0f };
 outlet.point2 = (b2Pos){ -3.0f, 8.0f };
 outlet.velocity = (b2Vec2){ 0.0f, -2.0f };
-outlet.area = 0.0f;
+outlet.supply = 0.0f;
 b2EmitterId outletId = b2CreateEmitter( waterId, &outlet );
 ```
 
@@ -221,7 +221,7 @@ Then top it up from the sump before each step:
 ```c
 const float pipe = 0.5f; // the most the pump holds, in square metres
 b2EmitterDef outlet = b2Emitter_GetDef( outletId );
-outlet.area += b2Fluid_Remove( fluidId, waterId, b2MakeShapeRegion( sumpId ), pipe - outlet.area ).area;
+outlet.supply += b2Fluid_Remove( fluidId, waterId, b2MakeShapeRegion( sumpId ), pipe - outlet.supply ).area;
 b2Emitter_SetDef( outletId, &outlet );
 ```
 
@@ -265,11 +265,11 @@ kinematic bodies and at 0 for shapes on dynamic ones, since liquid that clings t
 
 ### What the liquid did to a body
 
-`b2Fluid_GetBodyState` tells you about the last step. Use it to slow a swimming character, or to play a
+`b2Body_GetLiquidState` tells you about the last step. Use it to slow a swimming character, or to play a
 sound:
 
 ```c
-b2FluidBodyState state = b2Fluid_GetBodyState( fluidId, crateId );
+b2FluidBodyState state = b2Body_GetLiquidState( crateId );
 if ( state.inLiquid && state.submerged > 0.8f )
 {
 	// Mostly under. state.liquidId is the liquid it is in, and state.force how hard that pushes it.
@@ -329,8 +329,8 @@ bucket wants water, not oil:
 
 ```c
 // The area each liquid in the sensor fills when still, in square metres
-float water = b2Fluid_GetSensorArea( fluidId, bucketSensorId, waterId );
-float oil = b2Fluid_GetSensorArea( fluidId, bucketSensorId, oilId );
+float water = b2Shape_GetLiquidArea( bucketSensorId, waterId );
+float oil = b2Shape_GetLiquidArea( bucketSensorId, oilId );
 if ( water > 0.9f * bucketArea && oil < 0.05f * water )
 {
 	// filled with water
@@ -351,7 +351,7 @@ b2FluidAmount amount = b2Fluid_Measure( fluidId, waterId, box );
 
 // How high the liquid stands at x = 1
 b2Pos surface;
-if ( b2Fluid_GetSurfaceHeight( fluidId, (b2Pos){ 1.0f, 1.0f }, &surface ) )
+if ( b2Fluid_FindSurface( fluidId, (b2Pos){ 1.0f, 1.0f }, &surface ) )
 {
 	// the surface is at surface.y
 }
@@ -368,7 +368,7 @@ step. They push only the liquid: bodies feel it through the liquid that reaches 
 // A fan: accelerate the liquid in a box upward at 20 m/s^2
 float timeStep = 1.0f / 60.0f;
 b2FluidRegion fan = b2MakeBoxRegion( (b2Pos){ -1.0f, 0.0f }, (b2Pos){ 1.0f, 3.0f } );
-b2Fluid_Accelerate( fluidId, b2_nullLiquidId, fan, (b2Vec2){ 0.0f, 20.0f * timeStep } );
+b2Fluid_AddVelocity( fluidId, b2_nullLiquidId, fan, (b2Vec2){ 0.0f, 20.0f * timeStep } );
 
 // A current: each step, move the liquid's velocity a tenth of the way to 2 m/s
 b2Fluid_BlendVelocity( fluidId, b2_nullLiquidId, box, (b2Vec2){ 2.0f, 0.0f }, 0.1f );

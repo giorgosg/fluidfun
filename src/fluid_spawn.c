@@ -949,7 +949,7 @@ b2EmitterDef b2DefaultEmitterDef( void )
 	b2EmitterDef def = { 0 };
 	def.point2 = (b2Pos){ b2_lengthUnitsPerMeter, 0.0f };
 	def.enabled = true;
-	def.area = FLT_MAX;
+	def.supply = FLT_MAX;
 	def.internalValue = B2_SECRET_COOKIE;
 	return def;
 }
@@ -961,7 +961,7 @@ static bool IsValidEmitterDef( const b2EmitterDef* def, uint16_t world0 )
 	B2_CHECK_INPUT_RETURN( B2_IS_NULL( def->bodyId ) || ( def->bodyId.world0 == world0 && b2Body_IsValid( def->bodyId ) ), false );
 	B2_CHECK_INPUT_RETURN( b2IsValidPos( def->point1 ) && b2IsValidPos( def->point2 ), false );
 	B2_CHECK_INPUT_RETURN( b2IsValidVec2( def->velocity ), false );
-	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->area ) && def->area >= 0.0f, false );
+	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->supply ) && def->supply >= 0.0f, false );
 	return true;
 }
 
@@ -1200,11 +1200,11 @@ void b2fStepEmitters( b2fFluid* f, float timeStep )
 		while ( emitter->travel >= rowSpacing )
 		{
 			int filled = count;
-			if ( def->area < (float)count * particleArea )
+			if ( def->supply < (float)count * particleArea )
 			{
 				// The quotient can round up past what is left
-				filled = (int)( def->area / particleArea );
-				filled -= (float)filled * particleArea > def->area ? 1 : 0;
+				filled = (int)( def->supply / particleArea );
+				filled -= (float)filled * particleArea > def->supply ? 1 : 0;
 			}
 			if ( filled == 0 )
 			{
@@ -1237,7 +1237,7 @@ void b2fStepEmitters( b2fFluid* f, float timeStep )
 				b2Pos middle = b2OffsetPos( point1, b2MulAdd( ahead, 0.5f, mouth ) );
 				WakeAround( f, emitter->liquid, middle, 0.5f * b2AbsFloat( mouth.x ), 0.5f * b2AbsFloat( mouth.y ) );
 			}
-			emitter->def.area -= (float)added * particleArea;
+			emitter->def.supply -= (float)added * particleArea;
 		}
 	}
 }

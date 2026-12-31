@@ -62,14 +62,14 @@ static int PushInRegion( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRegion r
 	return PushInside( f, liquid, &outline, push );
 }
 
-int b2Fluid_Accelerate( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRegion region, b2Vec2 velocityChange )
+int b2Fluid_AddVelocity( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRegion region, b2Vec2 velocityChange )
 {
 	B2_CHECK_INPUT_RETURN( b2IsValidVec2( velocityChange ), 0 );
 	b2fFluid* f;
 	int pushed = PushInRegion( fluidId, liquidId, region, ( Push ){ velocityChange, b2Vec2_zero, 0.0f }, &f );
 	if ( f != NULL )
 	{
-		B2_REC_CREATE( f->world, FluidAccelerate, pushed, fluidId, liquidId, region, velocityChange );
+		B2_REC_CREATE( f->world, FluidAddVelocity, pushed, fluidId, liquidId, region, velocityChange );
 	}
 	return pushed;
 }
