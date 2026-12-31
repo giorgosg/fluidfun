@@ -1165,9 +1165,9 @@ bool b2fShapeDistance( const b2fShape* s, b2Vec2 p, float* distance, b2Vec2* nor
 	}
 }
 
-// Whether a point lies on or in a shape, to within a tolerance. A chain segment has no inside, so a point just behind
-// one is on it too.
-static bool Buries( const b2fFluid* f, const b2fShape* s, b2Pos point, float tolerance )
+// How far a point is from a shape, zero or less in it. A chain segment has no inside, so a point just behind one is just
+// as near to it.
+static float Clearance( const b2fFluid* f, const b2fShape* s, b2Pos point )
 {
 	const b2fBody* body = f->bodies.data + s->bodyIndex;
 	b2Vec2 local = b2InvRotateVector( body->motion.rotation, b2SubPos( point, body->origin ) );
@@ -1176,16 +1176,16 @@ static bool Buries( const b2fFluid* f, const b2fShape* s, b2Pos point, float tol
 	if ( s->type == b2_chainSegmentShape )
 	{
 		SegmentDistance( local, s->p1, s->p2, &distance, &normal );
-		return distance < tolerance;
+		return distance;
 	}
-	return b2fShapeDistance( s, local, &distance, &normal ) && distance < tolerance;
+	return b2fShapeDistance( s, local, &distance, &normal ) ? distance : FLT_MAX;
 }
 
 // Each shape in reach counts as a solid half plane through its nearest point. Where shapes held fixed against each
 // other meet, as the tiles of a floor or the segments of a chain do, the nearest point of one can be a corner that
 // lies on the other: its half plane then counts again solid the other already covers, and pushes along the corner's
-// normal, sideways across the seam. Such a contact is left out. Shapes of different moving bodies always count, since
-// they part again.
+// normal, sideways across the seam. Such a contact is left out, and one whose nearest point is only a little clear of the
+// other shape counts in part (ContactTask). Shapes of different moving bodies always count, since they part again.
 static inline bool FixedTogether( const b2fFluid* f, const b2fShape* a, const b2fShape* b )
 {
 	return a->bodyIndex == b->bodyIndex || ( f->bodies.data[a->bodyIndex].isStatic && f->bodies.data[b->bodyIndex].isStatic );
@@ -1233,7 +1233,7 @@ static void ContactTask( int start, int end, int worker, void* context )
 	{
 		int i = pass->mode == b2f_contactsShell ? f->shell[item] : ( awake ? item : f->activeCount + item );
 		float lattice = b2fLatticeSize( f->size[i] ), h = 2.0f * lattice, tableScale = (float)B2F_WALL_TABLE_SIZE / h;
-		float tolerance = B2F_SEAM_TOLERANCE * lattice, inset = BoundsInset( f, h );
+		float fade = 1.0f / ( B2F_SEAM_FADE * lattice ), inset = BoundsInset( f, h );
 		b2fCoord x = f->pos[i].x, y = f->pos[i].y;
 		// Every shape in reach, each with its nearest point
 		struct
@@ -1282,25 +1282,36 @@ static void ContactTask( int start, int end, int worker, void* context )
 			foundCount += 1;
 		}
 
-		// A shape whose nearest point is buried in another shape in reach that is at least as close is left out. That
-		// other shape counts whether or not it is left out itself: along a curved chain the nearest point of a segment
+		// A shape whose nearest point is on or in another shape in reach that is at least as close is left out, and one
+		// whose nearest point is clear of it counts more the farther it is, in full from B2F_SEAM_FADE of a lattice size.
+		// Left out all at once at some distance, a wall came and went under a particle resting in a corner of the floor
+		// where it is near that distance, as in many between 100 and 175 degrees: it buzzed there at up to 0.4 m/s for
+		// good, and kept the liquid around it awake.
+		//
+		// The other shape counts whether or not it is left out itself: along a curved chain the nearest point of a segment
 		// two away is the end of the one between. Where two nearest points each lie on the other shape, as near the
 		// vertex between two segments of a curve, the closer stays: a face rather than the corner beside it, whose
 		// normal leans along the surface. Of two equally close, as over the middle of a seam, the first found stays.
 		// Choosing by the order shapes were found leaned the push and the adhesion one way along a chain at every
 		// vertex, which kept the liquid in a bowl circling.
 		int kept[B2F_CONTACTS_PER_PARTICLE];
+		float weights[B2F_CONTACTS_PER_PARTICLE];
 		int count = 0;
 		for ( int c = 0; c < foundCount && count < B2F_CONTACTS_PER_PARTICLE; ++c )
 		{
-			bool buried = false;
-			for ( int e = 0; e < foundCount && buried == false; ++e )
+			float clear = 1.0f;
+			for ( int e = 0; e < foundCount && clear > 0.01f; ++e )
 			{
 				bool closer = found[e].distance < found[c].distance || ( found[e].distance == found[c].distance && e < c );
-				buried = e != c && closer && FixedTogether( f, found[c].shape, found[e].shape ) && Buries( f, found[e].shape, found[c].point, tolerance );
+				if ( e != c && closer && FixedTogether( f, found[c].shape, found[e].shape ) )
+				{
+					clear = b2MinFloat( clear, fade * Clearance( f, found[e].shape, found[c].point ) );
+				}
 			}
-			if ( buried == false )
+			// Less than this adds nothing worth a contact, as at a flat seam, whose shapes meet to within rounding
+			if ( clear > 0.01f )
 			{
+				weights[count] = clear * clear * ( 3.0f - 2.0f * clear );
 				kept[count++] = c;
 			}
 		}
@@ -1317,11 +1328,19 @@ static void ContactTask( int start, int end, int worker, void* context )
 			float blend = t - (float)index;
 			const float* a = b2fWallTable[index];
 			const float* b = b2fWallTable[index + 1];
-			density += a[0] + blend * ( b[0] - a[0] );
-			nearDensity += a[1] + blend * ( b[1] - a[1] );
+			float weight = weights[c];
+			density += weight * ( a[0] + blend * ( b[0] - a[0] ) );
+			nearDensity += weight * ( a[1] + blend * ( b[1] - a[1] ) );
 			float share = 1.0f - distance / h;
-			contacts[c] = (b2fContact){ found[e].shape->bodyIndex, found[e].normal.x, found[e].normal.y, a[2] + blend * ( b[2] - a[2] ), a[3] + blend * ( b[3] - a[3] ), 0.0f, 0.0f, share,
-										found[e].shape->adhesion };
+			contacts[c] = (b2fContact){
+				.bodyIndex = found[e].shape->bodyIndex,
+				.normalX = found[e].normal.x,
+				.normalY = found[e].normal.y,
+				.pressureWeight = weight * ( a[2] + blend * ( b[2] - a[2] ) ),
+				.nearWeight = weight * ( a[3] + blend * ( b[3] - a[3] ) ),
+				.share = share,
+				.adhesion = weight * found[e].shape->adhesion,
+			};
 		}
 		f->contactCount[i] = count;
 		f->wallDensity[i] = density;
