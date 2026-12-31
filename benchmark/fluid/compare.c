@@ -49,13 +49,13 @@ int main( int argc, char** argv )
 	b2LiquidDef liquid = b2DefaultLiquidDef();
 	liquid.tuning.stiffness = param;
 	liquid.tuning.nearStiffness = 2.5f * param;
-	if ( getenv( "LAB_VISCOSITY" ) )
+	if ( getenv( "LAB_DAMPING" ) )
 	{
-		liquid.viscosity = (float)atof( getenv( "LAB_VISCOSITY" ) );
+		liquid.damping = (float)atof( getenv( "LAB_DAMPING" ) );
 	}
-	if ( getenv( "LAB_QUADRATIC" ) )
+	if ( getenv( "LAB_IMPACT_DAMPING" ) )
 	{
-		liquid.tuning.quadraticViscosity = (float)atof( getenv( "LAB_QUADRATIC" ) );
+		liquid.tuning.impactDamping = (float)atof( getenv( "LAB_IMPACT_DAMPING" ) );
 	}
 	if ( getenv( "LAB_NEAR" ) )
 	{

@@ -114,7 +114,7 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		b2Liquid_SetCohesionBetween( s->water, s->oil, 0.02f );
 		b2Liquid_SpawnCircle( s->oil, ( b2Pos ){ -0.8f, 0.8f }, 0.2f, ( b2Vec2 ){ 0.0f, -1.0f } );
 		b2LiquidDef water = b2Liquid_GetDef( s->water );
-		water.viscosity = 1.0f;
+		water.damping = 1.0f;
 		b2Liquid_SetDef( s->water, &water );
 		b2Fluid_SetAdaptiveDepth( s->fluid, 6.0f );
 		b2Fluid_SetAdaptiveFullBox( s->fluid, 0.85f );
@@ -135,12 +135,12 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 		hose.point2 = ( b2Pos ){ 0.1f, -0.06f };
 		hose.velocity = ( b2Vec2 ){ 0.0f, -1.5f };
 		// Runs out before its liquid goes
-		hose.area = 0.03f;
+		hose.supply = 0.03f;
 		s->hose = b2CreateEmitter( s->oil, &hose );
 	}
 	if ( 4 <= frame && frame < 10 )
 	{
-		b2Fluid_Accelerate( s->fluid, s->water, b2MakeBoxRegion( ( b2Pos ){ -2.0f, 0.0f }, ( b2Pos ){ -1.0f, 1.0f } ),
+		b2Fluid_AddVelocity( s->fluid, s->water, b2MakeBoxRegion( ( b2Pos ){ -2.0f, 0.0f }, ( b2Pos ){ -1.0f, 1.0f } ),
 							( b2Vec2 ){ 0.05f, 0.0f } );
 		b2Fluid_Remove( s->fluid, b2_nullLiquidId, b2MakeShapeRegion( s->drain ), 0.06f );
 	}
@@ -348,8 +348,8 @@ static int SensorContinues( b2WorldId worldId, b2ShapeId sensorId, int water, in
 	b2LiquidId liquids[B2_MAX_LIQUIDS];
 	ENSURE( b2Fluid_GetLiquids( fluidId, liquids, B2_MAX_LIQUIDS ) == 3 );
 	sensorId.world0 = fluidId.world0;
-	ENSURE( areas[0] > 0.0f && b2Fluid_GetSensorArea( fluidId, sensorId, liquids[water] ) == areas[0] );
-	ENSURE( areas[1] > 0.0f && b2Fluid_GetSensorArea( fluidId, sensorId, liquids[honey] ) == areas[1] );
+	ENSURE( areas[0] > 0.0f && b2Shape_GetLiquidArea( sensorId, liquids[water] ) == areas[0] );
+	ENSURE( areas[1] > 0.0f && b2Shape_GetLiquidArea( sensorId, liquids[honey] ) == areas[1] );
 	b2World_Step( worldId, DT, SUBSTEPS );
 	b2FluidEvents events = b2Fluid_GetEvents( fluidId );
 	// Other liquid may reach the other sensor in this step
@@ -383,7 +383,7 @@ static int SnapshotContinues( void )
 
 	// The three liquids fill the first three slots, so each one's place in b2Fluid_GetLiquids is its number
 	int honeyAt = b2Liquid_GetIndex( s.honey );
-	float areas[2] = { b2Fluid_GetSensorArea( s.fluid, s.both, s.water ), b2Fluid_GetSensorArea( s.fluid, s.both, s.honey ) };
+	float areas[2] = { b2Shape_GetLiquidArea( s.both, s.water ), b2Shape_GetLiquidArea( s.both, s.honey ) };
 
 	// The run on, with the script's calls, hashed each frame
 	Scene saved = s;

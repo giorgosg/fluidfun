@@ -5,27 +5,27 @@ the settings, under **Fluid**, which is the quickest way to learn what they do.
 
 ## Ready-made liquids
 
-Each starts from water, the default. These are the settings that set them apart most. Those with more cohesion also have
-their own adhesion and spawn spacing. Honey is [thick](#thick), and jelly and dough are held together by [springs](#springs).
+Each starts from water and changes only what is listed. Water's own values are the defaults under
+[Every setting](#settings).
 
-| Function | Density | Viscosity | Cohesion | Friction | What it is like |
-|---|---|---|---|---|---|
-| `b2DefaultLiquidDef` | 1.0 | 0.5 | 0.02 | 0.1 | Water |
-| `b2MakeOilDef` | 0.6 | 0.5 | 0.1 | 0.1 | Floats on water |
-| `b2MakeHoneyDef` | 1.4 | 0.5 | 0.2 | 0.85 | Thick and slow; pours as a thread that folds |
-| `b2MakeMercuryDef` | 13.6 | 0.5 | 0.1 | 0.1 | Very heavy, beads up |
-| `b2MakeSlimeDef` | 1.0 | 10 | 0.25 | 0.5 | Thick and sticky |
-| `b2MakeJellyDef` | 1.0 | 0.5 | 0.02 | 0.1 | Springs back to the shape it was spawned in |
-| `b2MakeDoughDef` | 1.0 | 0.5 | 0.02 | 0.1 | Gives way and keeps its new shape |
-| `b2MakeSandDef` | 1.6 | 0.5 | 0 | 0.6 | Piles up and carries heavy bodies; see [sand](#sand) |
+| Liquid | What it is like | What it changes from water |
+|---|---|---|
+| **Water**<br>`b2DefaultLiquidDef` | The default | Nothing |
+| **Oil**<br>`b2MakeOilDef` | Floats on water | `density`&nbsp;0.6, `cohesion`&nbsp;0.1, `adhesion`&nbsp;0.05, `spawnSpacing`&nbsp;1.045 |
+| **Honey**<br>`b2MakeHoneyDef` | [Thick](#thick) and slow; pours as a thread that folds | `density`&nbsp;1.4, `viscosity`&nbsp;1, `cohesion`&nbsp;0.2, `adhesion`&nbsp;0.05, `friction`&nbsp;0.85, `adaptiveRatio`&nbsp;1, `spawnSpacing`&nbsp;0.99 |
+| **Mercury**<br>`b2MakeMercuryDef` | Very heavy, beads up | `density`&nbsp;13.6, `cohesion`&nbsp;0.1, `adhesion`&nbsp;0.05, `spawnSpacing`&nbsp;1.045 |
+| **Slime**<br>`b2MakeSlimeDef` | Sticky and slow, and holds together | `damping`&nbsp;10, `cohesion`&nbsp;0.25, `adhesion`&nbsp;0.05, `friction`&nbsp;0.5, `spawnSpacing`&nbsp;0.97 |
+| **Jelly**<br>`b2MakeJellyDef` | Springs back to the shape it was spawned in | `springStiffness`&nbsp;10000, `plasticity`&nbsp;0, `formSpringsAfterSpawn`&nbsp;false, `adaptiveRatio`&nbsp;1 |
+| **Dough**<br>`b2MakeDoughDef` | Gives way and keeps its new shape | `springStiffness`&nbsp;10000, `plasticity`&nbsp;1 |
+| **Sand**<br>`b2MakeSandDef` | Piles up and carries heavy bodies | `density`&nbsp;1.6, `cohesion`&nbsp;0, `adhesion`&nbsp;0, `friction`&nbsp;0.6, `frictionAngle`&nbsp;35°, `soakedFrictionAngle`&nbsp;15°, `tensilePressure`&nbsp;1, `adaptiveRatio`&nbsp;5, `spawnSpacing`&nbsp;1.08 |
 
 ## What to change
 
 | You want | Change |
 |---|---|
 | Something to float or sink | The shape's density against the liquid's `density` |
-| Liquid as thick as syrup or honey | `kinematicViscosity` up; see [thick liquids](#thick) |
-| Calmer splashes | `viscosity` up |
+| Liquid as thick as syrup or honey | `viscosity` up; see [thick liquids](#thick) |
+| Calmer splashes | `damping` up |
 | Round drops, liquid that holds together | `cohesion` up, to about 0.1 |
 | Liquid that clings to walls and floors | `adhesion` up |
 | Liquid that slides off faster | `friction` down |
@@ -40,12 +40,65 @@ it, and set it:
 
 ```c
 b2LiquidDef def = b2Liquid_GetDef( waterId );
-def.viscosity = 5.0f;
+def.damping = 5.0f;
 b2Liquid_SetDef( waterId, &def );
 ```
 
 > [!note]
 > Changing `adaptiveRatio` this way makes a settled pool bounce. Create the liquid again instead.
+
+## Every setting {#settings}
+
+The fields of `b2LiquidDef`, with their defaults. Its reference describes each one in full.
+
+**The liquid**
+
+| Setting | Default | What it does |
+|---|--:|---|
+| `density` | 1 | Mass per unit area. Shapes lighter than this float |
+| `viscosity` | 0 | How [thick](#thick) it is, in m²/s: 0.1 is a thin syrup, 1 honey |
+| `damping` | 0.5 | Takes the bounce out of splashes |
+| `cohesion` | 0.02 | How hard it pulls itself together: surface tension |
+| `adhesion` | 0.02 | How hard shapes pull on it |
+| `friction` | 0.1 | How well shapes grip it, from 0 to 0.98 |
+| `gravityScale` | 1 | Its gravity, as a multiple of the world's |
+| `categoryBits`, `maskBits` | 1, all | What it collides with, as `b2Filter` has for shapes |
+
+**[Springs](#springs)**, which make it elastic
+
+| Setting | Default | What it does |
+|---|--:|---|
+| `springStiffness` | 0 | How stiff the springs are. 0 is no springs |
+| `plasticity` | 0.5 | How fast it accepts a new shape. 0 never does |
+| `yieldRatio` | 0.1 | How far a spring stretches before it gives |
+| `formSpringsAfterSpawn` | true | Whether new springs form after it is spawned |
+
+**[Sand](#sand)**
+
+| Setting | Default | What it does |
+|---|--:|---|
+| `frictionAngle` | 0 | The slope it holds, in radians. 0 is a liquid, not sand |
+| `porosity` | 0 | How much liquid it can soak up. 0 is none, real sand about 0.4 |
+| `soakedFrictionAngle` | 0 | The slope it holds when soaked, in radians |
+| `wetness` | 0 | How wet it is when spawned, from 0 to 1 |
+
+**[The solver's settings](#solver)**, in `tuning`
+
+| Setting | Default | What it does |
+|---|--:|---|
+| `stiffness` | 0.035 | How hard squeezed liquid pushes back |
+| `nearStiffness` | 0.09 | The same between particles very close together |
+| `tensilePressure` | 0.5 | How hard thinned-out liquid pulls back together, from 0 to 1 |
+| `impactDamping` | 0 | `damping` for fast impacts only |
+| `shearStiffness` | 0.3 | How fast sand stiffens as it is sheared |
+| `buoyancyAssist` | 1 | Lift for bodies where the particles' push falls short, from 0 to 1 |
+| `addedMass` | 1 | How much of the liquid near a body moves with it, from 0 to 1 |
+| `spawnSpacing` | 1.09 | How far apart it is spawned. More cohesion needs less |
+| `adaptiveRatio` | 10 | Size of the largest particles over the smallest. 1 is all the same |
+| `adaptiveRate` | 1.5 | How fast sizes change |
+| `adaptiveTolerance` | 0.3 | How far from its target size a particle is left alone |
+| `adaptiveLimit` | 3 | How far from it a particle splits or merges |
+| `adaptiveSpeed` | 0 | Speed that keeps particles small. 0 is off |
 
 ## The main settings
 
@@ -61,7 +114,7 @@ up for that by spawning it tighter to begin with. When you raise the cohesion of
 ```c
 b2LiquidDef syrup = b2DefaultLiquidDef();
 syrup.density = 1.3f;
-syrup.kinematicViscosity = 0.3f;
+syrup.viscosity = 0.3f;
 syrup.tuning.adaptiveRatio = 1.0f;
 syrup.cohesion = 0.2f;
 syrup.tuning.spawnSpacing = b2MakeHoneyDef().tuning.spawnSpacing;
@@ -78,13 +131,13 @@ below.
 
 ### Thick liquids {#thick}
 
-`kinematicViscosity` makes a liquid thick: it stretches into threads, folds where it lands and drags on whatever moves
+`viscosity` makes a liquid thick: it stretches into threads, folds where it lands and drags on whatever moves
 through it. It is viscosity as physics has it, in square metres a second, and any value is stable. Honey, at 1, is the
 place to start:
 
 ```c
 b2LiquidDef tar = b2MakeHoneyDef();
-tar.kinematicViscosity = 10.0f;
+tar.viscosity = 10.0f;
 ```
 
 - 0.1 is a thin syrup, 1 is honey, and at 10 it creeps out of a tank in one lump and draws a neck.
@@ -92,7 +145,7 @@ tar.kinematicViscosity = 10.0f;
   deep pool stands up to a sixth too high.
 - Two thick liquids drag on each other. A thin one slides past a thick one.
 - A step of thick liquid takes about twice as long as one of water with as many particles.
-- `viscosity` adds nothing you would see to a liquid this thick.
+- `damping` adds nothing you would see to a liquid this thick.
 
 Pour it from a container with a hole in it, as the *Honey Tank* sample does, with a hole about nine particles wide. An
 emitter pours a whole thread with a mouth about eight particles wide at 2 m/s. Slower or narrower, the thread breaks up as it
@@ -114,7 +167,7 @@ Use uniform particles for elastic material that must keep its shape, `tuning.ada
 `b2MakeJellyDef` does: particles that split or merge lose their springs.
 
 Springs that give way at any load, with a `yieldRatio` of 0, make a liquid that flows and still pulls back a little when
-stretched. Start from honey with `kinematicViscosity` 0, `springStiffness` 40000 and `plasticity` 10:
+stretched. Start from honey with `viscosity` 0, `springStiffness` 40000 and `plasticity` 10:
 
 - `plasticity` sets how thick it is. Lower it for a slower liquid that folds in larger loops.
 - With a `yieldRatio` of 0.05 it stands like jelly until something pushes it harder than that.
@@ -174,7 +227,7 @@ b2Liquid_SetSoaking( sand, water, 1.0f ); // metres per second
 Without `porosity` sand and a liquid in the same fluid push on each other but do not mix: water runs over sand, not into it.
 Sand takes about 1.6 times as long to step as water with as many particles, until it falls asleep.
 
-### The solver's settings
+### The solver's settings {#solver}
 
 The settings in `tuning` belong to the solver, and the defaults suit most liquids. The ones you may want:
 
@@ -281,7 +334,7 @@ These come from the method itself. Each has a way round it.
   cohesion, takes 5 seconds.*
 - **Slow honey falls asleep.** Liquid slower than about 3 cm/s for half a second sleeps, so honey stops levelling out as a low
   mound, and a crate twice as dense as it stops sinking near the top. *Turn the liquid's sleep off with
-  `b2Fluid_EnableSleep`, or lower `kinematicViscosity`.*
+  `b2Fluid_EnableSleep`, or lower `viscosity`.*
 - **Crates on a tiled floor can sit unevenly in liquid**, where the tiles meet. *Use one shape, or a chain,
   for the floor.*
 - **Bodies in tight containers report `submerged` loosely.** The surface is read from the liquid beside a

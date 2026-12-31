@@ -108,7 +108,7 @@ static void AddPump( LabScene* scene, b2Vec2 point1, b2Vec2 point2, b2Vec2 veloc
 	outlet.point1 = b2ToPos( point1 );
 	outlet.point2 = b2ToPos( point2 );
 	outlet.velocity = velocity;
-	outlet.area = 0.0f;
+	outlet.supply = 0.0f;
 	scene->emitter = b2CreateEmitter( scene->liquids[0], &outlet );
 }
 
@@ -124,8 +124,8 @@ static b2FluidAmount Pump( LabScene* scene, b2FluidId fluid, b2AABB sump, float 
 {
 	b2FluidRegion region = b2MakeBoxRegion( b2ToPos( sump.lowerBound ), b2ToPos( sump.upperBound ) );
 	b2EmitterDef outlet = b2Emitter_GetDef( scene->emitter );
-	b2FluidAmount taken = b2Fluid_Remove( fluid, b2_nullLiquidId, region, pipe - outlet.area );
-	outlet.area += taken.area;
+	b2FluidAmount taken = b2Fluid_Remove( fluid, b2_nullLiquidId, region, pipe - outlet.supply );
+	outlet.supply += taken.area;
 	b2Emitter_SetDef( scene->emitter, &outlet );
 	return taken;
 }
@@ -894,7 +894,7 @@ static b2FluidId CreateDrop( b2WorldId worldId, LabScene* scene, const LabDef* d
 
 // Three liquids stacked the wrong way up: light oil at the bottom, water, then heavy syrup on top. They turn over,
 // and a crate between oil and water in density comes to rest where they meet. Water is liquid 0 and takes the
-// fluid's settings; the others change density, viscosity and cohesion.
+// fluid's settings; the others change density, damping and cohesion.
 static b2FluidId CreateLayers( b2WorldId worldId, LabScene* scene, const LabDef* def )
 {
 	b2BodyId tank = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
@@ -912,7 +912,7 @@ static b2FluidId CreateLayers( b2WorldId worldId, LabScene* scene, const LabDef*
 	syrup.cohesion = 0.1f;
 	oil.adhesion = syrup.adhesion = 0.05f;
 	oil.tuning.spawnSpacing = b2MakeOilDef().tuning.spawnSpacing;
-	syrup.viscosity = 4.0f;
+	syrup.damping = 4.0f;
 	b2LiquidId light = b2CreateLiquid( fluid, &oil );
 	scene->liquids[1] = light;
 	b2LiquidId heavy = b2CreateLiquid( fluid, &syrup );
@@ -1025,7 +1025,7 @@ static b2FluidId CreateLava( b2WorldId worldId, LabScene* scene, const LabDef* d
 	b2FluidId fluid = CreateFluid( worldId, scene, def );
 	b2LiquidDef wax = def->liquid;
 	wax.cohesion = 0.15f;
-	wax.viscosity = 2.0f;
+	wax.damping = 2.0f;
 	wax.density = LAB_LAVA_LIGHT * def->liquid.density;
 	b2LiquidId rising = b2CreateLiquid( fluid, &wax );
 	scene->liquids[1] = rising;
@@ -1421,7 +1421,7 @@ static b2FluidId CreateSoak( b2WorldId worldId, LabScene* scene, const LabDef* d
 	tap.point1 = (b2Pos){ 1.85f, 2.6f };
 	tap.point2 = (b2Pos){ 2.15f, 2.6f };
 	tap.velocity = (b2Vec2){ 0.0f, -1.0f };
-	tap.area = 0.0f;
+	tap.supply = 0.0f;
 	scene->emitter = b2CreateEmitter( scene->liquids[1], &tap );
 	return fluid;
 }
@@ -1840,7 +1840,7 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 			bool first = t < LAB_SOAK_FIRST && scene->time >= LAB_SOAK_FIRST, again = t < LAB_SOAK_AGAIN && scene->time >= LAB_SOAK_AGAIN;
 			if ( first || again )
 			{
-				tap.area = first ? scene->control : 2.5f;
+				tap.supply = first ? scene->control : 2.5f;
 				b2Emitter_SetDef( scene->emitter, &tap );
 			}
 			// Down into the floor in a second
@@ -1916,7 +1916,7 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 			tap.velocity = (b2Vec2){ 0.0f, -scene->control };
 			b2Emitter_SetDef( scene->emitter, &tap );
 			scene->drained += b2Fluid_Remove( fluid, b2_nullLiquidId, b2MakeShapeRegion( scene->drain ), FLT_MAX ).area;
-			b2Fluid_Accelerate( fluid, b2_nullLiquidId, b2MakeShapeRegion( scene->fan ), (b2Vec2){ LAB_BASIN_FAN * timeStep, 0.0f } );
+			b2Fluid_AddVelocity( fluid, b2_nullLiquidId, b2MakeShapeRegion( scene->fan ), (b2Vec2){ LAB_BASIN_FAN * timeStep, 0.0f } );
 		}
 		break;
 

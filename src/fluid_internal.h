@@ -257,7 +257,7 @@ b2DeclareArray( b2fSpringWork );
 // taken in, over its area
 #define B2F_GRAIN_FIELDS( X ) X( b2Vec2, shear ) X( float, wetness ) X( float, soaked )
 
-// A particle field only thick liquid uses (fluid_viscous.c), made once some liquid has kinematicViscosity, and then sorted,
+// A particle field only thick liquid uses (fluid_viscous.c), made once some liquid has viscosity, and then sorted,
 // copied and cleared with the particle fields: what the last substep's drag changed its velocity by
 #define B2F_THICK_FIELDS( X ) X( b2Vec2, viscousChange )
 
@@ -560,7 +560,7 @@ typedef struct b2fBody
 	float area, low, high;
 	// Centre of that area, as its sum weighted by area in the body's frame, and where it is from the centre of mass
 	b2Vec2 areaCenter, buoyancyArm;
-	// What the liquid did to the body over this step, summed over substeps, for b2Fluid_GetBodyState: its impulse and
+	// What the liquid did to the body over this step, summed over substeps, for b2Body_GetLiquidState: its impulse and
 	// angular impulse once patches are applied, the share under liquid, and whether any liquid was within reach
 	b2Vec2 stepImpulse;
 	float stepAngular, stepSubmerged;
@@ -684,7 +684,7 @@ b2DeclareArray( b2fPair );
 #define B2F_CLOSING_SLACK 0.5f
 
 // What a pair adds to each of its particles: density and near density, and in the move pass the move and the change of
-// velocity from viscosity, x and y
+// velocity from damping, x and y
 typedef struct b2fPairDensity
 {
 	float rho, nearRho;
@@ -717,7 +717,7 @@ typedef struct b2fPairChunk
 } b2fPairChunk;
 
 // What two liquids' pairs use in the move pass, scaled for the substep and halved for the pair: the first liquid's share
-// of the move (b2fLiquidPair's weight), cohesion, and viscosity and quadratic viscosity times the substep. Cohesion is
+// of the move (b2fLiquidPair's weight), cohesion, and damping and impact damping times the substep. Cohesion is
 // times the interaction radius with uniform sizes; with sizes that vary each pair multiplies it by its own reach.
 typedef struct b2fPairTerms
 {
@@ -748,7 +748,7 @@ typedef struct b2fPairSettings
 	float inv;	 // one over the interaction radius
 	b2fPairTerms one;	 // the one liquid's terms, when there is only one
 	bool liquids;	 // more than one liquid: each pair looks its terms up
-	bool viscous;	 // some liquid has viscosity
+	bool viscous;	 // some liquid has damping, Clavet's viscosity
 	bool trim;	 // search only the span of the window the radius reaches (b2fWindowSpan)
 	bool sized;	 // sizes vary: each pair's reach and weights go by the two sizes
 	// Set before the sort (b2fSetSearch). again: this substep goes by the order and lists of an earlier one.
@@ -814,7 +814,7 @@ typedef struct b2fLiquidPair
 	// Share of the pair's move the first liquid takes, over the even share: twice the other's mass density over the
 	// sum of both. Heavier particles move less, which keeps momentum and makes lighter liquid float.
 	float weight;
-	float viscosity, quadraticViscosity;
+	float damping, impactDamping;
 } b2fLiquidPair;
 
 
@@ -981,7 +981,7 @@ struct b2fFluid
 	int viscousAt[B2F_PAIR_CHUNKS + 1], viscousWallAt[B2F_PAIR_CHUNKS + 1], viscousTouchAt[B2F_PAIR_CHUNKS + 1];
 	int viscousRoom, viscousCountRoom, viscousPieceRoom, viscousJRoom, viscousLineRoom, viscousWallRoom, viscousBodyRoom;
 	int viscousTouchRoom, viscousKeptRoom, viscousKeptCount;
-	bool thick;	 // some liquid has kinematicViscosity
+	bool thick;	 // some liquid has viscosity
 	b2fPairSettings pairSettings;
 	b2fPairTerms pairTerms[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
 	b2fPairPressure pairPressure[B2F_MAX_LIQUIDS];
@@ -1526,7 +1526,7 @@ typedef struct b2fViscousFloats
 static inline float b2fViscousWeight( const b2fFluid* f, int a, int b )
 {
 	const b2LiquidDef *da = &f->liquids[a].def, *db = &f->liquids[b].def;
-	float first = da->kinematicViscosity * da->density, second = db->kinematicViscosity * db->density;
+	float first = da->viscosity * da->density, second = db->viscosity * db->density;
 	float thickness = a == b ? first : ( first > 0.0f && second > 0.0f ? 2.0f * first * second / ( first + second ) : 0.0f );
 	float area = (float)b2fRestArea( 1.0f );
 	return f->h * thickness / B2F_REST_FILL * area * area * B2F_VISCOUS_KERNEL;

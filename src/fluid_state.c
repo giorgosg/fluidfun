@@ -567,10 +567,11 @@ void b2fFreeState( b2fFluid* f )
 	b2Array_Destroy( f->sensorEndEvents );
 }
 
-b2FluidBodyState b2Fluid_GetBodyState( b2FluidId fluidId, b2BodyId bodyId )
+b2FluidBodyState b2Body_GetLiquidState( b2BodyId bodyId )
 {
-	b2fFluid* f = b2fGetFluid( fluidId );
-	int r = FindRecord( f, bodyId );
+	const b2World* world = b2FindWorld( bodyId.world0 );
+	const b2fFluid* f = world != NULL ? world->fluid : NULL;
+	int r = f != NULL ? FindRecord( f, bodyId ) : -1;
 	if ( r < 0 )
 	{
 		return ( b2FluidBodyState ){ .liquidId = b2_nullLiquidId };
@@ -593,9 +594,14 @@ b2FluidEvents b2Fluid_GetEvents( b2FluidId fluidId )
 	};
 }
 
-float b2Fluid_GetSensorArea( b2FluidId fluidId, b2ShapeId sensorShapeId, b2LiquidId liquidId )
+float b2Shape_GetLiquidArea( b2ShapeId sensorShapeId, b2LiquidId liquidId )
 {
-	b2fFluid* f = b2fGetFluid( fluidId );
+	const b2World* world = b2FindWorld( sensorShapeId.world0 );
+	b2fFluid* f = world != NULL ? world->fluid : NULL;
+	if ( f == NULL )
+	{
+		return 0.0f;
+	}
 	int liquid = b2fPickLiquid( f, liquidId );
 	for ( int i = 0; i < f->sensors.count; ++i )
 	{
@@ -648,7 +654,7 @@ b2FluidAmount b2Fluid_Measure( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRe
 	return ( b2FluidAmount ){ count, (float)area, (float)mass };
 }
 
-bool b2Fluid_GetSurfaceHeight( b2FluidId fluidId, b2Pos point, b2Pos* surface )
+bool b2Fluid_FindSurface( b2FluidId fluidId, b2Pos point, b2Pos* surface )
 {
 	b2fFluid* f = b2fGetFluid( fluidId );
 	b2Vec2 gravity = f->world->gravity;

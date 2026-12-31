@@ -555,8 +555,8 @@ void b2RecW_FLUIDDEF( b2RecBuffer* buf, b2FluidDef v )
 void b2RecW_LIQUIDDEF( b2RecBuffer* buf, b2LiquidDef v )
 {
 	b2RecW_F32( buf, v.density );
+	b2RecW_F32( buf, v.damping );
 	b2RecW_F32( buf, v.viscosity );
-	b2RecW_F32( buf, v.kinematicViscosity );
 	b2RecW_F32( buf, v.cohesion );
 	b2RecW_F32( buf, v.adhesion );
 	b2RecW_F32( buf, v.friction );
@@ -575,7 +575,7 @@ void b2RecW_LIQUIDDEF( b2RecBuffer* buf, b2LiquidDef v )
 	b2RecW_F32( buf, t->stiffness );
 	b2RecW_F32( buf, t->nearStiffness );
 	b2RecW_F32( buf, t->tensilePressure );
-	b2RecW_F32( buf, t->quadraticViscosity );
+	b2RecW_F32( buf, t->impactDamping );
 	b2RecW_F32( buf, t->buoyancyAssist );
 	b2RecW_F32( buf, t->addedMass );
 	b2RecW_F32( buf, t->adaptiveRatio );
@@ -595,7 +595,7 @@ void b2RecW_EMITTERDEF( b2RecBuffer* buf, b2EmitterDef v )
 	b2RecW_POSITION( buf, v.point2 );
 	b2RecW_VEC2( buf, v.velocity );
 	b2RecW_BOOL( buf, v.enabled );
-	b2RecW_F32( buf, v.area );
+	b2RecW_F32( buf, v.supply );
 	// internalValue omitted
 }
 
