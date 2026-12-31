@@ -148,7 +148,7 @@ static bool ShellWakes( b2fFluid* f, int i, const b2fPair* pairs )
 		b2fCoord x = f->pos[i].x, y = f->pos[i].y;
 		float h2 = f->radius * f->radius, si = f->size[i];
 		bool sized = f->adaptive;
-		uint32_t sees = f->liquidSees[f->liquid[i]];
+		b2fLiquidSet sees = f->liquidSees[f->liquid[i]];
 		FOR_NEIGHBOURS( f, i, j )
 		{
 			float dx = (float)( f->pos[j].x - x ), dy = (float)( f->pos[j].y - y );
@@ -176,7 +176,7 @@ static bool ShellWakes( b2fFluid* f, int i, const b2fPair* pairs )
 	}
 
 	// Too many to keep: any in the window it pushes on counts
-	uint32_t sees = f->liquidSees[f->liquid[i]];
+	b2fLiquidSet sees = f->liquidSees[f->liquid[i]];
 	FOR_NEIGHBOURS( f, i, j )
 	{
 		if ( ( sees >> f->liquid[j] & 1u ) != 0 && FastNeighbour( f, j, fast2 ) )
@@ -327,7 +327,7 @@ static void VelocityTask( int start, int end, int worker, void* context )
 	b2fFluid* f = context;
 	float h = f->h, inv = 1.0f / h;
 	float sleep2 = B2F_SLEEP_SPEED * B2F_SLEEP_SPEED, smooth = h < B2F_CALM_TIME ? h / B2F_CALM_TIME : 1.0f;
-	uint32_t springLiquids = f->springLiquids;
+	b2fLiquidSet springLiquids = f->springLiquids;
 	bool sleepOn = f->sleepOn;
 	for ( int i = start; i < end; ++i )
 	{
@@ -667,7 +667,7 @@ static void SleepMoves( const b2fFluid* f, int i, b2fPairState si, b2fPairMove* 
 	b2fCoord x = f->pos[i].x, y = f->pos[i].y;
 	float h2 = f->radius * f->radius, size = f->size[i];
 	int li = f->liquid[i], cell = f->sleepCell[i];
-	uint32_t sees = f->liquidSees[li];
+	b2fLiquidSet sees = f->liquidSees[li];
 	for ( int row = span.y0; row <= span.y1; ++row )
 	{
 		for ( int j = start[cell + row * grid->width + span.x0], end = start[cell + row * grid->width + span.x1 + 1]; j < end; ++j )

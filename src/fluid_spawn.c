@@ -53,7 +53,7 @@ static void CoarsenFromHere( b2fFluid* f, int liquid )
 	{
 		return;
 	}
-	uint32_t bit = 1u << liquid;
+	b2fLiquidSet bit = b2fLiquidBit( liquid );
 	if ( ( f->coarsenLiquids & bit ) == 0 )
 	{
 		f->coarsenFrom[liquid] = f->nextParticleId;
@@ -122,7 +122,7 @@ typedef struct b2fSpawnLattice
 	b2fFluid* f;
 	const b2fSpawnShape* s;
 	const b2DynamicTree* tree;
-	uint32_t liquid;
+	b2fLiquidSet liquid;
 	float spacing, rowSpacing, clearance;
 	int rows, columns;
 	// One for each point, row by row from -rows, each from column -columns - 1 to columns; null until a shape is found
@@ -208,7 +208,7 @@ static int WalkLattice( b2LiquidId liquidId, const b2fSpawnShape* s, const b2Vec
 	b2fSpawnLattice lattice = {
 		.f = f,
 		.s = s,
-		.liquid = 1u << liquid,
+		.liquid = b2fLiquidBit( liquid ),
 		.spacing = spacing,
 		.rowSpacing = rowSpacing,
 		.clearance = 0.5f * f->def.particleSpacing,

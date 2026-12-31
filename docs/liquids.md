@@ -17,7 +17,7 @@ There are three levels:
 - A **fluid** belongs to a world, and a world has at most one. It holds the settings that everything
   shares, above all the particle size.
 - A **liquid** is one material in the fluid, such as water or oil. A fluid holds up to
-  `B2_MAX_LIQUIDS` of them, 16.
+  `B2_MAX_LIQUIDS` of them, 64.
 - **Particles** belong to a liquid. You spawn them by the shapeful and never create one by itself.
 
 As with everything in Box2D, you fill in a definition that a function has initialized, and get an id

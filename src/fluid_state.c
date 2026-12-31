@@ -226,7 +226,7 @@ static void UpdateBodies( b2fFluid* f )
 	}
 }
 
-void b2fGatherSensor( b2fFluid* f, b2ShapeId shapeId, uint32_t liquids )
+void b2fGatherSensor( b2fFluid* f, b2ShapeId shapeId, b2fLiquidSet liquids )
 {
 	// A sensor no liquid collides with holds nothing. If it held liquid last step, not gathering it ends that.
 	if ( liquids == 0 )
@@ -252,7 +252,7 @@ typedef struct b2fSensorShape
 {
 	b2fOutline outline;
 	int sensor;
-	uint32_t liquids;
+	b2fLiquidSet liquids;
 	double area[B2F_MAX_LIQUIDS];
 } b2fSensorShape;
 

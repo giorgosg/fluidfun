@@ -93,7 +93,7 @@ static bool OverlapShape( int proxyId, uint64_t userData, void* context )
 	}
 
 	// The liquid passes through sensors, which only count the liquid in them once a step
-	uint32_t liquids = b2fLiquidsCollidingWith( f, source->filter );
+	b2fLiquidSet liquids = b2fLiquidsCollidingWith( f, source->filter );
 	if ( source->sensorIndex != B2_NULL_INDEX )
 	{
 		b2fGatherSensor( f, ( b2ShapeId ){ source->id + 1, world->worldId, source->generation }, liquids );
@@ -416,7 +416,7 @@ typedef struct b2fStrip
 	b2fCoord edge;
 	// The highest particle found: the top of it, its centre and its liquid
 	b2fCoord topUp, centreUp, topAcross;
-	uint32_t liquids, topLiquid;
+	b2fLiquidSet liquids, topLiquid;
 	int bodyIndex, side;
 	bool found;
 	// For layers: the area of each liquid's particles in the strip, and that times their height over upLow
@@ -430,7 +430,7 @@ typedef struct b2fSurfaceRay
 	const b2fFluid* f;
 	b2Pos origin;
 	int bodyId;
-	uint32_t liquid;
+	b2fLiquidSet liquid;
 	bool blocked;
 } b2fSurfaceRay;
 
@@ -576,7 +576,7 @@ static void FindSurfaces( b2fFluid* f )
 		}
 		// The body's extent across and up from its shapes' bounds where the step starts it
 		b2fCoord acrossLow = FLT_MAX, acrossHigh = -FLT_MAX, upLow = FLT_MAX, upHigh = -FLT_MAX;
-		uint32_t liquids = 0;
+		b2fLiquidSet liquids = 0;
 		for ( int k = 0; k < body->shapeCount; ++k )
 		{
 			const b2fShape* shape = f->shapes.data + f->bodyShapes.data[body->firstShape + k];
@@ -654,7 +654,8 @@ static void FindSurfaces( b2fFluid* f )
 			continue;
 		}
 		b2fCoord a = across.x * f->pos[i].x + across.y * f->pos[i].y;
-		uint32_t slot = StripSlot( a, width, mask ), bit = 1u << f->liquid[i];
+		uint32_t slot = StripSlot( a, width, mask );
+		b2fLiquidSet bit = b2fLiquidBit( f->liquid[i] );
 		for ( int e = start[slot]; e < start[slot + 1]; ++e )
 		{
 			b2fStrip* strip = strips + listed[e];

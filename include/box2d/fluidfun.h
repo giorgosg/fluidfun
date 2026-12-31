@@ -33,7 +33,7 @@ extern "C" {
 #define B2_FLUIDFUN_VERSION 0
 
 /// The most liquids one fluid can hold
-#define B2_MAX_LIQUIDS 16
+#define B2_MAX_LIQUIDS 64
 
 /// The solver's settings for one liquid. The defaults suit most liquids; change them knowing how the solver works. The manual's page
 /// on tuning liquids, docs/liquids_tuning.md, says which to change for what.
