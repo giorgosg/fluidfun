@@ -1053,6 +1053,10 @@ void b2DestroyEmitter( b2EmitterId emitterId )
 	b2fFluid* f;
 	b2fEmitter* emitter = FindEmitter( emitterId, &f );
 	B2_ASSERT( emitter != NULL );
+	if ( b2GetWorldLocked( emitterId.world0 ) == NULL )
+	{
+		return;
+	}
 	if ( emitter != NULL )
 	{
 		EndEmitter( f, emitter );
@@ -1071,6 +1075,10 @@ void b2Emitter_SetDef( b2EmitterId emitterId, const b2EmitterDef* def )
 	b2fFluid* f;
 	b2fEmitter* emitter = FindEmitter( emitterId, &f );
 	B2_ASSERT( emitter != NULL );
+	if ( b2GetWorldLocked( emitterId.world0 ) == NULL )
+	{
+		return;
+	}
 	if ( emitter != NULL && IsValidEmitterDef( def, emitterId.world0 ) )
 	{
 		emitter->def = *def;

@@ -694,6 +694,10 @@ void b2Fluid_SetAdaptiveDepth( b2FluidId fluidId, float adaptiveDepth )
 {
 	B2_CHECK_INPUT( b2IsValidFloat( adaptiveDepth ) && adaptiveDepth > 0.0f );
 	b2fFluid* f = b2fGetFluid( fluidId );
+	if ( b2fWorldLocked( fluidId ) )
+	{
+		return;
+	}
 	if ( f->def.adaptiveDepth == adaptiveDepth )
 	{
 		// The same value again changes nothing, so it wakes nothing, as b2Shape_SetDensity returns early
@@ -713,6 +717,10 @@ void b2Fluid_SetAdaptiveFullBox( b2FluidId fluidId, float adaptiveFullBox )
 {
 	B2_CHECK_INPUT( b2IsValidFloat( adaptiveFullBox ) && adaptiveFullBox > 0.0f );
 	b2fFluid* f = b2fGetFluid( fluidId );
+	if ( b2fWorldLocked( fluidId ) )
+	{
+		return;
+	}
 	if ( f->def.adaptiveFullBox == adaptiveFullBox )
 	{
 		// The same value again changes nothing, so it wakes nothing, as b2Shape_SetDensity returns early
@@ -733,6 +741,10 @@ void b2Fluid_SetAdaptiveSteps( b2FluidId fluidId, int adaptiveSteps )
 {
 	B2_CHECK_INPUT( adaptiveSteps >= 1 );
 	b2fFluid* f = b2fGetFluid( fluidId );
+	if ( b2fWorldLocked( fluidId ) )
+	{
+		return;
+	}
 	f->def.adaptiveSteps = adaptiveSteps;
 	B2_REC( f->world, FluidSetAdaptiveSteps, fluidId, adaptiveSteps );
 }
@@ -747,6 +759,10 @@ void b2Fluid_SetSearchSubSteps( b2FluidId fluidId, int searchSubSteps )
 {
 	B2_CHECK_INPUT( searchSubSteps >= 1 );
 	b2fFluid* f = b2fGetFluid( fluidId );
+	if ( b2fWorldLocked( fluidId ) )
+	{
+		return;
+	}
 	f->def.searchSubSteps = searchSubSteps;
 	B2_REC( f->world, FluidSetSearchSubSteps, fluidId, searchSubSteps );
 }
@@ -759,6 +775,10 @@ int b2Fluid_GetSearchSubSteps( b2FluidId fluidId )
 void b2Fluid_EnableSleep( b2FluidId fluidId, bool flag )
 {
 	b2fFluid* f = b2fGetFluid( fluidId );
+	if ( b2fWorldLocked( fluidId ) )
+	{
+		return;
+	}
 	f->def.enableSleep = flag;
 	if ( flag == false )
 	{
@@ -820,6 +840,10 @@ void b2Fluid_SetMaxCapacity( b2FluidId fluidId, int maxCapacity )
 {
 	B2_CHECK_INPUT( maxCapacity >= 0 );
 	b2fFluid* f = b2fGetFluid( fluidId );
+	if ( b2fWorldLocked( fluidId ) )
+	{
+		return;
+	}
 	f->def.maxCapacity = maxCapacity > f->capacity ? maxCapacity : f->capacity;
 	B2_REC( f->world, FluidSetMaxCapacity, fluidId, maxCapacity );
 }
@@ -1259,6 +1283,10 @@ void b2Liquid_SetCohesionBetween( b2LiquidId liquidA, b2LiquidId liquidB, float 
 	b2fFluid *f, *other;
 	int a = b2fGetLiquid( liquidA, &f ), b = b2fGetLiquid( liquidB, &other );
 	B2_ASSERT( f == other );
+	if ( b2GetWorldLocked( liquidA.world0 ) == NULL )
+	{
+		return;
+	}
 	B2_CHECK_INPUT( b2IsValidFloat( cohesion ) && cohesion >= 0.0f );
 	// The same value again changes nothing, so it wakes nothing: a caller that sets it every step, as the Three Liquids
 	// scene does, would otherwise keep the liquid from ever falling asleep (findings 99)
@@ -1290,6 +1318,10 @@ void b2Liquid_SetSoaking( b2LiquidId sandId, b2LiquidId liquidId, float speed )
 	b2fFluid *f, *other;
 	int a = b2fGetLiquid( sandId, &f ), b = b2fGetLiquid( liquidId, &other );
 	B2_ASSERT( f == other );
+	if ( b2GetWorldLocked( sandId.world0 ) == NULL )
+	{
+		return;
+	}
 	B2_CHECK_INPUT( b2IsValidFloat( speed ) && speed >= 0.0f );
 	// The same value again wakes nothing, as with b2Liquid_SetCohesionBetween
 	if ( f == other && a != b && f->soakSpeed[a][b] != speed )
