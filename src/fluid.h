@@ -47,7 +47,7 @@ void b2FluidSubStep( b2SubStepContext* context, int subStepIndex, float h, struc
 void b2FinishFluid( struct b2fFluid* fluid );
 
 // Throws the liquid as b2World_Explode throws bodies, between steps. Returns how many particles it pushed.
-int b2fExplode( struct b2fFluid* fluid, const b2ExplosionDef* def );
+int b2fExplode( struct b2fFluid* fluid, const b2Explosion* def );
 
 // The springs of a b2Liquid_SpawnParticles, by the new particles' ids, which it adds and records once the particles are
 // in, and which a replay adds (fluid_spawn.c). They are taken as good.

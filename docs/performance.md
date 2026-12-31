@@ -50,7 +50,7 @@ much longer, to fall asleep again.
 | `b2Shape_SetLiquidAdhesion` | when the value changes |
 | `b2Fluid_SetAdaptiveDepth`, `b2Fluid_SetAdaptiveFullBox` | when the value changes |
 | `b2World_SetGravity` | when the value changes |
-| `b2Fluid_EnableSleep`, `b2World_EnableSleeping` | when sleep is turned off |
+| `b2Fluid_EnableSleep`, `b2World_EnableSleep` | when sleep is turned off |
 
 For example, 60 pools with 43,000 particles in all, everything asleep, take 1.4 ms a step on four workers. After one
 `b2CreateLiquid` a step takes 20 ms, and the last of the liquid falls asleep only 30 seconds later. Spawning a drop

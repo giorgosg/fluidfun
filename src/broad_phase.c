@@ -71,7 +71,7 @@ void b2BroadPhase_DestroyProxy( b2BroadPhase* bp, int proxyKey )
 	int proxyId = B2_PROXY_ID( proxyKey );
 
 	B2_ASSERT( 0 <= proxyType && proxyType < b2_bodyTypeCount );
-	b2DestroyTreeProxy( bp->trees + proxyType, proxyId );
+	b2DynamicTree_DestroyProxy( bp->trees + proxyType, proxyId );
 }
 
 void b2BroadPhase_MoveProxy( b2BroadPhase* bp, int proxyKey, b2AABB aabb )
@@ -227,7 +227,7 @@ static void b2FlushCandidatePairs( b2PairContext* context )
 		// Custom user filter
 		if ( shapeA->enableCustomFiltering || shapeB->enableCustomFiltering )
 		{
-			b2CustomFilterCallbackFcn* customFilterFcn = world->customFilterFcn;
+			b2CustomFilterFcn* customFilterFcn = world->customFilterFcn;
 			if ( customFilterFcn != NULL )
 			{
 				b2ShapeId idA = { shapeIdA + 1, world->worldId, shapeA->generation };

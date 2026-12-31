@@ -264,7 +264,7 @@ typedef struct b2FluidDef
 	int maxCapacity;
 	/// Let still liquid fall asleep, as bodies do: a particle slower than 3 cm/s for half a second holds still and
 	/// costs much less until something wakes it. Bodies in liquid that is asleep around them may sleep too. It also
-	/// needs the world's sleep, b2World_EnableSleeping. On by default. A change of settings or of gravity wakes all the
+	/// needs the world's sleep, b2World_EnableSleep. On by default. A change of settings or of gravity wakes all the
 	/// fluid's liquid, wherever it is: see b2Liquid_SetDef.
 	bool enableSleep;
 
@@ -782,7 +782,7 @@ B2_API int b2Fluid_BlendVelocity( b2FluidId fluidId, b2LiquidId liquidId, b2Flui
 /// lost. Only a body pushing a particle out of its shape moves it further. Only liquids whose
 /// b2LiquidDef::categoryBits the explosion's maskBits includes are thrown, as Box2D throws only shapes whose category
 /// it includes. Returns how many particles it pushed. Call between steps.
-B2_API int b2Fluid_Explode( b2FluidId fluidId, const b2ExplosionDef* def );
+B2_API int b2Fluid_Explode( b2FluidId fluidId, const b2Explosion* def );
 
 /**@}*/
 

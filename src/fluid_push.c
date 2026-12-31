@@ -125,7 +125,7 @@ int b2Fluid_BlendVelocity( b2FluidId fluidId, b2LiquidId liquidId, b2FluidRegion
 //
 // Box2D casts no shadows, and neither does this: every particle within reach gets its push, however much liquid is
 // between it and the centre. A liquid with no density has no mass to push and is left alone.
-int b2fExplode( b2fFluid* f, const b2ExplosionDef* def )
+int b2fExplode( b2fFluid* f, const b2Explosion* def )
 {
 	float radius = def->radius, falloff = def->falloff, reach = radius + falloff;
 	b2fOutline circle = b2fMakeCircleOutline( def->position, reach );
@@ -178,7 +178,7 @@ int b2fExplode( b2fFluid* f, const b2ExplosionDef* def )
 	return pushed;
 }
 
-int b2Fluid_Explode( b2FluidId fluidId, const b2ExplosionDef* def )
+int b2Fluid_Explode( b2FluidId fluidId, const b2Explosion* def )
 {
 	B2_CHECK_INPUT_RETURN( b2IsValidPos( def->position ), 0 );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->radius ) && def->radius >= 0.0f, 0 );

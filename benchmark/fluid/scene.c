@@ -68,7 +68,7 @@ static b2BodyId AddWheel( LabScene* scene, b2WorldId worldId, b2BodyId anchorBod
 	joint.base.bodyIdB = wheel;
 	joint.base.localFrameA.p = b2Body_GetLocalPoint( anchorBody, (b2Pos){ worldPoint.x, worldPoint.y } );
 	joint.enableMotor = motor;
-	joint.motorSpeed = speed;
+	joint.motorVelocity = speed;
 	joint.maxMotorTorque = torque;
 	scene->joint = b2CreateRevoluteJoint( worldId, &joint );
 	return wheel;
@@ -1773,7 +1773,7 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 		break;
 
 		case lab_boat:
-			b2RevoluteJoint_SetTargetMotorSpeed( scene->joint, scene->control );
+			b2RevoluteJoint_SetMotorVelocity( scene->joint, scene->control );
 			break;
 
 		case lab_drum:
@@ -1934,7 +1934,7 @@ void LabStepScene( LabScene* scene, b2FluidId fluid, float timeStep )
 		case lab_splash:
 			if ( fmodf( t, 7.0f ) < timeStep && t > 1.0f )
 			{
-				b2Body_SetTransform( scene->driven, (b2Pos){ 4.0f, 10.0f }, b2Rot_identity );
+				b2Body_SetTransform( scene->driven, (b2WorldTransform){ { 4.0f, 10.0f }, b2Rot_identity } );
 				b2Body_SetLinearVelocity( scene->driven, b2Vec2_zero );
 				b2Body_SetAngularVelocity( scene->driven, 0.0f );
 			}
