@@ -848,6 +848,8 @@ struct b2fFluid
 	// The liquids with a friction angle, a bit each, and the sine of each one's angle (fluid_shear.c)
 	b2fLiquidSet grainLiquids;
 	float grainSine[B2F_MAX_LIQUIDS], soakedSine[B2F_MAX_LIQUIDS];	 // soakedSine for soakedFrictionAngle
+	// Each liquid's friction along shapes at this step's substep (b2fWetFriction)
+	float wetFriction[B2F_MAX_LIQUIDS];
 	// How fast each liquid, second, soaks into each sand (b2Liquid_SetSoaking). The sand with porosity, a bit each, and the
 	// liquids that soak into some of it; and how fast each sand passes on what it holds (fluid_soak.c).
 	float soakSpeed[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
@@ -1144,6 +1146,53 @@ static inline float b2fStepScale( float h )
 {
 	float ratio = h / B2F_STEP_REFERENCE, scale = ratio * ratio;
 	return scale < B2F_STEP_SCALE_MAX ? scale : B2F_STEP_SCALE_MAX;
+}
+
+// 0.5 to the power x for x >= 0, from float arithmetic alone so that every platform gets the same bits, which powf
+// does not promise: the C libraries round it differently. 2^-x = 2^-n e^-y with y = (x - n) ln 2 in [0, ln 2), where
+// a degree 8 Taylor series is off by under 1e-7.
+static inline float b2fHalfPower( float x )
+{
+	float n = floorf( x );
+	float y = ( x - n ) * 0.69314718f;
+	float e = 1.0f;
+	for ( int k = 8; k > 0; --k )
+	{
+		e = 1.0f - e * y / (float)k;
+	}
+	return ldexpf( e, -(int)n );
+}
+
+// How many times x halves 1, -log2 x for x in (0, 1], from float arithmetic alone like b2fHalfPower. x = m 2^e with m in
+// [sqrt(1/2), sqrt(2)), where ln m = 2 atanh s, s = (m - 1) / (m + 1), and five terms of its series are off by under
+// 1e-8.
+static inline float b2fHalvings( float x )
+{
+	int e;
+	float m = frexpf( x, &e );
+	if ( m < 0.70710678f )
+	{
+		m *= 2.0f;
+		e -= 1;
+	}
+	float s = ( m - 1.0f ) / ( m + 1.0f ), s2 = s * s;
+	float ln = 2.0f * s * ( 1.0f + s2 * ( 1.0f / 3.0f + s2 * ( 1.0f / 5.0f + s2 * ( 1.0f / 7.0f + s2 / 9.0f ) ) ) );
+	return -( (float)e + ln * 1.44269504f );
+}
+
+// The share of its sliding speed a particle touching a shape loses in a substep h, for a friction that is the share it
+// loses in B2F_STEP_REFERENCE. What is left multiplies from substep to substep, so over the same time the same is left at
+// any shorter substep: ( 1 - friction )^( h / reference ). A longer substep keeps the friction as it is, as the moves
+// above keep theirs. Liquid on a slope or round a turning circle already grips more there, and scaled up it gripped more
+// still: at friction 0.1 a slab of water on a slope of 10 degrees ran at 1.8 m/s after 2 s with 4 substeps, at 0.8 with
+// 2, and scaled up at 0.5 (findings 181).
+static inline float b2fWetFriction( float friction, float h )
+{
+	if ( h >= B2F_STEP_REFERENCE || friction >= 1.0f )
+	{
+		return friction;
+	}
+	return 1.0f - b2fHalfPower( h / B2F_STEP_REFERENCE * b2fHalvings( 1.0f - friction ) );
 }
 
 // How much of its liquid's cohesion a particle has: with porosity, it goes up to damp and down again to soaked

@@ -43,9 +43,9 @@ typedef struct b2LiquidTuning
 	/// 1/240 s (4 substeps at 60 Hz). Like nearStiffness, cohesion and adhesion it is scaled by the square of the
 	/// substep over that, as Clavet et al. 2005 scale theirs (Eq. 3), so liquid squeezes and stands the same at any
 	/// shorter substep: 8 substeps or 120 Hz no longer make it stiffer. A longer substep, under 4 substeps at 60 Hz,
-	/// keeps the moves of 1/240 s, since larger ones made pool corners ring: liquid there is softer than at 4. Friction,
-	/// the largest move a substep and the speed cap still act per substep, so splashes, thin films and resting bodies
-	/// can still change with the substep count.
+	/// keeps the moves of 1/240 s, since larger ones made pool corners ring: liquid there is softer than at 4. The
+	/// largest move a substep and the speed cap still act per substep, so splashes, thin films and resting bodies can still
+	/// change with the substep count.
 	float stiffness;
 	/// The same for near density, which keeps neighbours from clumping. About 2.5 times stiffness; water's default is
 	/// 0.09 against 0.035.
@@ -147,9 +147,11 @@ typedef struct b2LiquidDef
 	/// more holds particles up the walls above the surface. Above about 0.12 bodies slightly heavier than the liquid
 	/// stop settling, and by 0.3 thin films creep up walls.
 	float adhesion;
-	/// Share of a particle's sliding speed along a shape lost in each substep it touches it, from 0, free slip, to
-	/// 1, no slip. It does not grow with how hard the particle is pressed. Values above 0.98 are not supported: near no
-	/// slip, liquid with springs around a moving body can gain energy and throw the body about.
+	/// Share of a particle's sliding speed along a shape lost in each 1/240 s it touches it (a substep, with 4 at 60 Hz),
+	/// from 0, free slip, to 1, no slip. Shorter substeps lose less each, so that liquid slows as much over the same time.
+	/// A longer one loses this share too, as b2LiquidTuning::stiffness keeps its moves. It does not grow with how hard the
+	/// particle is pressed. Values above 0.98 are not supported: near no slip, liquid with springs around a moving body can
+	/// gain energy and throw the body about.
 	float friction;
 	/// The angle of internal friction, in radians, which makes the liquid sand: it holds a slope up to about this steep and
 	/// carries bodies heavier than itself, and flows once pushed past that. Zero, the default, is a liquid. Dry sand is

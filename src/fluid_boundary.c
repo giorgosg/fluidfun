@@ -1731,7 +1731,7 @@ static inline void CollideChunks( b2fFluid* f, int start, int end, bool settling
 				relY -= extracted.y * inv;
 				float normalSpeed = relX * n.x + relY * n.y;
 				float tangentX = relX - normalSpeed * n.x, tangentY = relY - normalSpeed * n.y;
-				float held = friction;
+				float held = f->wetFriction[f->liquid[i]];
 				if ( f->grainLiquids >> f->liquid[i] & 1u )
 				{
 					// Sand rubs by Coulomb's law instead: all of the sliding, up to friction times the push
