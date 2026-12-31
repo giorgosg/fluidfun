@@ -710,6 +710,47 @@ static int FluidSpawnOutline( void )
 	return 0;
 }
 
+// Still liquid sleeps over a floor with corners of many angles. Where the wall farther from a particle counted in full or
+// not at all, one resting in some corners buzzed for good and kept the liquid around it awake.
+static int FluidSleepInCorners( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	b2BodyId groundId = b2CreateBody( worldId, &bodyDef );
+	b2ShapeDef shapeDef = b2DefaultShapeDef();
+	float heights[7] = { 3.0f, 1.1f, 1.2f, 0.7f, 1.0f, 1.9f, 3.0f };
+	for ( int i = 0; i < 6; ++i )
+	{
+		float x = (float)i;
+		b2Vec2 points[4] = { { x, 0.0f }, { x + 1.0f, 0.0f }, { x + 1.0f, heights[i + 1] }, { x, heights[i] } };
+		b2Hull hull = b2ComputeHull( points, 4 );
+		b2Polygon column = b2MakePolygon( &hull, 0.0f );
+		b2CreatePolygonShape( groundId, &shapeDef, &column );
+	}
+
+	b2FluidDef def = b2DefaultFluidDef();
+	b2FluidId fluidId = b2CreateFluid( worldId, &def );
+	b2LiquidDef water = b2DefaultLiquidDef();
+	b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
+	int count = b2Liquid_SpawnBox( waterId, ( b2Pos ){ 0.5f, 0.7f }, ( b2Pos ){ 5.0f, 1.5f }, b2Vec2_zero ), asleep = 0;
+	ENSURE( count > 0 );
+	for ( int i = 0; i < 900 && asleep < count; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+		count = particles.count;
+		asleep = 0;
+		for ( int j = 0; j < count; ++j )
+		{
+			asleep += particles.asleep[j] != 0 ? 1 : 0;
+		}
+	}
+	ENSURE( asleep == count );
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
 // Spawning in shapes, removing by box, shape and liquid, emitters, and capacity that grows
 static int FluidSpawnAndRemove( void )
 {
@@ -4491,6 +4532,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidState );
 	RUN_SUBTEST( FluidSpawnAndRemove );
 	RUN_SUBTEST( FluidSpawnPreview );
+	RUN_SUBTEST( FluidSleepInCorners );
 	RUN_SUBTEST( FluidSpawnOutline );
 	RUN_SUBTEST( FluidPush );
 	RUN_SUBTEST( FluidFilter );

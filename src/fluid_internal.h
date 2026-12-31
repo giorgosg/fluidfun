@@ -506,9 +506,11 @@ b2DeclareArray( b2fPatch );
 // than standing beside it, so it does not count towards the level a body reports
 #define B2F_TOP_FACING 0.5f
 
-// The nearest point of a shape counts as buried in another shape held fixed against it when it is closer to that
-// shape than this share of the particle's lattice size, as where two tiles of a floor meet
-#define B2F_SEAM_TOLERANCE 0.1f
+// Where shapes held fixed against each other meet, as two tiles of a floor or two walls of a corner do, the farther one
+// from a particle counts in full once its nearest point is clear of the closer one by this share of the particle's lattice
+// size, and less the nearer it is, down to nothing on it. Particles rest about this far from a wall, so a square corner
+// counts both its walls.
+#define B2F_SEAM_FADE 0.5f
 
 // A body's motion as of this substep, read from Box2D's solver set
 typedef struct b2fMotion
