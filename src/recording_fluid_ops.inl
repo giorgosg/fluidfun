@@ -44,6 +44,7 @@ B2_REC_FLUID_OP( 0x23, LiquidSpawnPolygon, RET_I32,
 B2_REC_FLUID_OP( 0x24, LiquidSpawnParticles, RET_I32, ARG( LIQUIDID, liquid ) ARG( PARTICLES, particles ) )
 // The springs of the particles above, after them
 B2_REC_FLUID_OP( 0x25, LiquidSpawnSprings, RET_NONE, ARG( LIQUIDID, liquid ) ARG( SPRINGS, springs ) )
+B2_REC_FLUID_OP( 0x26, LiquidSpawnOutline, RET_I32, ARG( LIQUIDID, liquid ) ARG( VEC2, velocity ) ARG( OUTLINE, outline ) )
 
 B2_REC_FLUID_OP( 0x30, FluidRemove, RET_AMOUNT,
 				 ARG( FLUIDID, fluid ) ARG( LIQUIDID, liquid ) ARG( REGION, region ) ARG( F32, maxArea ) )

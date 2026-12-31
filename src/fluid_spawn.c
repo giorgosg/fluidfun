@@ -81,6 +81,11 @@ typedef struct b2fSpawnShape
 	b2Pos center;
 	// Half the size of the bounds, about the centre
 	float halfWidth, halfHeight;
+	// An outline's corners, about the centre, and room for what a row crosses. Null for the other shapes. The spawn frees
+	// them.
+	b2Vec2* corners;
+	struct b2fCrossing* crossings;
+	int cornerCount;
 } b2fSpawnShape;
 
 static bool InsideSpawnShape( const b2fSpawnShape* s, b2Vec2 p )
@@ -94,6 +99,76 @@ static bool InsideSpawnShape( const b2fSpawnShape* s, b2Vec2 p )
 		default:
 			return b2PointInPolygon( &s->polygon, b2InvRotateVector( s->rotation, p ) );
 	}
+}
+
+// How far past each other an outline's lines may reach and still only touch, and how far from a line a point is still on
+// it. Rounding puts apart what was drawn together.
+#define B2F_OUTLINE_TOUCH ( 0.1f * B2_LINEAR_SLOP )
+
+// Where a row of the lattice crosses a line of an outline, and whether that line goes up or down
+typedef struct b2fCrossing
+{
+	float x;
+	int turn;
+} b2fCrossing;
+
+// The outline's lines that cross height y, from left to right. Each line is taken from its lower end, so neither the
+// corner the outline starts at nor its direction matters.
+static int CrossOutline( const b2fSpawnShape* s, float y, b2fCrossing* crossings )
+{
+	int count = 0;
+	b2Vec2 a = s->corners[s->cornerCount - 1];
+	for ( int i = 0; i < s->cornerCount; ++i )
+	{
+		b2Vec2 b = s->corners[i];
+		bool belowA = a.y < y, belowB = b.y < y;
+		if ( belowA != belowB )
+		{
+			b2Vec2 low = belowA ? a : b, high = belowA ? b : a;
+			b2fCrossing c = { low.x + ( y - low.y ) / ( high.y - low.y ) * ( high.x - low.x ), belowA ? 1 : -1 };
+			int k = count++;
+			for ( ; k > 0 && crossings[k - 1].x > c.x; --k )
+			{
+				crossings[k] = crossings[k - 1];
+			}
+			crossings[k] = c;
+		}
+		a = b;
+	}
+	return count;
+}
+
+// The parts of a row inside an outline are between its first and second crossing, its third and fourth, and so on. They
+// are taken just below the row and just above it, so that a level line at the row's height is inside from either side.
+typedef struct b2fOutlineRow
+{
+	const b2fCrossing* crossings[2];
+	int counts[2];
+} b2fOutlineRow;
+
+static b2fOutlineRow CrossOutlineRow( const b2fSpawnShape* s, float y )
+{
+	b2fCrossing* second = s->crossings + s->cornerCount;
+	return ( b2fOutlineRow ){
+		.crossings = { s->crossings, second },
+		.counts = { CrossOutline( s, y - B2F_OUTLINE_TOUCH, s->crossings ), CrossOutline( s, y + B2F_OUTLINE_TOUCH, second ) },
+	};
+}
+
+static bool InsideOutlineRow( const b2fOutlineRow* row, float x )
+{
+	for ( int side = 0; side < 2; ++side )
+	{
+		const b2fCrossing* c = row->crossings[side];
+		for ( int k = 0; k + 1 < row->counts[side] && c[k].x - B2F_OUTLINE_TOUCH <= x; k += 2 )
+		{
+			if ( x <= c[k + 1].x + B2F_OUTLINE_TOUCH )
+			{
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 // A spawn is recorded with how many particles it added, unless the world was locked and it did nothing
@@ -228,11 +303,16 @@ static int WalkLattice( b2LiquidId liquidId, const b2fSpawnShape* s, const b2Vec
 	for ( int row = -rows; row <= rows && full == false; ++row )
 	{
 		float y = (float)row * rowSpacing, shift = row & 1 ? 0.5f * spacing : 0.0f;
+		b2fOutlineRow outlineRow = { 0 };
+		if ( s->corners != NULL )
+		{
+			outlineRow = CrossOutlineRow( s, y );
+		}
 		for ( int column = -columns - 1; column <= columns; ++column )
 		{
 			b2Vec2 p = { (float)column * spacing + shift, y };
 			bool blocked = lattice.blocked != NULL && lattice.blocked[LatticeIndex( &lattice, row, column )];
-			if ( blocked || InsideSpawnShape( s, p ) == false )
+			if ( blocked || ( s->corners != NULL ? InsideOutlineRow( &outlineRow, p.x ) : InsideSpawnShape( s, p ) ) == false )
 			{
 				continue;
 			}
@@ -358,6 +438,119 @@ static b2fSpawnShape SpawnPolygonShape( b2Pos origin, b2Rot rotation, const b2Po
 	return s;
 }
 
+// Which side of the line from a to b a point is on, or zero if it is as good as on it
+static int OutlineSide( b2Vec2 a, b2Vec2 b, b2Vec2 p )
+{
+	double dx = (double)b.x - a.x, dy = (double)b.y - a.y;
+	double cross = dx * ( (double)p.y - a.y ) - dy * ( (double)p.x - a.x );
+	double touch = (double)B2F_OUTLINE_TOUCH * sqrt( dx * dx + dy * dy );
+	return ( cross > touch ? 1 : 0 ) - ( cross < -touch ? 1 : 0 );
+}
+
+// Whether any two lines of an outline cross. Two that only touch, or run along each other, do not.
+static bool OutlineCrossesItself( const b2fSpawnShape* s )
+{
+	const b2Vec2* p = s->corners;
+	int count = s->cornerCount;
+	for ( int i = 0, i2 = count - 1; i < count; i2 = i++ )
+	{
+		b2Vec2 a = p[i2], b = p[i], lower = b2Min( a, b ), upper = b2Max( a, b );
+		for ( int j = 0, j2 = count - 1; j < i; j2 = j++ )
+		{
+			b2Vec2 c = p[j2], d = p[j];
+			if ( b2MaxFloat( c.x, d.x ) < lower.x || b2MinFloat( c.x, d.x ) > upper.x || b2MaxFloat( c.y, d.y ) < lower.y ||
+				 b2MinFloat( c.y, d.y ) > upper.y )
+			{
+				continue;
+			}
+			if ( OutlineSide( a, b, c ) * OutlineSide( a, b, d ) < 0 && OutlineSide( c, d, a ) * OutlineSide( c, d, b ) < 0 )
+			{
+				return true;
+			}
+		}
+	}
+
+	// Lines can also cross at a corner of either. Then the outline goes round some part of the plane twice, or round one
+	// part clockwise and another not. With no other crossings each part reaches between some two corners' heights.
+	int way = 0;
+	for ( int i = 0; i < count; ++i )
+	{
+		float y = p[i].y, next = FLT_MAX;
+		for ( int j = 0; j < count; ++j )
+		{
+			next = p[j].y > y ? b2MinFloat( next, p[j].y ) : next;
+		}
+		if ( next == FLT_MAX || next - y < 2.0f * B2F_OUTLINE_TOUCH )
+		{
+			continue;
+		}
+		int crossings = CrossOutline( s, 0.5f * ( y + next ), s->crossings ), turns = 0;
+		for ( int k = 0; k + 1 < crossings; ++k )
+		{
+			turns += s->crossings[k].turn;
+			if ( turns == 0 || s->crossings[k + 1].x - s->crossings[k].x < 2.0f * B2F_OUTLINE_TOUCH )
+			{
+				continue;
+			}
+			way = way == 0 ? turns : way;
+			if ( turns != way || b2AbsInt( turns ) != 1 )
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static size_t OutlineBytes( int count )
+{
+	return (size_t)count * ( sizeof( b2Vec2 ) + 2 * sizeof( b2fCrossing ) );
+}
+
+static void FreeOutlineShape( b2fSpawnShape* s )
+{
+	b2Free( s->corners, OutlineBytes( s->cornerCount ) );
+}
+
+// Makes the shape to free later, or returns false if this is no outline
+static bool MakeOutlineShape( const b2Pos* points, int count, b2fSpawnShape* s )
+{
+	if ( points == NULL || count < 3 || count > B2_MAX_OUTLINE_POINTS )
+	{
+		return false;
+	}
+	b2Pos lower = points[0], upper = points[0];
+	for ( int i = 0; i < count; ++i )
+	{
+		b2Pos p = points[i];
+		if ( b2IsValidPos( p ) == false )
+		{
+			return false;
+		}
+		lower = ( b2Pos ){ p.x < lower.x ? p.x : lower.x, p.y < lower.y ? p.y : lower.y };
+		upper = ( b2Pos ){ p.x > upper.x ? p.x : upper.x, p.y > upper.y ? p.y : upper.y };
+	}
+	if ( IsSpawnBox( lower, upper ) == false )
+	{
+		return false;
+	}
+
+	*s = SpawnBoxShape( lower, upper );
+	s->cornerCount = count;
+	s->corners = b2Alloc( OutlineBytes( count ) );
+	s->crossings = (b2fCrossing*)( s->corners + count );
+	for ( int i = 0; i < count; ++i )
+	{
+		s->corners[i] = b2SubPos( points[i], s->center );
+	}
+	if ( OutlineCrossesItself( s ) )
+	{
+		FreeOutlineShape( s );
+		return false;
+	}
+	return true;
+}
+
 int b2Liquid_SpawnBox( b2LiquidId liquidId, b2Pos lower, b2Pos upper, b2Vec2 velocity )
 {
 	B2_CHECK_INPUT_RETURN( IsSpawnBox( lower, upper ), 0 );
@@ -398,6 +591,30 @@ int b2Liquid_SpawnPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, co
 	return added;
 }
 
+bool b2IsValidOutline( const b2Pos* points, int count )
+{
+	b2fSpawnShape s;
+	bool valid = MakeOutlineShape( points, count, &s );
+	if ( valid )
+	{
+		FreeOutlineShape( &s );
+	}
+	return valid;
+}
+
+int b2Liquid_SpawnOutline( b2LiquidId liquidId, const b2Pos* points, int count, b2Vec2 velocity )
+{
+	B2_CHECK_INPUT_RETURN( b2IsValidVec2( velocity ), 0 );
+	b2fSpawnShape s;
+	bool isValidOutline = MakeOutlineShape( points, count, &s );
+	B2_CHECK_INPUT_RETURN( isValidOutline, 0 );
+	int added = SpawnLattice( liquidId, &s, velocity );
+	FreeOutlineShape( &s );
+	b2RecOutline outline = { count, points };
+	B2_REC_SPAWN( liquidId, LiquidSpawnOutline, added, liquidId, velocity, outline );
+	return added;
+}
+
 int b2Liquid_PreviewBox( b2LiquidId liquidId, b2Pos lower, b2Pos upper, b2Pos* positionArray, int capacity )
 {
 	B2_CHECK_INPUT_RETURN( IsSpawnBox( lower, upper ), 0 );
@@ -426,6 +643,16 @@ int b2Liquid_PreviewPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, 
 	B2_CHECK_INPUT_RETURN( IsSpawnPolygon( origin, rotation, polygon ), 0 );
 	b2fSpawnShape s = SpawnPolygonShape( origin, rotation, polygon );
 	return PreviewLattice( liquidId, &s, positionArray, capacity );
+}
+
+int b2Liquid_PreviewOutline( b2LiquidId liquidId, const b2Pos* points, int count, b2Pos* positionArray, int capacity )
+{
+	b2fSpawnShape s;
+	bool isValidOutline = MakeOutlineShape( points, count, &s );
+	B2_CHECK_INPUT_RETURN( isValidOutline, 0 );
+	int added = PreviewLattice( liquidId, &s, positionArray, capacity );
+	FreeOutlineShape( &s );
+	return added;
 }
 
 // Particles from the next id on, count of them, that came with sizes of their own: the coarsening at the start of the

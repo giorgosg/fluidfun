@@ -660,6 +660,15 @@ void b2RecW_SPRINGS( b2RecBuffer* buf, b2RecSprings v )
 	}
 }
 
+void b2RecW_OUTLINE( b2RecBuffer* buf, b2RecOutline v )
+{
+	b2RecW_I32( buf, v.count );
+	for ( int i = 0; i < v.count; ++i )
+	{
+		b2RecW_POSITION( buf, v.points[i] );
+	}
+}
+
 // Patch helpers for query hit-count backfill
 
 int b2RecReserveU32( b2RecBuffer* buf )

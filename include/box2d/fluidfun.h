@@ -491,7 +491,8 @@ B2_API float b2Liquid_GetSoaking( b2LiquidId sandId, b2LiquidId liquidId );
  * steps.
  *
  * A box needs its lower corner below and left of its upper one, and a radius cannot be negative. Such input, or any that
- * is not finite, is refused as invalid by the spawns and their previews, which add nothing and return zero.
+ * is not finite, is refused as invalid by the spawns and their previews, which add nothing and return zero. So is an
+ * outline whose lines cross.
  *
  * With adaptive sizes (b2LiquidTuning::adaptiveRatio) the particles a spawn fills a shape with start at the finest size
  * and take the sizes their depth asks for at the start of the next step, before they first move: sizes change pass
@@ -528,6 +529,28 @@ B2_API int b2Liquid_SpawnCapsule( b2LiquidId liquidId, b2Pos center1, b2Pos cent
 /// many particles it added.
 B2_API int b2Liquid_SpawnPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, const b2Polygon* polygon, b2Vec2 velocity );
 
+/// The most corners an outline can have
+#define B2_MAX_OUTLINE_POINTS 16384
+
+/// Fill an outline with liquid as one even fill, such as a pool drawn to fit a valley or a cave, and return how many
+/// particles it added. The outline is closed and may have corners that go in. The lattice is centred on its bounds and
+/// keeps the points inside it, edges included. It is the same whichever corner comes first and whether they go clockwise
+/// or not.
+///
+/// The outline has to be valid, as b2IsValidOutline tells.
+/// @param liquidId The liquid to add
+/// @param points The corners in order, in world coordinates. The last joins the first.
+/// @param count How many corners, from 3 to B2_MAX_OUTLINE_POINTS
+/// @param velocity The velocity of the particles
+B2_API int b2Liquid_SpawnOutline( b2LiquidId liquidId, const b2Pos* points, int count, b2Vec2 velocity );
+
+/// Whether b2Liquid_SpawnOutline and its preview take this outline, for one still being drawn: they refuse any other as
+/// invalid. It needs 3 to B2_MAX_OUTLINE_POINTS finite corners, some width and height, and lines that do not cross. Lines
+/// may touch and run along each other, and a corner may come twice, so an outline can go in along a line, round an island
+/// the other way, and back out along the same line to leave the island dry. Checking takes 0.4 ms for 500 corners and
+/// grows as their square. The spawn and the preview check too.
+B2_API bool b2IsValidOutline( const b2Pos* points, int count );
+
 /// Where b2Liquid_SpawnBox would put particles, changing nothing
 /// @param liquidId The liquid that would be spawned
 /// @param lowerBound The box's lower corner
@@ -545,6 +568,9 @@ B2_API int b2Liquid_PreviewCapsule( b2LiquidId liquidId, b2Pos center1, b2Pos ce
 
 /// Where b2Liquid_SpawnPolygon would put particles, as b2Liquid_PreviewBox gives them
 B2_API int b2Liquid_PreviewPolygon( b2LiquidId liquidId, b2Pos origin, b2Rot rotation, const b2Polygon* polygon, b2Pos* positionArray, int capacity );
+
+/// Where b2Liquid_SpawnOutline would put particles, as b2Liquid_PreviewBox gives them
+B2_API int b2Liquid_PreviewOutline( b2LiquidId liquidId, const b2Pos* points, int count, b2Pos* positionArray, int capacity );
 
 /// A spring between two particles of an elastic liquid (b2LiquidDef::springStiffness). There is one for each pair it
 /// joins.

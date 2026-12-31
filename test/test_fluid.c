@@ -521,7 +521,14 @@ static bool InsideBox( b2Pos p, const void* shape )
 	return fabsf( local.x ) <= box->half.x + SPAWN_EDGE && fabsf( local.y ) <= box->half.y + SPAWN_EDGE;
 }
 
-// Previews or spawns the test's shape of one kind: a box, a circle, a capsule or a polygon
+// A valley with a step in its floor and an island left dry, which a line leads in to and out of again
+static const b2Pos s_valley[] = {
+	{ -0.9f, 0.7f }, { -0.8f, -0.1f }, { -0.2f, -0.5f }, { 0.5f, -0.5f }, { 0.5f, 0.1f },  { 1.1f, 0.1f },	{ 1.2f, 0.7f },
+	{ -0.2f, 0.7f }, { -0.2f, 0.5f },  { 0.0f, 0.5f },	 { 0.0f, 0.3f },  { -0.2f, 0.3f }, { -0.2f, 0.5f }, { -0.2f, 0.7f },
+};
+enum { VALLEY_POINTS = sizeof( s_valley ) / sizeof( s_valley[0] ) };
+
+// Previews or spawns the test's shape of one kind: a box, a circle, a capsule, a polygon or an outline
 static int PreviewKind( b2LiquidId liquidId, int kind, b2Pos* positions, int capacity )
 {
 	b2Polygon tile = b2MakeRoundedBox( 0.7f, 0.5f, 0.1f );
@@ -533,6 +540,8 @@ static int PreviewKind( b2LiquidId liquidId, int kind, b2Pos* positions, int cap
 			return b2Liquid_PreviewCircle( liquidId, ( b2Pos ){ 0.13f, 0.07f }, 0.8f, positions, capacity );
 		case 2:
 			return b2Liquid_PreviewCapsule( liquidId, ( b2Pos ){ -0.6f, -0.2f }, ( b2Pos ){ 0.7f, 0.3f }, 0.4f, positions, capacity );
+		case 3:
+			return b2Liquid_PreviewOutline( liquidId, s_valley, VALLEY_POINTS, positions, capacity );
 		default:
 			return b2Liquid_PreviewPolygon( liquidId, ( b2Pos ){ 0.1f, 0.2f }, b2MakeRot( 0.4f ), &tile, positions, capacity );
 	}
@@ -549,6 +558,8 @@ static int SpawnKind( b2LiquidId liquidId, int kind )
 			return b2Liquid_SpawnCircle( liquidId, ( b2Pos ){ 0.13f, 0.07f }, 0.8f, b2Vec2_zero );
 		case 2:
 			return b2Liquid_SpawnCapsule( liquidId, ( b2Pos ){ -0.6f, -0.2f }, ( b2Pos ){ 0.7f, 0.3f }, 0.4f, b2Vec2_zero );
+		case 3:
+			return b2Liquid_SpawnOutline( liquidId, s_valley, VALLEY_POINTS, b2Vec2_zero );
 		default:
 			return b2Liquid_SpawnPolygon( liquidId, ( b2Pos ){ 0.1f, 0.2f }, b2MakeRot( 0.4f ), &tile, b2Vec2_zero );
 	}
@@ -560,7 +571,7 @@ static int FluidSpawnPreview( void )
 {
 	enum { PREVIEW_CAPACITY = 4096 };
 	b2Pos* positions = calloc( PREVIEW_CAPACITY, sizeof( b2Pos ) );
-	for ( int kind = 0; kind < 4; ++kind )
+	for ( int kind = 0; kind < 5; ++kind )
 	{
 		b2WorldDef worldDef = b2DefaultWorldDef();
 		b2WorldId worldId = b2CreateWorld( &worldDef );
@@ -641,6 +652,61 @@ static int FluidSpawnPreview( void )
 		b2DestroyWorld( worldId );
 	}
 	free( positions );
+	return 0;
+}
+
+// Whether a point is in the valley, taken apart by hand, or within an allowance for rounding of its edges
+static bool InsideValley( b2Pos p, const void* shape )
+{
+	(void)shape;
+	float x = (float)p.x, y = (float)p.y, e = 1e-3f;
+	float left = y > -0.1f ? -0.8f - 0.125f * ( y + 0.1f ) : -0.8f - 1.5f * ( y + 0.1f );
+	float right = y < 0.1f - e ? 0.5f : 1.1f + ( y - 0.1f ) / 6.0f;
+	bool island = -0.2f + e < x && x < -e && 0.3f + e < y && y < 0.5f - e;
+	return -0.5f - e <= y && y <= 0.7f + e && left - e <= x && x <= right + e && island == false;
+}
+
+// An outline fills evenly up to its edges, corners that go in and all, the same from any corner and either way round
+static int FluidSpawnOutline( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidDef def = b2DefaultFluidDef();
+	b2FluidId fluidId = b2CreateFluid( worldId, &def );
+	b2LiquidDef water = b2DefaultLiquidDef();
+	b2LiquidId waterId = b2CreateLiquid( fluidId, &water );
+
+	// One lattice over the whole: every particle in the outline's bounds is a particle of the box round them
+	enum { OUTLINE_CAPACITY = 1024 };
+	b2Pos box[OUTLINE_CAPACITY], first[OUTLINE_CAPACITY], again[OUTLINE_CAPACITY], points[VALLEY_POINTS];
+	int boxCount = b2Liquid_PreviewBox( waterId, ( b2Pos ){ -0.9f, -0.5f }, ( b2Pos ){ 1.2f, 0.7f }, box, OUTLINE_CAPACITY );
+	int count = b2Liquid_PreviewOutline( waterId, s_valley, VALLEY_POINTS, first, OUTLINE_CAPACITY ), k = 0;
+	ENSURE( 0 < count && count < boxCount && boxCount <= OUTLINE_CAPACITY );
+	for ( int i = 0; i < boxCount; ++i )
+	{
+		bool in = k < count && memcmp( box + i, first + k, sizeof( b2Pos ) ) == 0;
+		ENSURE( in == InsideValley( box[i], NULL ) );
+		k += in ? 1 : 0;
+	}
+	ENSURE( k == count );
+
+	for ( int start = 0; start < VALLEY_POINTS; ++start )
+	{
+		for ( int way = 1; way < VALLEY_POINTS; way += VALLEY_POINTS - 2 )
+		{
+			for ( int i = 0; i < VALLEY_POINTS; ++i )
+			{
+				points[i] = s_valley[( start + i * way ) % VALLEY_POINTS];
+			}
+			ENSURE( b2Liquid_PreviewOutline( waterId, points, VALLEY_POINTS, again, OUTLINE_CAPACITY ) == count );
+			ENSURE( memcmp( first, again, (size_t)count * sizeof( b2Pos ) ) == 0 );
+		}
+	}
+
+	b2Vec2 velocity = { 1.0f, -2.0f };
+	ENSURE( b2Liquid_SpawnOutline( waterId, s_valley, VALLEY_POINTS, velocity ) == count );
+	ENSURE( CheckSpawned( fluidId, 0, velocity, InsideValley, NULL ) );
+	b2DestroyWorld( worldId );
 	return 0;
 }
 
@@ -2964,6 +3030,25 @@ static int FluidInvalidDefs( void )
 		FLUID_REJECTS( b2Liquid_PreviewPolygon( waterId, origin, b2Rot_identity, badSquares + k, NULL, 0 ) );
 	}
 	FLUID_REJECTS( b2Liquid_SpawnPolygon( waterId, origin, ( b2Rot ){ 0.0f, 0.0f }, &square, still ) );
+
+	// Outlines: with a corner that is no number, flat, crossing between corners, crossing at a corner, and going round twice
+	b2Pos badOutlines[5][6] = {
+		{ { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, NAN }, { 0.5f, 2.0f }, { 0.2f, 1.0f }, { 0.0f, 1.0f } },
+		{ { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 2.0f, 0.0f }, { 3.0f, 0.0f }, { 2.0f, 0.0f }, { 1.0f, 0.0f } },
+		{ { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 2.0f, 0.0f }, { 0.0f, 2.0f }, { 2.0f, 2.0f }, { 1.0f, 2.0f } },
+		{ { 0.0f, 0.0f }, { 2.0f, 2.0f }, { 2.0f, 1.0f }, { 2.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 2.0f } },
+		{ { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f }, { 0.0f, 0.0f }, { 2.0f, 0.0f }, { 0.0f, 2.0f } },
+	};
+	for ( int k = 0; k < 5; ++k )
+	{
+		ENSURE( b2IsValidOutline( badOutlines[k], 6 ) == false );
+		FLUID_REJECTS( b2Liquid_SpawnOutline( waterId, badOutlines[k], 6, still ) );
+		FLUID_REJECTS( b2Liquid_PreviewOutline( waterId, badOutlines[k], 6, NULL, 0 ) );
+	}
+	b2Pos triangle[3] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f } };
+	ENSURE( b2IsValidOutline( triangle, 3 ) && b2IsValidOutline( triangle, 2 ) == false && b2IsValidOutline( NULL, 3 ) == false );
+	FLUID_REJECTS( b2Liquid_SpawnOutline( waterId, triangle, 2, still ) );
+	FLUID_REJECTS( b2Liquid_SpawnOutline( waterId, triangle, 3, badSpeed ) );
 	ENSURE( b2Fluid_GetParticleCount( fluidId ) == 0 );
 
 	// Particles with one bad value among them add none, and neither do sizes the liquid cannot have
@@ -4406,6 +4491,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidState );
 	RUN_SUBTEST( FluidSpawnAndRemove );
 	RUN_SUBTEST( FluidSpawnPreview );
+	RUN_SUBTEST( FluidSpawnOutline );
 	RUN_SUBTEST( FluidPush );
 	RUN_SUBTEST( FluidFilter );
 	RUN_SUBTEST( FluidFilterApart );

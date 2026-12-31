@@ -668,3 +668,150 @@ public:
 };
 
 static int sampleBucket = RegisterSample( "Fluid", "Floating Bucket", SampleBucket::Create );
+
+// Liquid in an outline drawn by hand, over a valley with a cave in its side. A drag from the open draws the outline and
+// shows where its particles would go, and letting go fills it. A drag from a crate moves it. Not one of the test scenes.
+class SampleDrawPool : public Sample
+{
+public:
+	explicit SampleDrawPool( SampleContext* context )
+		: Sample( context )
+	{
+		if ( m_context->restart == false )
+		{
+			m_context->camera.center = { 0.0f, 3.5f };
+			m_context->camera.zoom = 5.0f;
+		}
+
+		// The ground's height at each place, 1 m apart, and the roof over the cave
+		static const float heights[] = { 6.0f, 4.2f, 2.6f, 2.2f, 0.9f, 0.4f, 0.8f, 0.5f, 1.5f, 1.1f, 1.2f, 0.7f, 1.0f, 1.9f, 6.0f };
+		static const float roof[] = { 3.6f, 2.8f, 3.0f, 2.6f, 2.9f, 3.1f };
+		b2BodyDef bodyDef = b2DefaultBodyDef();
+		b2BodyId ground = b2CreateBody( m_worldId, &bodyDef );
+		b2ShapeDef shapeDef = b2DefaultShapeDef();
+		int count = ARRAY_COUNT( heights ), roofStart = count - ARRAY_COUNT( roof );
+		for ( int i = 0; i + 1 < count; ++i )
+		{
+			float x = (float)i - 7.0f;
+			AddColumn( ground, &shapeDef, x, -1.0f, -1.0f, heights[i], heights[i + 1] );
+			if ( i >= roofStart )
+			{
+				AddColumn( ground, &shapeDef, x, roof[i - roofStart], roof[i + 1 - roofStart], 6.0f, 6.0f );
+			}
+		}
+
+		bodyDef.type = b2_dynamicBody;
+		shapeDef.density = 0.5f;
+		b2Polygon crate = b2MakeSquare( 0.35f );
+		for ( float x : { -2.6f, 0.2f } )
+		{
+			bodyDef.position = { x, 1.2f };
+			b2CreatePolygonShape( b2CreateBody( m_worldId, &bodyDef ), &shapeDef, &crate );
+		}
+
+		b2FluidDef fluidDef = b2DefaultFluidDef();
+		m_spacing = fluidDef.particleSpacing;
+		m_fluid = b2CreateFluid( m_worldId, &fluidDef );
+		b2LiquidDef liquidDef = b2DefaultLiquidDef();
+		m_water = b2CreateLiquid( m_fluid, &liquidDef );
+
+		// A pool to start with, drawn into the ground as a hand would. The ground and the crates keep it out.
+		const b2Pos pool[] = { { -4.2f, 1.8f }, { -3.2f, 0.6f }, { -2.0f, 0.2f }, { 0.2f, 0.3f }, { 1.2f, 1.0f },
+							   { 3.0f, 0.9f },	{ 5.0f, 0.5f },	 { 6.4f, 1.5f }, { 6.2f, 2.0f }, { 1.0f, 2.0f } };
+		b2Liquid_SpawnOutline( m_water, pool, ARRAY_COUNT( pool ), b2Vec2_zero );
+	}
+
+	~SampleDrawPool() override
+	{
+		b2DestroyFluid( m_fluid );
+	}
+
+	static void AddColumn( b2BodyId ground, const b2ShapeDef* def, float x, float low1, float low2, float high1, float high2 )
+	{
+		b2Vec2 points[4] = { { x, low1 }, { x + 1.0f, low2 }, { x + 1.0f, high2 }, { x, high1 } };
+		b2Hull hull = b2ComputeHull( points, 4 );
+		b2Polygon column = b2MakePolygon( &hull, 0.0f );
+		b2CreatePolygonShape( ground, def, &column );
+	}
+
+	void MouseDown( b2Pos p, int button, int mod ) override
+	{
+		Sample::MouseDown( p, button, mod );
+		if ( button == GLFW_MOUSE_BUTTON_1 && B2_IS_NULL( m_mouseJointId ) )
+		{
+			m_points[0] = p;
+			m_pointCount = 1;
+		}
+	}
+
+	void MouseMove( b2Pos p ) override
+	{
+		Sample::MouseMove( p );
+		if ( 0 < m_pointCount && m_pointCount < s_maxPoints && b2Length( b2SubPos( p, m_points[m_pointCount - 1] ) ) > 0.1f )
+		{
+			m_points[m_pointCount++] = p;
+		}
+	}
+
+	void MouseUp( b2Pos p, int button ) override
+	{
+		Sample::MouseUp( p, button );
+		if ( button == GLFW_MOUSE_BUTTON_1 && m_pointCount > 0 )
+		{
+			if ( b2IsValidOutline( m_points, m_pointCount ) )
+			{
+				b2Liquid_SpawnOutline( m_water, m_points, m_pointCount, b2Vec2_zero );
+			}
+			m_pointCount = 0;
+		}
+	}
+
+	void Step() override
+	{
+		Sample::Step();
+		DrawLiquid( m_context, m_fluid, m_spacing, s_pointSize, nullptr, false, false );
+
+		bool valid = b2IsValidOutline( m_points, m_pointCount );
+		if ( valid )
+		{
+			int count = b2Liquid_PreviewOutline( m_water, m_points, m_pointCount, m_preview, s_maxPreview );
+			for ( int i = 0; i < b2MinInt( count, s_maxPreview ); ++i )
+			{
+				DrawPoint( m_context->draw, m_preview[i], s_pointSize, b2_colorLightSkyBlue );
+			}
+		}
+		for ( int i = 0; i < m_pointCount; ++i )
+		{
+			// The line that closes it is dimmer, as it is yet to be drawn
+			b2Pos next = m_points[i + 1 < m_pointCount ? i + 1 : 0];
+			b2HexColor color = valid == false && m_pointCount > 2 ? b2_colorRed : i + 1 < m_pointCount ? b2_colorWhite : b2_colorGray;
+			DrawLine( m_context->draw, m_points[i], next, color );
+		}
+	}
+
+	bool DrawControls() override
+	{
+		ImGui::TextWrapped( "Drag from the open to draw a pool, and let go to fill it. While its lines cross it is red, and adds "
+							"nothing. Drag a crate to move it. R starts again." );
+		ImGui::Text( "Particles %d", b2Fluid_GetParticleCount( m_fluid ) );
+		ImGui::SliderFloat( "Dot size", &s_pointSize, 1.0f, 12.0f, "%.1f" );
+		return false;
+	}
+
+	static Sample* Create( SampleContext* context )
+	{
+		return new SampleDrawPool( context );
+	}
+
+	static constexpr int s_maxPoints = 500, s_maxPreview = 20000;
+	static inline float s_pointSize = 4.0f;
+
+	b2FluidId m_fluid;
+	b2LiquidId m_water;
+	b2Pos m_points[s_maxPoints];
+	b2Pos m_preview[s_maxPreview];
+	int m_pointCount = 0;
+	float m_spacing;
+};
+
+static int sampleDrawPool = RegisterSample( "Fluid", "Draw A Pool", SampleDrawPool::Create );

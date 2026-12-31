@@ -232,6 +232,8 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 	if ( frame == SNAPSHOT_FRAME )
 	{
 		b2Liquid_SpawnCapsule( s->water, ( b2Pos ){ -1.2f, 0.8f }, ( b2Pos ){ -0.8f, 0.9f }, 0.1f, b2Vec2_zero );
+		b2Pos hook[6] = { { -1.9f, 1.4f }, { -1.0f, 1.4f }, { -1.0f, 1.9f }, { -1.2f, 1.9f }, { -1.2f, 1.6f }, { -1.9f, 1.6f } };
+		b2Liquid_SpawnOutline( s->water, hook, 6, ( b2Vec2 ){ 0.0f, 0.5f } );
 	}
 	if ( frame == SNAPSHOT_FRAME + 15 )
 	{
