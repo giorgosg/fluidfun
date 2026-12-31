@@ -72,8 +72,9 @@ syrup.tuning.spawnSpacing = b2MakeHoneyDef().tuning.spawnSpacing;
 Adhesion near the liquid's own cohesion wets a surface lightly. Much higher, and thin films creep up walls
 and bodies a little heavier than the liquid no longer settle on the floor: both start between 0.1 and 0.3.
 
-Friction is the share of its sliding speed a particle loses in each sub-step it touches a shape, so even 0.1 is
-a firm grip. At 0 liquid slides freely. Keep it at 0.98 or below.
+Friction is the share of its sliding speed a particle loses in each 1/240 s it touches a shape, one sub-step of the usual
+4, so even 0.1 is a firm grip. More sub-steps do not make it grip harder. At 0 liquid slides freely. Keep it at 0.98 or
+below.
 
 ### Thick liquids {#thick}
 

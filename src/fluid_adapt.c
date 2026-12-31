@@ -1028,21 +1028,6 @@ static void LiquidSizes( const b2fFluid* f, b2fLiquidSizes* sizes, float* deepes
 	}
 }
 
-// 0.5 to the power x for x >= 0, from float arithmetic alone so that every platform gets the same bits, which powf
-// does not promise: the C libraries round it differently. 2^-x = 2^-n e^-y with y = (x - n) ln 2 in [0, ln 2), where
-// a degree 8 Taylor series is off by under 1e-7.
-static float HalfPower( float x )
-{
-	float n = floorf( x );
-	float y = ( x - n ) * 0.69314718f;
-	float e = 1.0f;
-	for ( int k = 8; k > 0; --k )
-	{
-		e = 1.0f - e * y / (float)k;
-	}
-	return ldexpf( e, -(int)n );
-}
-
 // Where child c of a ring of the given count goes round its parent, from the parent's id: the ring turns by the golden
 // angle from one id to the next, worked out in fixed point so that the angle stays within a turn however large ids
 // grow. Cosine and sine come from b2ComputeCosSin rather than the C library's, so a split places its children the
@@ -1132,7 +1117,7 @@ static void MeasureSizes( b2fFluid* f, b2SubStepContext* context, float elapsed,
 			done |= measured;
 		}
 	}
-	b2fRememberPass pass = { f, sizes, HalfPower( elapsed / B2F_SPEED_MEMORY ), settle };
+	b2fRememberPass pass = { f, sizes, b2fHalfPower( elapsed / B2F_SPEED_MEMORY ), settle };
 	b2SubStep_ParallelFor( context, RememberTask, f->count, 1024, &pass );
 	f->measureTime = b2GetMilliseconds( ticks );
 }

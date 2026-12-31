@@ -1475,6 +1475,10 @@ bool b2PrepareFluid( b2fFluid* f, float timeStep, int subStepCount )
 	f->profile.sleep += b2GetMilliseconds( sleepTicks );
 	f->worldGravity = f->world->gravity;
 	f->prepareH = timeStep > 0.0f ? timeStep / (float)( subStepCount > 1 ? subStepCount : 1 ) : 0.0f;
+	for ( int l = 0; l < f->liquidCount; ++l )
+	{
+		f->wetFriction[l] = b2fWetFriction( f->liquids[l].def.friction, f->prepareH );
+	}
 	return b2fSpawnsWaiting( f, f->prepareH );
 }
 

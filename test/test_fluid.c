@@ -3715,6 +3715,27 @@ static int FluidLengthUnits( void )
 	return 0;
 }
 
+// Shorter substeps leave as much of a particle's sliding speed over the same time, and longer ones keep the friction
+static int FluidWetFriction( void )
+{
+	const float reference = B2F_STEP_REFERENCE, frictions[] = { 0.0f, 0.1f, 0.5f, 0.85f, 0.98f, 1.0f };
+	for ( int k = 0; k < 6; ++k )
+	{
+		float friction = frictions[k];
+		ENSURE( b2fWetFriction( friction, reference ) == friction && b2fWetFriction( friction, 2.0f * reference ) == friction );
+		for ( int parts = 2; parts <= 5; ++parts )
+		{
+			float share = b2fWetFriction( friction, reference / (float)parts ), left = 1.0f;
+			for ( int i = 0; i < parts; ++i )
+			{
+				left *= 1.0f - share;
+			}
+			ENSURE_SMALL( 1.0f - left - friction, 1e-6f );
+		}
+	}
+	return 0;
+}
+
 // The walls' constants (fluid_wall_table.c) are the kernels integrated over a half plane, by the midpoint rule over squares
 // of the quadrant beside the particle, counted twice. Every eighth row, as a row takes 160,000 squares.
 static int FluidWallTable( void )
@@ -4588,6 +4609,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidPump );
 	RUN_SUBTEST( FluidEmitterOnBody );
 	RUN_SUBTEST( FluidLengthUnits );
+	RUN_SUBTEST( FluidWetFriction );
 	RUN_SUBTEST( FluidWallTable );
 	RUN_SUBTEST( FluidSizeSteps );
 	RUN_SUBTEST( FluidSearchSubSteps );
