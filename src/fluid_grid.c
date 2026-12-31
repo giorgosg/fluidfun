@@ -853,13 +853,13 @@ static void BlockLiquidsTask( int start, int end, int worker, void* context )
 		int y0 = by << B2F_BLOCK_SHIFT, y1 = b2MinInt( y0 + B2F_BLOCK_CELLS, grid->height );
 		for ( int bx = 0; bx < pass->bw; ++bx )
 		{
-			uint32_t holds = 0;
+			b2fLiquidSet holds = 0;
 			for ( int y = y0; y < y1; ++y )
 			{
 				int last, k = BlockRun( grid, bx, y, &last );
 				for ( ; k < last; ++k )
 				{
-					holds |= 1u << liquids[pass->from != NULL ? pass->from[k] : k];
+					holds |= b2fLiquidBit( liquids[pass->from != NULL ? pass->from[k] : k] );
 				}
 			}
 			grid->blockLiquids.data[by * pass->bw + bx] = holds;
@@ -872,7 +872,7 @@ void b2fFindBlockLiquids( b2fFluid* f, b2SubStepContext* context, b2fGrid* grid,
 	if ( f->liquidsFiltered == false )
 	{
 		grid->blockLiquids.count = 0;
-		grid->liquids = UINT32_MAX;
+		grid->liquids = B2F_ALL_LIQUIDS;
 		return;
 	}
 	int bw = ( grid->width + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT;
@@ -896,7 +896,7 @@ static void FindSleepCell( b2fFluid* f, int i, b2Pos p, float size, int liquid )
 {
 	const b2fGrid* grid = &f->sleepGrid;
 	float s = b2fLatticeSize( size ), reach = s + ( grid->largest > s ? grid->largest : s ) + grid->cell;
-	uint32_t sees = f->liquidSees[liquid];
+	b2fLiquidSet sees = f->liquidSees[liquid];
 	if ( ( grid->liquids & sees ) == 0 || p.x < grid->all.minX - reach || p.x > grid->all.maxX + reach ||
 		 p.y < grid->all.minY - reach || p.y > grid->all.maxY + reach )
 	{

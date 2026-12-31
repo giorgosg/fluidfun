@@ -52,7 +52,7 @@ static inline const b2Pos* PairCandidates( const b2fFluid* f, int j0, int end, b
 
 // The lanes of mask whose liquids push on each other: since a liquid pushes on another if and only if the other pushes
 // on it, one test serves both particles of the pair
-static inline int PairSeen( const b2fFluid* f, uint32_t sees, int j0, int mask )
+static inline int PairSeen( const b2fFluid* f, b2fLiquidSet sees, int j0, int mask )
 {
 	int seen = mask;
 	for ( int bits = mask; bits != 0; bits &= bits - 1 )
@@ -221,7 +221,7 @@ static inline b2fFloatW MeetingDistance( const b2fFluid* f, int i, int j0, int l
 // that reach over the two sizes' sum, otherwise the reach squared. Lists that serve later substeps (looks) take the
 // pairs that will meet by the last of them, in ahead seconds, too.
 B2F_FORCE_INLINE_RUN int SearchRun( const b2fFluid* f, b2fPairLists c, const b2Pos* pos, int i, b2Pos at, int j0, int end, int n,
-									b2fFloatW h2, bool looks, float ahead, bool fast, uint32_t sees, bool inPlace, bool sized, b2fFloatW si )
+									b2fFloatW h2, bool looks, float ahead, bool fast, b2fLiquidSet sees, bool inPlace, bool sized, b2fFloatW si )
 {
 	for ( ; j0 < end; j0 += B2F_LANES )
 	{
@@ -240,7 +240,7 @@ B2F_FORCE_INLINE_RUN int SearchRun( const b2fFluid* f, b2fPairLists c, const b2P
 		}
 		b2fFloatW d2 = looks ? MeetingDistance( f, i, j0, left, inPlace, ahead, fast, dx, dy ) : AddW( MulW( dx, dx ), MulW( dy, dy ) );
 		int mask = LessW( d2, reach2 ) & ( left >= B2F_LANES ? ( 1 << B2F_LANES ) - 1 : ( 1 << left ) - 1 );
-		if ( sees != UINT32_MAX && mask != 0 )
+		if ( sees != B2F_ALL_LIQUIDS && mask != 0 )
 		{
 			mask = PairSeen( f, sees, j0, mask );
 		}
@@ -266,7 +266,7 @@ B2F_FORCE_INLINE_RUN int SearchRun( const b2fFluid* f, b2fPairLists c, const b2P
 // of the earlier particle's window holds the later one, and each pair within its own reach is found exactly once,
 // from the earlier particle, whatever the later one's window.
 B2_FORCE_INLINE int SearchParticle( const b2fFluid* f, b2fPairSearchArea a, b2fPairLists c, int i, int cell, int n, b2fFloatW h2,
-									uint32_t sees, bool sized, bool looks )
+									b2fLiquidSet sees, bool sized, bool looks )
 {
 	b2Pos at = a.pos[i];
 	b2fFloatW si = sized ? SplatW( a.size[i] ) : h2;
@@ -459,11 +459,11 @@ B2_FORCE_INLINE bool ChunkSearch( const b2fFluid* f, b2fPairChunk* chunk, b2fPai
 	int first = c.first, last = chunk->last, n = 0;
 	int* counts = f->pairCounts;
 	const int* cells = f->cell;
-	const uint32_t* liquidSees = f->liquidsFiltered ? f->liquidSees : NULL;
+	const b2fLiquidSet* liquidSees = f->liquidsFiltered ? f->liquidSees : NULL;
 	b2fFloatW h2 = SplatW( sized ? set->skin * ( 1.0f / B2F_REST_PITCH ) : area.radius * area.radius );
 	for ( int i = first; i < last; ++i )
 	{
-		uint32_t sees = liquidSees != NULL ? liquidSees[area.liquid[i]] : UINT32_MAX;
+		b2fLiquidSet sees = liquidSees != NULL ? liquidSees[area.liquid[i]] : B2F_ALL_LIQUIDS;
 		int next = SearchParticle( f, area, c, i, cells[i], n, h2, sees, sized, looks );
 		if ( next < 0 )
 		{

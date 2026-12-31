@@ -113,7 +113,7 @@ static void AsleepGradient( const b2fFluid* f, int i, b2Vec2 move, b2fShearSum* 
 	const b2fGrid* grid = &f->sleepGrid;
 	const int* start = grid->start.data;
 	int cell = f->sleepCell[i], r = f->sleepWindow[i];
-	uint32_t sees = f->liquidSees[f->liquid[i]];
+	b2fLiquidSet sees = f->liquidSees[f->liquid[i]];
 	for ( int row = -r; row <= r; ++row )
 	{
 		for ( int j = start[cell + row * grid->width - r], end = start[cell + row * grid->width + r + 1]; j < end; ++j )

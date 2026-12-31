@@ -137,7 +137,7 @@ static void AsleepDrag( const b2fFluid* f, int i, struct b2fViscousWall* wall )
 	const int* start = grid->start.data;
 	b2fSpan span = b2fWindowSpan( grid, f->pos[i], f->radius, f->sleepWindow[i], false );
 	int liquid = f->liquid[i];
-	uint32_t sees = f->liquidSees[liquid];
+	b2fLiquidSet sees = f->liquidSees[liquid];
 	float own = b2fViscousWeight( f, liquid, liquid ), size = f->size[i];
 	for ( int row = span.y0; row <= span.y1; ++row )
 	{

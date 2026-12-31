@@ -23,7 +23,7 @@
 
 // The lanes of a chunk whose liquid particle i's liquid pushes on, of those in mask, for a liquid that does not push
 // on every liquid
-static inline int SeenLanes( const b2fFluid* f, uint32_t sees, int j0, int mask )
+static inline int SeenLanes( const b2fFluid* f, b2fLiquidSet sees, int j0, int mask )
 {
 	int seen = mask;
 	for ( int bits = mask; bits != 0; bits &= bits - 1 )
@@ -44,8 +44,8 @@ int B2F_WIDE( b2fDensity )( const b2fFluid* f, int i, const b2fSpan spans[2], b2
 {
 	b2fCoord x = f->pos[i].x, y = f->pos[i].y;
 	float si = f->size[i], pa[8] = { 0 }, pb[8] = { 0 };
-	uint32_t sees = f->liquidSees[f->liquid[i]];
-	bool all = sees == UINT32_MAX;
+	b2fLiquidSet sees = f->liquidSees[f->liquid[i]];
+	bool all = sees == B2F_ALL_LIQUIDS;
 	int n = 0;
 	for ( int g = f->activeCount > 0 ? 0 : 1, last = f->settledCount > 0 ? 2 : 1; g < last; ++g )
 	{
@@ -127,7 +127,7 @@ typedef struct b2fWideLoop
 	const b2fFluid* f;
 	b2fPair* pairs;
 	int i, n;
-	uint32_t sees;
+	b2fLiquidSet sees;
 	b2fCoord x, y;
 } b2fWideLoop;
 
@@ -195,7 +195,7 @@ static inline void DensityChunk( b2fWideLoop* w, int j0, int end, bool inPlace, 
 	b2fFloatW d2 = AddW( MulW( dx, dx ), MulW( dy, dy ) ), sj = LoadW( size );
 	b2fFloatW sum = AddW( si, sj ), h = MulW( SplatW( 1.0f / B2F_REST_PITCH ), sum );
 	int mask = LessW( d2, MulW( h, h ) ) & LiveLanes( w->i, j0, end );
-	if ( w->sees != UINT32_MAX && mask != 0 )
+	if ( w->sees != B2F_ALL_LIQUIDS && mask != 0 )
 	{
 		mask = SeenLanes( f, w->sees, j0, mask );
 	}
@@ -301,7 +301,7 @@ int B2F_WIDE( b2fDensity )( const b2fFluid* f, int i, const b2fSpan spans[2], b2
 int B2F_WIDE( b2fUniformDensity )( const b2fFluid* f, int i, const b2fSpan spans[2], b2fPair* pairs, float sums[2] )
 {
 	float h = f->radius;
-	b2fWideLoop w = { f, pairs, i, 0, UINT32_MAX, f->pos[i].x, f->pos[i].y };
+	b2fWideLoop w = { f, pairs, i, 0, B2F_ALL_LIQUIDS, f->pos[i].x, f->pos[i].y };
 	b2fFloatW h2 = SplatW( h * h ), inv = SplatW( 1.0f / h );
 	b2fFloatW a0 = ZeroW(), a1 = ZeroW(), b0 = ZeroW(), b1 = ZeroW();
 	for ( int g = f->activeCount > 0 ? 0 : 1, last = f->settledCount > 0 ? 2 : 1; g < last; ++g )

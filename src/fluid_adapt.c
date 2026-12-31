@@ -168,7 +168,7 @@ typedef struct b2fBoxPass
 	b2fCoord originX, originY;
 	float cell;
 	double fullMass, full;
-	uint32_t measured;
+	b2fLiquidSet measured;
 	int width, height, columns, stride, levels, flowSize, first, part;
 	int sizes[B2F_BOX_LEVELS];
 	bool multi, wantFlow, settle;
@@ -359,8 +359,8 @@ static void BlendTask( int start, int end, int worker, void* context )
 // settle, before it moves, its particles stand on the spawn lattice and count as liquid at rest, so it takes the sizes
 // it keeps once it has loosened or tightened to rest: counted by area, water would read over-full there and honey short.
 static bool BoxMeasure( b2fFluid* f, b2SubStepContext* context, float* depth, float* flow, float reach, bool wantFlow,
-						uint32_t counted, uint32_t measured, int part, const b2fBox* near, const int* list, int first,
-						int last, bool settle )
+						b2fLiquidSet counted, b2fLiquidSet measured, int part, const b2fBox* near, const int* list,
+						int first, int last, bool settle )
 {
 	b2fCoord minX = 0.0f, maxX = 0.0f, minY = 0.0f, maxY = 0.0f;
 	b2fBox sized = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -736,7 +736,8 @@ static int FindParts( b2fFluid* f, float reach )
 // bulk count only each other, so a stray drop reads as a drop, and a pool far away as a pool, with cells as coarse as
 // the spread of everything outside the bulk takes. Otherwise liquid in parts far apart is measured a part at a time
 // (FindParts).
-static void MeasureDepth( b2fFluid* f, b2SubStepContext* context, float reach, bool wantFlow, uint32_t counted, uint32_t measured, bool settle )
+static void MeasureDepth( b2fFluid* f, b2SubStepContext* context, float reach, bool wantFlow, b2fLiquidSet counted,
+						  b2fLiquidSet measured, bool settle )
 {
 	if ( f->activeCount == 0 || f->grid.bulkOnly == false )
 	{
@@ -1111,21 +1112,21 @@ static void MeasureSizes( b2fFluid* f, b2SubStepContext* context, float elapsed,
 	uint64_t ticks = b2GetTicks();
 	if ( f->adaptiveLiquids && f->liquidsFiltered == false )
 	{
-		MeasureDepth( f, context, deepest, wantFlow, UINT32_MAX, UINT32_MAX, settle );
+		MeasureDepth( f, context, deepest, wantFlow, B2F_ALL_LIQUIDS, B2F_ALL_LIQUIDS, settle );
 	}
 	else if ( f->adaptiveLiquids )
 	{
-		uint32_t done = 0;
+		b2fLiquidSet done = 0;
 		for ( int l = 0; l < f->liquidCount; ++l )
 		{
 			if ( f->liquids[l].alive == false || ( done >> l & 1u ) != 0 )
 			{
 				continue;
 			}
-			uint32_t measured = 0;
+			b2fLiquidSet measured = 0;
 			for ( int k = l; k < f->liquidCount; ++k )
 			{
-				measured |= f->liquids[k].alive && f->liquidSees[k] == f->liquidSees[l] ? 1u << k : 0u;
+				measured |= f->liquids[k].alive && f->liquidSees[k] == f->liquidSees[l] ? b2fLiquidBit( k ) : 0u;
 			}
 			MeasureDepth( f, context, deepest, wantFlow, f->liquidSees[l], measured, settle );
 			done |= measured;

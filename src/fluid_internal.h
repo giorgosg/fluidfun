@@ -68,8 +68,17 @@ static inline void b2fGrowTable( b2Array( int ) * table, int index, int value )
 // clash with it
 typedef float b2fFloat;
 b2DeclareArrayNative( b2fFloat );
-typedef uint32_t b2fLiquidSet;
+
+// A set of liquids, a bit each by index, so B2_MAX_LIQUIDS is at most 64
+typedef uint64_t b2fLiquidSet;
 b2DeclareArrayNative( b2fLiquidSet );
+#define B2F_ALL_LIQUIDS UINT64_MAX
+_Static_assert( B2F_MAX_LIQUIDS <= 64, "a b2fLiquidSet has a bit for each liquid" );
+
+static inline b2fLiquidSet b2fLiquidBit( int liquid )
+{
+	return (b2fLiquidSet)1 << liquid;
+}
 
 #define B2F_CHUNK_COUNT 64
 #define B2F_CONTACTS_PER_PARTICLE 4
@@ -397,7 +406,7 @@ typedef struct b2fGrid
 	// through is near (b2fFindBlockLiquids), and in all of them. While every liquid pushes on every other, the table is
 	// empty and liquids has every bit.
 	b2Array( b2fLiquidSet ) blockLiquids;
-	uint32_t liquids;
+	b2fLiquidSet liquids;
 	// The largest particle in the grid, and the largest the border makes room for, on the solver's lattice
 	float sizeLargest, largest;
 } b2fGrid;
@@ -426,7 +435,7 @@ static inline int b2fGridCell( const b2fGrid* grid, b2Pos p, int* cx, int* cy )
 
 // Whether the blocks touched by the square of cells within reach of a cell hold any of the liquids in sees. Without
 // the table of them they may.
-static inline bool b2fBlocksHold( const b2fGrid* grid, int cx, int cy, int reach, uint32_t sees )
+static inline bool b2fBlocksHold( const b2fGrid* grid, int cx, int cy, int reach, b2fLiquidSet sees )
 {
 	if ( grid->blockLiquids.count == 0 )
 	{
@@ -435,7 +444,7 @@ static inline bool b2fBlocksHold( const b2fGrid* grid, int cx, int cy, int reach
 	int bw = ( grid->width + B2F_BLOCK_CELLS - 1 ) >> B2F_BLOCK_SHIFT;
 	int x0 = b2MaxInt( cx - reach, 0 ) >> B2F_BLOCK_SHIFT, x1 = b2MinInt( cx + reach, grid->width - 1 ) >> B2F_BLOCK_SHIFT;
 	int y0 = b2MaxInt( cy - reach, 0 ) >> B2F_BLOCK_SHIFT, y1 = b2MinInt( cy + reach, grid->height - 1 ) >> B2F_BLOCK_SHIFT;
-	uint32_t holds = 0;
+	b2fLiquidSet holds = 0;
 	for ( int y = y0; y <= y1; ++y )
 	{
 		const b2fLiquidSet* row = grid->blockLiquids.data + y * bw;
@@ -471,7 +480,7 @@ typedef struct b2fShape
 	// The shape's filter, and a bit for each liquid it collides with, by index. A shape no liquid collides with is not
 	// gathered at all, so this only matters when b2fFluid::shapesFiltered says some shape leaves some liquid out.
 	uint64_t categoryBits, maskBits;
-	uint32_t liquids;
+	b2fLiquidSet liquids;
 	// The factor on the liquids' adhesion at this shape, b2Shape_GetLiquidAdhesion
 	float adhesion;
 } b2fShape;
@@ -617,7 +626,7 @@ typedef struct b2fSensor
 	b2ShapeId id;
 	bool gathered;
 	// A bit for each liquid the sensor counts, by index, from the filters when last gathered
-	uint32_t liquids;
+	b2fLiquidSet liquids;
 	// The area of each liquid it held after the last step, by index, zero for one it did not hold, and the generation of
 	// the liquid that was in the slot then, since the slot may have gone to another liquid by the next step
 	float area[B2F_MAX_LIQUIDS];
@@ -833,24 +842,24 @@ struct b2fFluid
 	bool adaptiveLiquids;	 // some live liquid has adaptive sizes
 	// A bit for each live liquid with springs, whose particles fall asleep and wake with all those their springs join
 	// them to (b2fSpringGroups)
-	uint32_t springLiquids;
+	b2fLiquidSet springLiquids;
 	// The liquids with a friction angle, a bit each, and the sine of each one's angle (fluid_shear.c)
-	uint32_t grainLiquids;
+	b2fLiquidSet grainLiquids;
 	float grainSine[B2F_MAX_LIQUIDS], soakedSine[B2F_MAX_LIQUIDS];	 // soakedSine for soakedFrictionAngle
 	// How fast each liquid, second, soaks into each sand (b2Liquid_SetSoaking). The sand with porosity, a bit each, and the
 	// liquids that soak into some of it; and how fast each sand passes on what it holds (fluid_soak.c).
 	float soakSpeed[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
-	uint32_t porousLiquids, soakingLiquids;
+	b2fLiquidSet porousLiquids, soakingLiquids;
 	float passSpeed[B2F_MAX_LIQUIDS];
 	float cohesionBetween[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
 	b2fLiquidPair liquidPairs[B2F_MAX_LIQUIDS][B2F_MAX_LIQUIDS];
 	// For each liquid a bit for every liquid it pushes on, itself always included, and whether some pair of live
 	// liquids passes through each other. Only then do the passes look at these, so default filters cost nothing.
-	uint32_t liquidSees[B2F_MAX_LIQUIDS];
+	b2fLiquidSet liquidSees[B2F_MAX_LIQUIDS];
 	bool liquidsFiltered;
 	// A bit for each live liquid, and whether some gathered shape leaves out some live liquid this step. Shapes no
 	// liquid collides with are not gathered, so with one liquid this stays false and the passes are as without filters.
-	uint32_t liveLiquids;
+	b2fLiquidSet liveLiquids;
 	bool shapesFiltered;
 	// Some shape near the liquid was left out this step since no liquid collides with it
 	bool shapesDropped;
@@ -986,7 +995,7 @@ struct b2fFluid
 	// of each liquid with a bit in coarsenLiquids and an id from coarsenFrom of that liquid on, but for those in
 	// coarsenNot, which came with sizes of their own (b2Liquid_SpawnParticles). coarsenNot is in order of id, and empty
 	// unless such a spawn followed one that waits, in the same liquid (b2fWaitsForSize).
-	uint32_t coarsenLiquids;
+	b2fLiquidSet coarsenLiquids;
 	int coarsenFrom[B2F_MAX_LIQUIDS];
 	b2Array( b2fIdRange ) coarsenNot;
 
@@ -1303,7 +1312,7 @@ int b2fPickLiquid( b2fFluid* f, b2LiquidId liquidId );
 // The id of the liquid in a slot
 b2LiquidId b2fMakeLiquidId( const b2fFluid* f, int index );
 // A bit for each live liquid that collides with a shape of this filter: each one's mask includes the other's category
-uint32_t b2fLiquidsCollidingWith( const b2fFluid* f, b2Filter filter );
+b2fLiquidSet b2fLiquidsCollidingWith( const b2fFluid* f, b2Filter filter );
 
 // grid.c
 // Files the asleep particles if they need it (b2fFileAsleep), and sorts the awake ones (b2fSortAwake). With no
@@ -1496,7 +1505,7 @@ double b2fAreaLeft( const b2fFluid* f, int i );
 
 // Which liquids a list of count of them is, a bit each, or every one for a count of zero. False, with an assert and a log, if
 // one is not this fluid's.
-bool b2fLiquidMask( const b2fFluid* f, const b2LiquidId* liquids, int count, uint32_t* mask );
+bool b2fLiquidMask( const b2fFluid* f, const b2LiquidId* liquids, int count, b2fLiquidSet* mask );
 // The size to draw a particle at: that of what is left of liquid that sand has partly taken in
 static inline float b2fDrawnSize( const b2fFluid* f, int i )
 {
@@ -1600,7 +1609,7 @@ struct b2Shape;
 float b2fShapeAdhesion( struct b2World* world, const struct b2Shape* shape );
 
 // Wakes the particles of the liquids in liquids, a bit each, whose centres are in a box
-void b2fWakeBox( b2fFluid* f, uint32_t liquids, b2fCoord minX, b2fCoord minY, b2fCoord maxX, b2fCoord maxY );
+void b2fWakeBox( b2fFluid* f, b2fLiquidSet liquids, b2fCoord minX, b2fCoord minY, b2fCoord maxX, b2fCoord maxY );
 // Fills the id table for this substep's order (fluid_solver.c)
 void b2fBuildIdMap( b2fFluid* f );
 // Keeps particles joined by springs asleep or awake together, reading the id table: wakes every asleep particle whose
@@ -1641,7 +1650,7 @@ static inline bool b2fPicks( const b2fFluid* f, int liquid, const b2fOutline* ou
 	return ( liquid < 0 || f->liquid[i] == liquid ) && b2fInsideOutline( outline, f->pos[i] );
 }
 // Notes a sensor shape near the liquid this step, which counts the liquids in the mask. One that counts none is left out.
-void b2fGatherSensor( b2fFluid* f, b2ShapeId shapeId, uint32_t liquids );
+void b2fGatherSensor( b2fFluid* f, b2ShapeId shapeId, b2fLiquidSet liquids );
 void b2fFinishStep( b2fFluid* f );
 void b2fFreeState( b2fFluid* f );
 

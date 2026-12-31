@@ -103,7 +103,7 @@ void b2fSerializeFluid( const b2World* world, b2RecBuffer* buf )
 	W( buf, &f->changeElapsed, sizeof( float ) );
 	uint8_t depthsReady = f->depthsReady;
 	W( buf, &depthsReady, 1 );
-	W( buf, &f->coarsenLiquids, sizeof( uint32_t ) );
+	W( buf, &f->coarsenLiquids, sizeof( f->coarsenLiquids ) );
 	W( buf, f->coarsenFrom, sizeof( f->coarsenFrom ) );
 	WI( buf, f->coarsenNot.count );
 	W( buf, f->coarsenNot.data, (size_t)f->coarsenNot.count * sizeof( b2fIdRange ) );
@@ -283,7 +283,7 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 	R( r, &f->changeElapsed, sizeof( float ) );
 	uint8_t depthsReady = 0;
 	R( r, &depthsReady, 1 );
-	R( r, &f->coarsenLiquids, sizeof( uint32_t ) );
+	R( r, &f->coarsenLiquids, sizeof( f->coarsenLiquids ) );
 	R( r, f->coarsenFrom, sizeof( f->coarsenFrom ) );
 	int notCount = RCount( r, INT_MAX / (int)sizeof( b2fIdRange ), sizeof( b2fIdRange ) );
 	b2Array_Resize( f->coarsenNot, notCount );
@@ -532,7 +532,7 @@ uint64_t b2fHashFluid( const b2World* world, uint64_t hash, bool deep )
 		hash = MixBits( hash, &emitter->rows, sizeof( int ) );
 		hash = MixBits( hash, &emitter->def.area, sizeof( float ) );
 	}
-	hash = MixBits( hash, &f->coarsenLiquids, sizeof( uint32_t ) );
+	hash = MixBits( hash, &f->coarsenLiquids, sizeof( f->coarsenLiquids ) );
 	for ( int k = 0; k < f->coarsenNot.count; ++k )
 	{
 		hash = MixBits( hash, &f->coarsenNot.data[k].first, sizeof( int ) );

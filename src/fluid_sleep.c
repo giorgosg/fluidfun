@@ -70,7 +70,7 @@ void b2fWakeAll( b2fFluid* f )
 	f->springAsleep = 0;
 }
 
-void b2fWakeBox( b2fFluid* f, uint32_t liquids, b2fCoord minX, b2fCoord minY, b2fCoord maxX, b2fCoord maxY )
+void b2fWakeBox( b2fFluid* f, b2fLiquidSet liquids, b2fCoord minX, b2fCoord minY, b2fCoord maxX, b2fCoord maxY )
 {
 	for ( int i = 0; i < f->count; ++i )
 	{
@@ -192,7 +192,7 @@ static void ShellTask( int start, int end, int worker, void* context )
 		bool shell = filed && ( f->asleep[i] & B2F_ASLEEP_NEW ) != 0;
 		b2Pos p = f->pos[i];
 		float s = b2fLatticeSize( f->size[i] ), reach = s + ( grid->largest > s ? grid->largest : s ) + grid->cell;
-		uint32_t sees = f->liquidSees[f->liquid[i]];
+		b2fLiquidSet sees = f->liquidSees[f->liquid[i]];
 		bool near = a > 0 && ( grid->liquids & sees ) != 0 && p.x >= box.minX - reach && p.x <= box.maxX + reach &&
 					p.y >= box.minY - reach && p.y <= box.maxY + reach;
 		if ( a > 0 && ( near || shell ) )
@@ -216,7 +216,7 @@ static void ShellTask( int start, int end, int worker, void* context )
 
 #if B2_ENABLE_VALIDATION
 // Whether the square of cells within reach of a cell holds a particle of a liquid in sees
-static bool CellsHold( const b2fFluid* f, const b2fGrid* grid, int cell, int reach, uint32_t sees )
+static bool CellsHold( const b2fFluid* f, const b2fGrid* grid, int cell, int reach, b2fLiquidSet sees )
 {
 	for ( int row = -reach; row <= reach; ++row )
 	{
@@ -379,7 +379,7 @@ static int GroupRoot( int* parent, int i )
 // is never joined to another while one of them is asleep.
 void b2fSpringGroups( b2fFluid* f, bool settle )
 {
-	uint32_t springLiquids = f->springLiquids;
+	b2fLiquidSet springLiquids = f->springLiquids;
 	int n = f->count, asleep = 0, ready = 0;
 	for ( int i = 0; i < n; ++i )
 	{

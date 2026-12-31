@@ -156,7 +156,7 @@ static inline int NearestStep( float size )
 // or the last one again while the median is within B2F_SURFACE_HOLD of what it was for. A step's edge is 1.19 from its
 // middle, so the median has to go a tenth past it, and as far back again, for the cell to change twice.
 #define B2F_SURFACE_HOLD 1.3f
-static float FitCell( const b2fFluid* f, const b2FluidSurfaceDef* def, uint32_t liquids )
+static float FitCell( const b2fFluid* f, const b2FluidSurfaceDef* def, b2fLiquidSet liquids )
 {
 	const float spacing = f->def.particleSpacing, inverse = 1.0f / spacing;
 	// What the last cell was for, if it was a step's. One made with another setting does not count.
@@ -201,8 +201,8 @@ typedef struct b2fSurfaceBounds
 
 // Lists the particles to draw as blobs on the grid, whose corner (0, 0) is base cells from the world's. Returns the
 // bounds of their corners.
-static b2fSurfaceBounds MakeBlobs( const b2fFluid* f, b2fSurface* s, const b2FluidSurfaceDef* def, uint32_t liquids, double cell,
-								   double baseX, double baseY )
+static b2fSurfaceBounds MakeBlobs( const b2fFluid* f, b2fSurface* s, const b2FluidSurfaceDef* def, b2fLiquidSet liquids,
+								   double cell, double baseX, double baseY )
 {
 	b2fSurfaceBounds bounds = { INT_MAX, INT_MAX, INT_MIN, INT_MIN };
 	const double inverse = 1.0 / cell, most = (double)B2F_SURFACE_FAR;
@@ -628,7 +628,7 @@ static void AddStrip( const b2fFluid* f, b2fSurfaceBuild* b, int k, int firstStr
 	// The blocks along x and the liquids in it, with the corners on each side of a blob, which its edge is cut to
 	int* columnOf = s->columns[k & 1].data;
 	const int* columnBefore = s->columns[( k & 1 ) ^ 1].data;
-	uint32_t liquids = 0;
+	b2fLiquidSet liquids = 0;
 	for ( int i = 0; i < blockCount; ++i )
 	{
 		columnOf[i] = -1;
@@ -641,7 +641,7 @@ static void AddStrip( const b2fFluid* f, b2fSurfaceBuild* b, int k, int firstStr
 		{
 			columnOf[c] = 0;
 		}
-		liquids |= 1u << blob->liquid;
+		liquids |= b2fLiquidBit( blob->liquid );
 	}
 	int columns = 0;
 	for ( int i = 0; i < blockCount; ++i )
@@ -764,7 +764,7 @@ b2FluidSurface b2Fluid_BuildSurface( b2FluidId fluidId, const b2FluidSurfaceDef*
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->lastCellSize ) && def->lastCellSize >= 0.0f, empty );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->threshold ) && def->threshold > 0.0f, empty );
 	b2fFluid* f = b2fGetFluid( fluidId );
-	uint32_t liquids;
+	b2fLiquidSet liquids;
 	if ( b2fLiquidMask( f, def->liquids, def->liquidCount, &liquids ) == false )
 	{
 		return empty;

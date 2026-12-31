@@ -355,11 +355,12 @@ void b2fUpdateLiquids( b2fFluid* f )
 			fastSpeed = fastSpeed || ( adaptive && liquid->def.tuning.adaptiveSpeed > 0.0f );
 			f->springy = f->springy || liquid->def.springStiffness > 0.0f;
 			f->thick = f->thick || liquid->def.kinematicViscosity > 0.0f;
-			f->springLiquids |= liquid->def.springStiffness > 0.0f ? 1u << a : 0u;
-			f->grainLiquids |= liquid->def.frictionAngle > 0.0f ? 1u << a : 0u;
+			f->springLiquids |= liquid->def.springStiffness > 0.0f ? b2fLiquidBit( a ) : 0u;
+			f->grainLiquids |= liquid->def.frictionAngle > 0.0f ? b2fLiquidBit( a ) : 0u;
 			f->grainSine[a] = b2ComputeCosSin( liquid->def.frictionAngle ).sine;
 			f->soakedSine[a] = b2ComputeCosSin( liquid->def.soakedFrictionAngle ).sine;
-			f->porousLiquids |= liquid->def.frictionAngle > 0.0f && liquid->def.porosity > 0.0f ? 1u << a : 0u;
+			f->porousLiquids |=
+				liquid->def.frictionAngle > 0.0f && liquid->def.porosity > 0.0f ? b2fLiquidBit( a ) : 0u;
 		}
 	}
 
@@ -370,7 +371,7 @@ void b2fUpdateLiquids( b2fFluid* f )
 		{
 			if ( f->liquids[b].alive && ( f->grainLiquids >> b & 1u ) == 0 && f->soakSpeed[a][b] > 0.0f )
 			{
-				f->soakingLiquids |= 1u << b;
+				f->soakingLiquids |= b2fLiquidBit( b );
 				f->passSpeed[a] = b2MaxFloat( f->passSpeed[a], f->soakSpeed[a][b] );
 			}
 		}
@@ -413,10 +414,10 @@ void b2fUpdateLiquids( b2fFluid* f )
 	f->liquidsFiltered = false;
 	for ( int a = 0; a < B2F_MAX_LIQUIDS; ++a )
 	{
-		f->liquidSees[a] = UINT32_MAX;
+		f->liquidSees[a] = B2F_ALL_LIQUIDS;
 		if ( a < f->liquidCount && f->liquids[a].alive )
 		{
-			f->liveLiquids |= 1u << a;
+			f->liveLiquids |= b2fLiquidBit( a );
 		}
 	}
 	for ( int a = 0; a < f->liquidCount; ++a )
@@ -428,22 +429,22 @@ void b2fUpdateLiquids( b2fFluid* f )
 			bool live = f->liquids[a].alive && f->liquids[b].alive;
 			if ( live && a != b && ( ( da->maskBits & db->categoryBits ) == 0 || ( da->categoryBits & db->maskBits ) == 0 ) )
 			{
-				f->liquidSees[a] &= ~( 1u << b );
+				f->liquidSees[a] &= ~b2fLiquidBit( b );
 				f->liquidsFiltered = true;
 			}
 		}
 	}
 }
 
-uint32_t b2fLiquidsCollidingWith( const b2fFluid* f, b2Filter filter )
+b2fLiquidSet b2fLiquidsCollidingWith( const b2fFluid* f, b2Filter filter )
 {
-	uint32_t liquids = 0;
+	b2fLiquidSet liquids = 0;
 	for ( int l = 0; l < f->liquidCount; ++l )
 	{
 		const b2LiquidDef* def = &f->liquids[l].def;
 		if ( f->liquids[l].alive && ( def->maskBits & filter.categoryBits ) != 0 && ( def->categoryBits & filter.maskBits ) != 0 )
 		{
-			liquids |= 1u << l;
+			liquids |= b2fLiquidBit( l );
 		}
 	}
 	return liquids;
@@ -1012,7 +1013,7 @@ static b2FluidAmount MarkInside( b2fFluid* f, int liquid, const b2fOutline* outl
 	b2Pos lower = { 0 }, upper = { 0 };
 	int count = 0;
 	double area = 0.0, mass = 0.0;
-	uint32_t wakes = 0;
+	b2fLiquidSet wakes = 0;
 	for ( int i = 0; i < f->count; ++i )
 	{
 		if ( b2fPicks( f, liquid, outline, i ) == false )
@@ -1166,7 +1167,7 @@ void b2DestroyLiquid( b2LiquidId liquidId )
 	b2fRemoveMarked( f );
 	b2fDestroyEmitters( f, index );
 	// A spawn waiting to coarsen goes with it, or the next liquid in the slot would coarsen all its own particles
-	f->coarsenLiquids &= ~( 1u << index );
+	f->coarsenLiquids &= ~b2fLiquidBit( index );
 
 	f->liquids[index].alive = false;
 	while ( f->liquidCount > 0 && f->liquids[f->liquidCount - 1].alive == false )
@@ -1197,7 +1198,7 @@ void b2Liquid_SetDef( b2LiquidId liquidId, const b2LiquidDef* def )
 	// Without adaptive sizes a spawn waiting to coarsen stays as it is
 	if ( def->tuning.adaptiveRatio <= 1.0f )
 	{
-		f->coarsenLiquids &= ~( 1u << index );
+		f->coarsenLiquids &= ~b2fLiquidBit( index );
 	}
 	b2fUpdateLiquids( f );
 	// Every particle a fluid with springs steps counts as having formed its own, in liquids without springs too. Given
@@ -1347,16 +1348,16 @@ static void CountMoves( b2fFluid* f )
 	f->world->fluidChanges += f->count > 0 && memchr( f->asleep, 0, (size_t)f->count ) != NULL ? 1 : 0;
 }
 
-bool b2fLiquidMask( const b2fFluid* f, const b2LiquidId* liquids, int count, uint32_t* mask )
+bool b2fLiquidMask( const b2fFluid* f, const b2LiquidId* liquids, int count, b2fLiquidSet* mask )
 {
 	B2_CHECK_INPUT_RETURN( count >= 0 && ( count == 0 || liquids != NULL ), false );
-	*mask = count == 0 ? UINT32_MAX : 0;
+	*mask = count == 0 ? B2F_ALL_LIQUIDS : 0;
 	for ( int i = 0; i < count; ++i )
 	{
 		b2fFluid* owner;
 		int l = b2fGetLiquid( liquids[i], &owner );
 		B2_CHECK_INPUT_RETURN( owner == f, false );
-		*mask |= 1u << l;
+		*mask |= b2fLiquidBit( l );
 	}
 	return true;
 }
@@ -1376,7 +1377,7 @@ int b2Fluid_GetDrawParticles( b2FluidId fluidId, const b2FluidDrawDef* def, b2Fl
 	B2_CHECK_INPUT_RETURN( b2IsValidAABB( def->view ), 0 );
 	B2_CHECK_INPUT_RETURN( b2IsValidFloat( def->fullSpeed ) && def->fullSpeed > 0.0f, 0 );
 	b2fFluid* f = b2fGetFluid( fluidId );
-	uint32_t liquids;
+	b2fLiquidSet liquids;
 	if ( b2fLiquidMask( f, def->liquids, def->liquidCount, &liquids ) == false )
 	{
 		return 0;

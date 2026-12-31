@@ -131,10 +131,11 @@ int b2fExplode( b2fFluid* f, const b2ExplosionDef* def )
 	b2fOutline circle = b2fMakeCircleOutline( def->position, reach );
 
 	// As Box2D throws the shapes whose category the mask includes, this throws those liquids
-	uint32_t thrown = 0;
+	b2fLiquidSet thrown = 0;
 	for ( int l = 0; l < f->liquidCount; ++l )
 	{
-		thrown |= f->liquids[l].alive && ( f->liquids[l].def.categoryBits & def->maskBits ) != 0 ? 1u << l : 0u;
+		thrown |=
+			f->liquids[l].alive && ( f->liquids[l].def.categoryBits & def->maskBits ) != 0 ? b2fLiquidBit( l ) : 0u;
 	}
 	if ( reach <= 0.0f || thrown == 0 )
 	{
