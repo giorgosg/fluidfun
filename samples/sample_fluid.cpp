@@ -470,7 +470,7 @@ public:
 		float area = b2Body_GetMass( m_bucket ) / liquidDef.density;
 		float draft = b2MinFloat( ( sqrtf( b * b + k * area ) - b ) / k, 0.9f * h );
 		float keel = s_depth - draft, gap = 0.5f * fluidDef.particleSpacing;
-		b2Body_SetTransform( m_bucket, { 0.0f, keel }, b2Rot_identity );
+		b2Body_SetTransform( m_bucket, { { 0.0f, keel }, b2Rot_identity } );
 		b2Liquid_SpawnBox( water, { -s_poolHalf + gap, gap }, { s_poolHalf - gap, keel - gap }, b2Vec2_zero );
 		for ( float side : { -1.0f, 1.0f } )
 		{

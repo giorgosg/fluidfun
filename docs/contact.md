@@ -176,7 +176,7 @@ Contact filtering is set up on shapes and is covered [here](@ref filtering).
 
 For the best performance, use the contact filtering provided by `b2Filter`. However, in some cases
 you may need custom filtering. You can do this by registering a custom filter callback that
-implements `b2CustomFilterCallbackFcn()`.
+implements `b2CustomFilterFcn()`.
 
 ```c
 bool MyCustomFilter(b2ShapeId shapeIdA, b2ShapeId shapeIdB, void* context)
@@ -240,7 +240,8 @@ Register these callbacks before simulation. Either can be null.
 
 ```c
 // Elsewhere
-b2World_SetPreSolveCallback(myWorldId, MyPreSolve, MyPreSolveContinuous, myGame);
+b2World_SetPreSolveCallback(myWorldId, MyPreSolve, myGame);
+b2World_SetPreContinuousCallback(myWorldId, MyPreSolveContinuous, myGame);
 ```
 
 The contact will be re-enabled each time through collision processing (unless recycled), so you will

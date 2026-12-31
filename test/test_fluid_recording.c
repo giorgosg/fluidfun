@@ -156,7 +156,7 @@ static void Script( b2WorldId worldId, Scene* s, int frame )
 	}
 	if ( frame == 8 )
 	{
-		b2ExplosionDef blast = b2DefaultExplosionDef();
+		b2Explosion blast = b2DefaultExplosion();
 		blast.position = ( b2Pos ){ -1.2f, 0.3f };
 		blast.radius = 0.3f;
 		blast.falloff = 0.2f;
@@ -323,7 +323,7 @@ static int RecordAndSeek( void )
 	{
 	}
 	ENSURE( b2Replay_HasDiverged( player ) == false );
-	ENSURE( SameFluid( worldId, b2Replay_GetWorldId( player ) ) == 0 );
+	ENSURE( SameFluid( worldId, b2Replay_GetWorld( player ) ) == 0 );
 	b2DestroyWorld( worldId );
 
 	// Seeking back lands on what the run had
@@ -333,7 +333,7 @@ static int RecordAndSeek( void )
 		b2Replay_SeekFrame( player, targets[i] );
 		ENSURE( b2Replay_GetFrame( player ) == targets[i] );
 		ENSURE( b2Replay_HasDiverged( player ) == false );
-		ENSURE( b2HashWorldStateDeep( b2GetWorldFromId( b2Replay_GetWorldId( player ) ) ) == hashes[targets[i]] );
+		ENSURE( b2HashWorldStateDeep( b2GetWorldFromId( b2Replay_GetWorld( player ) ) ) == hashes[targets[i]] );
 	}
 	b2DestroyReplay( player );
 	b2DestroyRecording( rec );
@@ -431,10 +431,10 @@ static int SnapshotContinues( void )
 	ENSURE( CountAsleep( copyFluid ) == 0 && b2Fluid_IsSleepEnabled( copyFluid ) == false );
 	b2Fluid_EnableSleep( copyFluid, true );
 	memset( f->asleep, 1, (size_t)f->count );
-	b2World_EnableSleeping( copy, false );
+	b2World_EnableSleep( copy, false );
 	b2World_Step( copy, DT, SUBSTEPS );
 	ENSURE( CountAsleep( copyFluid ) == 0 );
-	b2World_EnableSleeping( copy, true );
+	b2World_EnableSleep( copy, true );
 	memset( f->asleep, 1, (size_t)f->count );
 	b2World_SetGravity( copy, ( b2Vec2 ){ 0.0f, -9.0f } );
 	b2World_Step( copy, DT, SUBSTEPS );

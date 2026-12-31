@@ -5,6 +5,7 @@
 
 #include "base.h"
 #include "collision.h"
+#include "constants.h"
 #include "id.h"
 #include "math_types.h"
 
@@ -21,19 +22,19 @@
 
 /// Task interface This is the prototype for a Box2D task. Your task system is expected to run this
 /// callback on a worker thread, exactly once per enqueue, passing back the same taskContext pointer
-/// supplied to b2EnqueueTaskCallbackFcn.
+/// supplied to b2EnqueueTaskFcn.
 /// @ingroup world
-typedef void b2TaskCallbackFcn( void* taskContext );
+typedef void b2TaskFcn( void* taskContext );
 
 /// These functions can be provided to Box2D to invoke a task system. Returns a pointer to the
 /// user's task object. May be nullptr. A nullptr indicates to Box2D that the work was executed
-/// serially within the callback and there is no need to call b2FinishTaskCallbackFcn.
+/// serially within the callback and there is no need to call b2FinishTaskFcn.
 /// @ingroup world
-typedef void* b2EnqueueTaskCallbackFcn( b2TaskCallbackFcn* task, void* taskContext, void* userContext );
+typedef void* b2EnqueueTaskFcn( b2TaskFcn* task, void* taskContext, void* userContext );
 
 /// Finishes a user task object that wraps a Box2D task.
 /// @ingroup world
-typedef void b2FinishTaskCallbackFcn( void* userTask, void* userContext );
+typedef void b2FinishTaskFcn( void* userTask, void* userContext );
 
 /// The task type for the pull model.
 /// @ingroup world
@@ -55,7 +56,7 @@ typedef enum b2TaskType
 typedef struct b2Task
 {
 	/// The task function.
-	b2TaskCallbackFcn* fcn;
+	b2TaskFcn* fcn;
 
 	/// The context that must be passed to the task function.
 	void* context;
@@ -90,15 +91,14 @@ typedef struct b2TaskBatch
 /// is called from a worker thread.
 /// @warning This function should not attempt to modify Box2D state or user application state.
 /// @ingroup world
-typedef float b2FrictionCallbackFcn( float frictionA, uint64_t userMaterialIdA, float frictionB,
-									 uint64_t userMaterialIdB );
+typedef float b2FrictionFcn( float frictionA, uint64_t userMaterialA, float frictionB, uint64_t userMaterialB );
 
 /// Optional restitution mixing callback. This intentionally provides no context objects because
 /// this is called from a worker thread.
 /// @warning This function should not attempt to modify Box2D state or user application state.
 /// @ingroup world
-typedef float b2RestitutionCallbackFcn( float restitutionA, uint64_t userMaterialIdA, float restitutionB,
-										uint64_t userMaterialIdB );
+typedef float b2RestitutionFcn( float restitutionA, uint64_t userMaterialA, float restitutionB,
+								uint64_t userMaterialB );
 
 /// Result from b2World_CastRayClosest If there is initial overlap the fraction and normal will be
 /// zero while the point is an arbitrary point in the overlap region.
@@ -116,12 +116,6 @@ typedef struct b2RayResult
 
 	/// The fraction of the input ray.
 	float fraction;
-
-	/// The number of BVH nodes visited. Diagnostic.
-	int nodeVisits;
-
-	/// The number of BVH leaves visited. Diagnostic.
-	int leafVisits;
 
 	/// Did the ray hit? If false, all other data is invalid.
 	bool hit;
@@ -185,16 +179,16 @@ typedef struct b2WorldDef
 	/// This parameter controls how fast overlap is resolved and usually has units of meters per
 	/// second. This only puts a cap on the resolution speed. The resolution speed is increased by
 	/// increasing the hertz and/or decreasing the damping ratio.
-	float contactSpeed;
+	float contactPushSpeed;
 
 	/// Maximum linear speed. Usually meters per second.
-	float maximumLinearSpeed;
+	float maxLinearSpeed;
 
 	/// Optional mixing callback for friction. The default uses sqrt(frictionA * frictionB).
-	b2FrictionCallbackFcn* frictionCallback;
+	b2FrictionFcn* frictionCallback;
 
 	/// Optional mixing callback for restitution. The default uses max(restitutionA, restitutionB).
-	b2RestitutionCallbackFcn* restitutionCallback;
+	b2RestitutionFcn* restitutionCallback;
 
 	/// Can bodies go to sleep to improve performance
 	bool enableSleep;
@@ -211,10 +205,10 @@ typedef struct b2WorldDef
 	int workerCount;
 
 	/// Function to spawn tasks
-	b2EnqueueTaskCallbackFcn* enqueueTask;
+	b2EnqueueTaskFcn* enqueueTask;
 
 	/// Function to finish a task. Blocks and helps make progress.
-	b2FinishTaskCallbackFcn* finishTask;
+	b2FinishTaskFcn* finishTask;
 
 	/// User context that is provided to enqueueTask and finishTask
 	void* userTaskContext;
@@ -310,7 +304,7 @@ typedef struct b2BodyDef
 
 	/// Fully lock the rotation of this body by setting the inverse rotational inertia to zero. This also
 	/// keeps the angular velocity at zero. The main inertia value is not affected.
-	bool fixedRotation;
+	bool isRotationFixed;
 
 	/// Set this flag to false if this body should never fall asleep.
 	bool enableSleep;
@@ -461,12 +455,12 @@ typedef struct b2SurfaceMaterial
 	/// The rolling resistance usually in the range [0,1].
 	float rollingResistance;
 
-	/// The tangent speed for conveyor belts
-	float tangentSpeed;
+	/// The tangent velocity for conveyor belts
+	float tangentVelocity;
 
 	/// User material identifier. This is passed with query results and to friction and restitution
 	/// combining functions. It is not used internally.
-	uint64_t userMaterialId;
+	uint64_t userMaterial;
 
 	/// Custom debug draw color.
 	uint32_t customColor;
@@ -651,18 +645,18 @@ typedef struct b2Profile
 /// @ingroup world
 typedef struct b2Counters
 {
-	size_t byteCount;	  ///<
-	int bodyCount;		  ///<
-	int shapeCount;		  ///<
-	int contactCount;	  ///<
-	int jointCount;		  ///<
-	int islandCount;	  ///<
-	int stackUsed;		  ///<
-	int staticTreeHeight; ///<
-	int treeHeight;		  ///<
-	int taskCount;		  ///<
-	int enqueueCount;	  ///<
-	int colorCounts[24];  ///<
+	size_t byteCount;					   ///<
+	int bodyCount;						   ///<
+	int shapeCount;						   ///<
+	int contactCount;					   ///<
+	int jointCount;						   ///<
+	int islandCount;					   ///<
+	int stackUsed;						   ///<
+	int staticTreeHeight;				   ///<
+	int treeHeight;						   ///<
+	int taskCount;						   ///<
+	int enqueueCount;					   ///<
+	int colorCounts[B2_GRAPH_COLOR_COUNT]; ///<
 
 	/// Number of contacts touched by the collide pass (graph contacts + awake-set non-touching).
 	int awakeContactCount;
@@ -681,6 +675,7 @@ typedef enum b2JointType
 {
 	b2_distanceJoint,	///< constrain the distance between two points
 	b2_filterJoint,		///< filter collision between two bodies
+	b2_motionLockJoint, ///< restrict translation to a line or a point
 	b2_motorJoint,		///< fully control the movement of a body
 	b2_moverJoint,		///< control the movement of the dynamic character mover
 	b2_pogoJoint,		///< ground interaction for the dynamic character mover
@@ -688,7 +683,7 @@ typedef enum b2JointType
 	b2_revoluteJoint,	///< rotate around a pivot
 	b2_weldJoint,		///< bring two bodies together with some flex
 	b2_wheelJoint,		///< wheel spins with shock absorber
-	b2_motionLockJoint, ///< restrict translation to a line or a point
+	b2_jointTypeCount,	///< the number of joint types
 } b2JointType;
 
 /// Base joint definition used by all joint types. The local frames are measured from the body's
@@ -729,7 +724,7 @@ typedef struct b2JointDef
 	float drawScale;
 
 	/// Set this flag to true if the attached bodies should collide
-	bool collideConnected;
+	bool enableCollision;
 
 } b2JointDef;
 
@@ -742,7 +737,7 @@ typedef struct b2DistanceJointDef
 	b2JointDef base;
 
 	/// The rest length of this joint. Clamped to a stable minimum value.
-	float length;
+	float restLength;
 
 	/// Enable the distance constraint to behave like a spring. If false then the distance joint
 	/// will be rigid, overriding the limit and motor.
@@ -763,11 +758,11 @@ typedef struct b2DistanceJointDef
 	/// Enable/disable the joint limit
 	bool enableLimit;
 
-	/// Minimum length for limit. Clamped to a stable minimum value.
-	float minLength;
+	/// Lower length limit. Clamped to a stable minimum value.
+	float lowerLength;
 
-	/// Maximum length for limit. Must be greater than or equal to the minimum length.
-	float maxLength;
+	/// Upper length limit. Must be greater than or equal to the lower length.
+	float upperLength;
 
 	/// Enable/disable the joint motor
 	bool enableMotor;
@@ -775,8 +770,8 @@ typedef struct b2DistanceJointDef
 	/// The maximum motor force, usually in newtons
 	float maxMotorForce;
 
-	/// The desired motor speed, usually in meters per second
-	float motorSpeed;
+	/// The desired motor velocity, usually in meters per second
+	float motorVelocity;
 
 	/// Used internally to detect a valid definition. DO NOT SET.
 	int internalValue;
@@ -801,6 +796,28 @@ typedef struct b2FilterJointDef
 /// Use this to initialize your joint definition
 /// @ingroup filter_joint
 B2_API b2FilterJointDef b2DefaultFilterJointDef( void );
+
+/// A motion lock joint is designed to restrict motion to a line or a point. All restrictions are
+/// relative to the joint frame in body A.
+/// @ingroup motion_lock_joint
+typedef struct b2MotionLockJointDef
+{
+	/// Base joint definition
+	b2JointDef base;
+
+	/// Lock movement along the x axis.
+	bool lockLinearX;
+
+	/// Lock movement along the y axis.
+	bool lockLinearY;
+
+	/// Used internally to detect a valid definition. DO NOT SET.
+	int internalValue;
+} b2MotionLockJointDef;
+
+/// Use this to initialize your joint definition.
+/// @ingroup motion_lock_joint
+B2_API b2MotionLockJointDef b2DefaultMotionLockJointDef( void );
 
 /// A motor joint is used to control the relative velocity and/or transform between two bodies. With
 /// a velocity of zero this acts like top-down friction.
@@ -949,8 +966,8 @@ typedef struct b2PrismaticJointDef
 	/// The maximum motor force, typically in newtons
 	float maxMotorForce;
 
-	/// The desired motor speed, typically in meters per second
-	float motorSpeed;
+	/// The desired motor velocity, typically in meters per second
+	float motorVelocity;
 
 	/// Used internally to detect a valid definition. DO NOT SET.
 	int internalValue;
@@ -968,9 +985,6 @@ typedef struct b2RevoluteJointDef
 	/// Base joint definition
 	b2JointDef base;
 
-	/// The target angle for the joint in radians. The spring-damper will drive to this angle.
-	float targetAngle;
-
 	/// Enable a rotational spring on the revolute hinge axis
 	bool enableSpring;
 
@@ -982,6 +996,9 @@ typedef struct b2RevoluteJointDef
 
 	/// The maximum spring torque, typically in newton-meters.
 	float maxSpringTorque;
+
+	/// The target angle for the joint in radians. The spring-damper will drive to this angle.
+	float targetAngle;
 
 	/// A flag to enable joint limits
 	bool enableLimit;
@@ -998,8 +1015,8 @@ typedef struct b2RevoluteJointDef
 	/// The maximum motor torque, typically in newton-meters
 	float maxMotorTorque;
 
-	/// The desired motor speed in radians per second
-	float motorSpeed;
+	/// The desired motor velocity in radians per second
+	float motorVelocity;
 
 	/// Used internally to detect a valid definition. DO NOT SET.
 	int internalValue;
@@ -1021,11 +1038,11 @@ typedef struct b2WeldJointDef
 	/// Linear stiffness expressed as Hertz (cycles per second). Use zero for maximum stiffness.
 	float linearHertz;
 
-	/// Angular stiffness as Hertz (cycles per second). Use zero for maximum stiffness.
-	float angularHertz;
-
 	/// Linear damping ratio, non-dimensional. Use 1 for critical damping.
 	float linearDampingRatio;
+
+	/// Angular stiffness as Hertz (cycles per second). Use zero for maximum stiffness.
+	float angularHertz;
 
 	/// Angular damping ratio, non-dimensional. Use 1 for critical damping.
 	float angularDampingRatio;
@@ -1037,28 +1054,6 @@ typedef struct b2WeldJointDef
 /// Use this to initialize your joint definition
 /// @ingroup weld_joint
 B2_API b2WeldJointDef b2DefaultWeldJointDef( void );
-
-/// A motion lock joint is designed to restrict motion to a line or a point. All restrictions are
-/// relative to the joint frame in body A.
-/// @ingroup motion_lock_joint
-typedef struct b2MotionLockJointDef
-{
-	/// Base joint definition
-	b2JointDef base;
-
-	/// Lock movement along the x axis.
-	bool lockLinearX;
-
-	/// Lock movement along the y axis.
-	bool lockLinearY;
-
-	/// Used internally to detect a valid definition. DO NOT SET.
-	int internalValue;
-} b2MotionLockJointDef;
-
-/// Use this to initialize your joint definition.
-/// @ingroup motion_lock_joint
-B2_API b2MotionLockJointDef b2DefaultMotionLockJointDef( void );
 
 /// Wheel joint definition Body B is a wheel that may rotate freely and slide along the local x-axis
 /// in frame A. The joint translation is zero when the local frame origins coincide in world space.
@@ -1092,8 +1087,8 @@ typedef struct b2WheelJointDef
 	/// The maximum motor torque, typically in newton-meters
 	float maxMotorTorque;
 
-	/// The desired motor speed in radians per second
-	float motorSpeed;
+	/// The desired motor velocity in radians per second
+	float motorVelocity;
 
 	/// Used internally to detect a valid definition. DO NOT SET.
 	int internalValue;
@@ -1103,10 +1098,10 @@ typedef struct b2WheelJointDef
 /// @ingroup wheel_joint
 B2_API b2WheelJointDef b2DefaultWheelJointDef( void );
 
-/// The explosion definition is used to configure options for explosions. Explosions consider shape
-/// geometry when computing the impulse.
+/// Used to configure options for explosions. Explosions consider shape geometry when computing the
+/// impulse.
 /// @ingroup world
-typedef struct b2ExplosionDef
+typedef struct b2Explosion
 {
 	/// Mask bits to filter shapes
 	uint64_t maskBits;
@@ -1124,11 +1119,11 @@ typedef struct b2ExplosionDef
 	/// facing the explosion. Explosions only apply to circles, capsules, and polygons. This may be
 	/// negative for implosions.
 	float impulsePerLength;
-} b2ExplosionDef;
+} b2Explosion;
 
-/// Use this to initialize your explosion definition
+/// Use this to initialize your explosion
 /// @ingroup world
-B2_API b2ExplosionDef b2DefaultExplosionDef( void );
+B2_API b2Explosion b2DefaultExplosion( void );
 
 /**
  * @defgroup events Events
@@ -1335,7 +1330,7 @@ typedef struct b2JointEvents
 	b2JointEvent* jointEvents;
 
 	/// Number of events
-	int count;
+	int jointCount;
 } b2JointEvents;
 
 /**@}*/
@@ -1346,15 +1341,15 @@ typedef struct b2JointEvents
 /// @ingroup contact
 typedef struct b2ContactData
 {
-	/// The contact id. You may hold onto this to track a contact across time steps. This id may
-	/// become orphaned. Use b2Contact_IsValid before using it for other functions.
-	b2ContactId contactId;
-
 	/// The first shape id.
 	b2ShapeId shapeIdA;
 
 	/// The second shape id.
 	b2ShapeId shapeIdB;
+
+	/// The contact id. You may hold onto this to track a contact across time steps. This id may
+	/// become orphaned. Use b2Contact_IsValid before using it for other functions.
+	b2ContactId contactId;
 
 	/// The manifold copied from the contact.
 	b2Manifold manifold;
@@ -1370,7 +1365,7 @@ typedef struct b2ContactData
 /// @see b2ShapeDef
 /// @warning Do not attempt to modify the world inside this callback
 /// @ingroup world
-typedef bool b2CustomFilterCallbackFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB, void* context );
+typedef bool b2CustomFilterFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB, void* context );
 
 /// Prototype for a pre-solve callback. This is called after a contact manifold is updated. This
 /// allows you to inspect a manifold before it goes to the solver. If you are careful, you can
@@ -1383,7 +1378,7 @@ typedef bool b2CustomFilterCallbackFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB, 
 /// - the supplied manifold impulses are not reliable
 /// @warning Do not attempt to modify the world inside this callback
 /// @ingroup world
-typedef void b2PreSolveCallbackFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB, b2Manifold* manifold, void* context );
+typedef void b2PreSolveFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB, b2Manifold* manifold, void* context );
 
 /// Prototype for a pre-continuous callback. This is called when a time of impact event is computed
 /// in continuous collision. This function can be used to skip the event. Unlike the pre-solve
@@ -1396,14 +1391,14 @@ typedef void b2PreSolveCallbackFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB, b2Ma
 /// @return false if you want to disable the time of impact event.
 /// @warning Do not attempt to modify the world inside this callback
 /// @ingroup world
-typedef bool b2PreContinuousCallbackFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB, b2Pos point, b2Vec2 normal,
-										 void* context );
+typedef bool b2PreContinuousFcn( b2ShapeId shapeIdA, b2ShapeId shapeIdB, b2Pos point, b2Vec2 normal,
+								 void* context );
 
 /// Prototype callback for overlap queries. Called for each shape found in the query.
 /// @see b2World_OverlapAABB
 /// @return false to terminate the query.
 /// @ingroup world
-typedef bool b2OverlapResultCallbackFcn( b2ShapeId shapeId, void* context );
+typedef bool b2OverlapResultFcn( b2ShapeId shapeId, void* context );
 
 /// Prototype callback for ray and shape casts. Called for each shape found in the query. You
 /// control how the ray cast proceeds by returning a float:
@@ -1422,11 +1417,11 @@ typedef bool b2OverlapResultCallbackFcn( b2ShapeId shapeId, void* context );
 /// @return -1 to filter, 0 to terminate, fraction to clip the ray for closest hit, 1 to continue
 /// @see b2World_CastRay
 /// @ingroup world
-typedef float b2CastResultCallbackFcn( b2ShapeId shapeId, b2Pos point, b2Vec2 normal, float fraction, void* context );
+typedef float b2CastResultFcn( b2ShapeId shapeId, b2Pos point, b2Vec2 normal, float fraction, void* context );
 
 /// Used to collect collision planes for character movers. Return true to continue gathering planes.
 /// @ingroup character
-typedef bool b2PlaneResultCallbackFcn( b2ShapeId shapeId, const b2PlaneResult* plane, void* context );
+typedef bool b2PlaneResultFcn( b2ShapeId shapeId, const b2PlaneResult* plane, void* context );
 
 /**
  * @defgroup debug Debug Draw
@@ -1600,38 +1595,38 @@ B2_API b2HexColor b2GetGraphColor( int index );
 typedef struct b2DebugDraw
 {
 	/// Draw a closed polygon provided in CCW order.
-	void ( *DrawPolygonFcn )( b2WorldTransform transform, const b2Vec2* vertices, int vertexCount, b2HexColor color,
+	void ( *drawPolygonFcn )( b2WorldTransform transform, const b2Vec2* vertices, int vertexCount, b2HexColor color,
 							  void* context );
 
 	/// Draw a solid closed polygon provided in CCW order.
-	void ( *DrawSolidPolygonFcn )( b2WorldTransform transform, const b2Vec2* vertices, int vertexCount, float radius,
+	void ( *drawSolidPolygonFcn )( b2WorldTransform transform, const b2Vec2* vertices, int vertexCount, float radius,
 								   b2HexColor color, void* context );
 
 	/// Draw a circle.
-	void ( *DrawCircleFcn )( b2Pos center, float radius, b2HexColor color, void* context );
+	void ( *drawCircleFcn )( b2Pos center, float radius, b2HexColor color, void* context );
 
 	/// Draw a solid circle.
-	void ( *DrawSolidCircleFcn )( b2WorldTransform transform, b2Vec2 center, float radius, b2HexColor color,
+	void ( *drawSolidCircleFcn )( b2WorldTransform transform, b2Vec2 center, float radius, b2HexColor color,
 								  void* context );
 
 	/// Draw a solid capsule.
-	void ( *DrawSolidCapsuleFcn )( b2Pos p1, b2Pos p2, float radius, b2HexColor color, void* context );
+	void ( *drawSolidCapsuleFcn )( b2Pos p1, b2Pos p2, float radius, b2HexColor color, void* context );
 
 	/// Draw a line segment.
-	void ( *DrawLineFcn )( b2Pos p1, b2Pos p2, b2HexColor color, void* context );
+	void ( *drawLineFcn )( b2Pos p1, b2Pos p2, b2HexColor color, void* context );
 
 	/// Draw a transform. Choose your own length scale.
-	void ( *DrawTransformFcn )( b2WorldTransform transform, void* context );
+	void ( *drawTransformFcn )( b2WorldTransform transform, void* context );
 
 	/// Draw a point.
-	void ( *DrawPointFcn )( b2Pos p, float size, b2HexColor color, void* context );
+	void ( *drawPointFcn )( b2Pos p, float size, b2HexColor color, void* context );
 
 	/// Draw a string in world space
-	void ( *DrawStringFcn )( b2Pos p, const char* s, b2HexColor color, void* context );
+	void ( *drawStringFcn )( b2Pos p, const char* s, b2HexColor color, void* context );
 
 	/// Draw a bounding box. With double precision enabled, the single precision bounding box gets
 	/// increasing padding when moving far from the origin.
-	void ( *DrawBoundsFcn )( b2AABB aabb, b2HexColor color, void* context );
+	void ( *drawBoundsFcn )( b2AABB aabb, b2HexColor color, void* context );
 
 	/// World bounds used for debug draw. An empty box draws nothing.
 	b2AABB drawingBounds;
@@ -1696,20 +1691,24 @@ typedef struct b2DebugDraw
 /// @ingroup debug
 B2_API b2DebugDraw b2DefaultDebugDraw( void );
 
+/// Opaque handle for a recording buffer.
+/// @ingroup recording
+typedef struct b2Recording b2Recording;
+
 /// Opaque handle for incremental playback of a recording.
 /// @ingroup replay
 typedef struct b2Replay b2Replay;
 
-/// Static metadata describing a recording, resolved once when the player opens the file.
+/// Static metadata describing a recording, resolved once when the replay opens the file.
 /// @ingroup replay
 typedef struct b2ReplayInfo
 {
-	int frameCount;	   ///< total recorded steps
-	int workerCount;   ///< worker count used for the replay world
-	float timeStep;	   ///< dt of the recorded steps
-	int subStepCount;  ///< recorded sub-steps
-	float lengthScale; ///< length units per meter in effect when recorded
-	b2AABB bounds;	   ///< accumulated world bounds over the recording, zero-extent if unavailable
+	int frameCount;			   ///< total recorded steps
+	int workerCount;		   ///< worker count used for the replay world
+	float timeStep;			   ///< dt of the recorded steps
+	int subStepCount;		   ///< recorded sub-steps
+	float lengthUnitsPerMeter; ///< length units per meter in effect when recorded
+	b2AABB bounds;			   ///< accumulated world bounds over the recording, zero-extent if unavailable
 } b2ReplayInfo;
 
 /// The kind of a recorded spatial query, matching the public query and cast functions.

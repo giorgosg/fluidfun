@@ -444,7 +444,7 @@ static int FluidState( void )
 	for ( int frame = 0; frame < 6; ++frame )
 	{
 		bool inWater = frame == 0 || frame >= 3;
-		b2Body_SetTransform( ballId, ( b2Pos ){ -0.5f, inWater ? 0.4f : 3.0f }, b2Rot_identity );
+		b2Body_SetTransform( ballId, ( b2WorldTransform ){ { -0.5f, inWater ? 0.4f : 3.0f }, b2Rot_identity } );
 		b2Body_SetLinearVelocity( ballId, b2Vec2_zero );
 		b2World_Step( worldId, 1.0f / 60.0f, 4 );
 		b2FluidEvents events = b2Fluid_GetEvents( fluidId );
@@ -1121,7 +1121,7 @@ static int FluidPush( void )
 	count = b2Liquid_SpawnCircle( waterId, ( b2Pos ){ 0.0f, 0.0f }, 0.6f, b2Vec2_zero );
 	before = malloc( (size_t)( firstId + count ) * sizeof( b2Vec2 ) );
 	after = malloc( (size_t)( firstId + count ) * sizeof( b2Vec2 ) );
-	b2ExplosionDef blast = b2DefaultExplosionDef();
+	b2Explosion blast = b2DefaultExplosion();
 	blast.position = ( b2Pos ){ 0.01f, 0.02f };
 	blast.radius = 0.2f;
 	blast.falloff = 0.2f;
@@ -1832,7 +1832,7 @@ static int FluidFilter( void )
 		b2Vec2* before = malloc( (size_t)particles.count * sizeof( b2Vec2 ) );
 		b2Vec2* after = malloc( (size_t)particles.count * sizeof( b2Vec2 ) );
 		VelocitiesById( fluidId, before );
-		b2ExplosionDef blast = b2DefaultExplosionDef();
+		b2Explosion blast = b2DefaultExplosion();
 		blast.position = ( b2Pos ){ 0.0f, 0.1f };
 		blast.radius = 0.15f;
 		blast.falloff = 0.1f;
@@ -3266,8 +3266,8 @@ static int FluidRegions( void )
 	}
 	b2ShapeProxy proxies[3] = {
 		b2MakeProxy( boxPoints, 4, 0.0f ),
-		b2MakeOffsetProxy( &circle.center, 1, circle.radius, pose.p, pose.q ),
-		b2MakeOffsetProxy( &capsule.center1, 2, capsule.radius, pose.p, pose.q ),
+		b2MakeOffsetProxy( &circle.center, 1, pose.p, pose.q, circle.radius ),
+		b2MakeOffsetProxy( &capsule.center1, 2, pose.p, pose.q, capsule.radius ),
 	};
 	b2ShapeId shapes[3] = { boxId, circleId, capsuleId };
 	for ( int k = 0; k < 3; ++k )
@@ -3283,7 +3283,7 @@ static int FluidRegions( void )
 	// The proxy's points are relative to its origin, which may be far from them
 	b2ShapeProxy local = b2MakeProxy( &circle.center, 1, circle.radius );
 	b2Pos center = bodyDef.position;
-	b2ShapeProxy moved = b2MakeOffsetProxy( &local.points[0], 1, circle.radius, b2Vec2_zero, pose.q );
+	b2ShapeProxy moved = b2MakeOffsetProxy( &local.points[0], 1, b2Vec2_zero, pose.q, circle.radius );
 	ENSURE( abs( b2Fluid_Measure( fluidId, b2_nullLiquidId, b2MakeProxyRegion( center, &moved ) ).count -
 				 b2Fluid_Measure( fluidId, b2_nullLiquidId, b2MakeShapeRegion( circleId ) ).count ) <= 1 );
 

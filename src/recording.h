@@ -49,13 +49,13 @@ typedef struct b2World b2World;
 // Recording format version. Any mismatch refuses to load. The minor tracks op stream layout
 // changes that keep the 32 byte header shape.
 #define B2_REC_VERSION_MAJOR 4
-#define B2_REC_VERSION_MINOR 6
+#define B2_REC_VERSION_MINOR 3
 
 // fluidfun: the fork's own format, in a field Box2D reserves, so that the fork never takes a version number upstream
 // Box2D may give a format of its own. 'FF' and the fork's format number, which counts changes to the fluid's records
 // and snapshot section. A file with zero here was written by Box2D itself, has no fluid records, and loads as before;
 // any other value refuses to load. Box2D's own reader ignores the field, and skips the fluid's records as unknown.
-#define B2_REC_FORK_FLUIDFUN 0x4646000Fu
+#define B2_REC_FORK_FLUIDFUN 0x46460010u
 // The one opcode the fluid's records go out under, each with a subop from recording_fluid_ops.inl first
 #define B2_REC_OP_FLUID 0xFE
 
@@ -127,7 +127,7 @@ typedef b2Filter b2RecCType_FILTER;
 typedef b2SurfaceMaterial b2RecCType_MATERIAL;
 typedef b2MassData b2RecCType_MASSDATA;
 typedef b2Plane b2RecCType_PLANE;
-typedef b2ExplosionDef b2RecCType_EXPLOSIONDEF;
+typedef b2Explosion b2RecCType_EXPLOSIONDEF;
 typedef b2BodyDef b2RecCType_BODYDEF;
 typedef b2ShapeDef b2RecCType_SHAPEDEF;
 typedef b2ChainDef b2RecCType_CHAINDEF;
@@ -250,7 +250,7 @@ void b2RecW_MATERIAL( b2RecBuffer* buf, b2SurfaceMaterial v );
 void b2RecW_MASSDATA( b2RecBuffer* buf, b2MassData v );
 void b2RecW_PLANE( b2RecBuffer* buf, b2Plane v );
 void b2RecW_STR( b2RecBuffer* buf, const char* s );
-void b2RecW_EXPLOSIONDEF( b2RecBuffer* buf, b2ExplosionDef v );
+void b2RecW_EXPLOSIONDEF( b2RecBuffer* buf, b2Explosion v );
 void b2RecW_BODYDEF( b2RecBuffer* buf, b2BodyDef v );
 void b2RecW_SHAPEDEF( b2RecBuffer* buf, b2ShapeDef v );
 void b2RecW_CHAINDEF( b2RecBuffer* buf, b2ChainDef v );
@@ -269,7 +269,6 @@ void b2RecW_QUERYFILTER( b2RecBuffer* buf, b2QueryFilter v );
 void b2RecW_SHAPEPROXY( b2RecBuffer* buf, b2ShapeProxy v );
 void b2RecW_RAYRESULT( b2RecBuffer* buf, b2RayResult v );
 void b2RecW_PLANERESULT( b2RecBuffer* buf, b2PlaneResult v );
-void b2RecW_TREESTATS( b2RecBuffer* buf, b2TreeStats v );
 // fluidfun
 void b2RecW_FLUIDID( b2RecBuffer* buf, b2FluidId v );
 void b2RecW_LIQUIDID( b2RecBuffer* buf, b2LiquidId v );
@@ -366,9 +365,9 @@ typedef struct b2RecQueryWriter
 {
 	union
 	{
-		b2OverlapResultCallbackFcn* overlapFcn;
-		b2CastResultCallbackFcn* castFcn;
-		b2PlaneResultCallbackFcn* planeFcn;
+		b2OverlapResultFcn* overlapFcn;
+		b2CastResultFcn* castFcn;
+		b2PlaneResultFcn* planeFcn;
 	} userFcn;
 	void* userContext;
 	b2RecBuffer buf; // per-call local payload, heap-backed

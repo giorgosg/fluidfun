@@ -88,33 +88,33 @@
 /// Prototype for user allocation function
 /// @param size the allocation size in bytes
 /// @param alignment the required alignment, guaranteed to be a power of 2
-typedef void* b2AllocCallbackFcn( size_t size, int alignment );
+typedef void* b2AllocFcn( size_t size, int alignment );
 
 /// Prototype for user free function
-/// @param mem the memory previously allocated through `b2AllocCallbackFcn`
+/// @param mem the memory previously allocated through `b2AllocFcn`
 /// @param size the allocation size in bytes
-typedef void b2FreeCallbackFcn( void* mem, size_t size );
+typedef void b2FreeFcn( void* mem, size_t size );
 
 /// Prototype for the user assert callback. Return 0 to skip the debugger break.
-typedef int b2AssertCallbackFcn( const char* condition, const char* fileName, int lineNumber );
+typedef int b2AssertFcn( const char* condition, const char* fileName, int lineNumber );
 
 /// Prototype for user log callback. Used to log warnings.
-typedef void b2LogCallbackFcn( const char* message );
+typedef void b2LogFcn( const char* message );
 
 /// This allows the user to override the allocation functions. These should be set during
 /// application startup.
-B2_API void b2SetAllocator( b2AllocCallbackFcn* allocFcn, b2FreeCallbackFcn* freeFcn );
+B2_API void b2SetAllocator( b2AllocFcn* allocFcn, b2FreeFcn* freeFcn );
 
 /// @return the total bytes allocated by Box2D
 B2_API size_t b2GetByteCount( void );
 
 /// Override the default assert function
-/// @param assertFcn a non-null assert callback
-B2_API void b2SetAssertCallback( b2AssertCallbackFcn* assertFcn );
+/// @param fcn a non-null assert callback
+B2_API void b2SetAssertCallback( b2AssertFcn* fcn );
 
 /// Override the default log function
-/// @param logFcn a non-null log callback
-B2_API void b2SetLogCallback( b2LogCallbackFcn* logFcn );
+/// @param fcn a non-null log callback
+B2_API void b2SetLogCallback( b2LogFcn* fcn );
 
 /// Version numbering scheme.
 /// See https://semver.org/
@@ -148,7 +148,30 @@ B2_API bool b2IsDoublePrecision( void );
 /// @return true if the current CPU has the AVX2 instruction set.
 B2_API bool b2IsAVX2Available( void );
 
-/**@}*/
+/// Box2D bases all length units on meters, but you may need different units for your game. You can
+/// set this value to use different units. This should be done at application startup and only
+/// modified once. Default value is 1. For example, if your game uses pixels for units you can use
+/// pixels for all length values sent to Box2D. There should be no extra cost. However, Box2D has
+/// some internal tolerances and thresholds that have been tuned for meters. By calling this
+/// function, Box2D is able to adjust those tolerances and thresholds to improve accuracy. A good
+/// rule of thumb is to pass the height of your player character to this function. So if your player
+/// character is 32 pixels high, then pass 32 to this function. Then you may confidently use pixels
+/// for all the length values sent to Box2D. All length values returned from Box2D will also be
+/// pixels because Box2D does not do any scaling internally. However, you are now on the hook for
+/// coming up with good values for gravity, density, and forces.
+/// @warning This must be modified before any calls to Box2D
+B2_API void b2SetLengthUnitsPerMeter( float lengthUnits );
+
+/// Get the current length units per meter.
+B2_API float b2GetLengthUnitsPerMeter( void );
+
+#ifdef __cplusplus
+/// This value is exported for efficiency. Don't modify directly.
+extern "C" BOX2D_EXPORT float b2_lengthUnitsPerMeter;
+#else
+/// This value is exported for efficiency.
+BOX2D_EXPORT extern float b2_lengthUnitsPerMeter;
+#endif
 
 //! @cond
 
@@ -199,3 +222,5 @@ B2_API void b2Yield( void );
 
 /// Simple djb2 hash function for determinism testing
 B2_API uint32_t b2Hash( uint32_t hash, const uint8_t* data, int count );
+
+/**@}*/

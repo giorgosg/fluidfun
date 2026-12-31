@@ -203,7 +203,7 @@ public:
 		if ( recording != nullptr )
 		{
 			const uint8_t* data = b2Recording_GetData( recording );
-			int byteCount = b2Recording_GetSize( recording );
+			size_t byteCount = b2Recording_GetSize( recording );
 
 			// Use a large worker count so key frame generation is fast
 			m_context->workerCount = b2MinInt( 8, GetNumberOfCores() / 2 );
@@ -218,7 +218,7 @@ public:
 		m_frameAccumulator = 0.0f;
 		if ( m_player != nullptr )
 		{
-			m_worldId = b2Replay_GetWorldId( m_player );
+			m_worldId = b2Replay_GetWorld( m_player );
 			m_info = b2Replay_GetInfo( m_player );
 
 			// Apply the persisted keyframe policy before any stepping captures keyframes. A freshly
@@ -293,7 +293,7 @@ public:
 			if ( b2Replay_IsAtEnd( m_player ) )
 			{
 				b2Replay_Restart( m_player );
-				m_worldId = b2Replay_GetWorldId( m_player );
+				m_worldId = b2Replay_GetWorld( m_player );
 				m_generating = false;
 				m_context->pause = true;
 				ImGui::CloseCurrentPopup();
@@ -344,7 +344,7 @@ public:
 	void AdvanceOne()
 	{
 		b2Replay_StepFrame( m_player );
-		m_worldId = b2Replay_GetWorldId( m_player );
+		m_worldId = b2Replay_GetWorld( m_player );
 	}
 
 	// Frame the whole recorded motion. Older recordings lack stored bounds, so fall back to the
@@ -352,7 +352,7 @@ public:
 	void FrameRecording()
 	{
 		b2AABB bounds = m_info.bounds;
-		b2Vec2 extents = b2AABB_Extents( bounds );
+		b2Vec2 extents = b2AABB_GetExtents( bounds );
 		if ( extents.x <= 0.0f && extents.y <= 0.0f )
 		{
 			bounds = b2World_GetBounds( m_worldId );
@@ -397,7 +397,7 @@ public:
 		{
 			int back = ( mods & GLFW_MOD_SHIFT ) ? 5 : 1;
 			b2Replay_SeekFrame( m_player, b2MaxInt( 0, b2Replay_GetFrame( m_player ) - back ) );
-			m_worldId = b2Replay_GetWorldId( m_player );
+			m_worldId = b2Replay_GetWorld( m_player );
 			m_frameAccumulator = 0.0f;
 			m_context->pause = true;
 		}
@@ -447,7 +447,7 @@ public:
 					if ( m_loop )
 					{
 						b2Replay_Restart( m_player );
-						m_worldId = b2Replay_GetWorldId( m_player );
+						m_worldId = b2Replay_GetWorld( m_player );
 					}
 					else
 					{
@@ -494,14 +494,14 @@ public:
 		if ( ImGui::Button( "|<" ) )
 		{
 			b2Replay_SeekFrame( m_player, 0 );
-			m_worldId = b2Replay_GetWorldId( m_player );
+			m_worldId = b2Replay_GetWorld( m_player );
 			m_frameAccumulator = 0.0f;
 		}
 		ImGui::SameLine();
 		if ( ImGui::Button( "<" ) )
 		{
 			b2Replay_SeekFrame( m_player, frame - 1 );
-			m_worldId = b2Replay_GetWorldId( m_player );
+			m_worldId = b2Replay_GetWorld( m_player );
 			m_frameAccumulator = 0.0f;
 			m_context->pause = true;
 		}
@@ -534,7 +534,7 @@ public:
 		if ( ImGui::Button( ">" ) )
 		{
 			b2Replay_SeekFrame( m_player, frame + 1 );
-			m_worldId = b2Replay_GetWorldId( m_player );
+			m_worldId = b2Replay_GetWorld( m_player );
 			m_frameAccumulator = 0.0f;
 			m_context->pause = true;
 		}
@@ -542,7 +542,7 @@ public:
 		if ( ImGui::Button( ">|" ) )
 		{
 			b2Replay_SeekFrame( m_player, m_info.frameCount );
-			m_worldId = b2Replay_GetWorldId( m_player );
+			m_worldId = b2Replay_GetWorld( m_player );
 			m_frameAccumulator = 0.0f;
 		}
 	}
@@ -607,7 +607,7 @@ public:
 		{
 			return b2_nullBodyId;
 		}
-		return b2Replay_GetBodyId( m_player, m_selBodyOrdinal );
+		return b2Replay_GetBody( m_player, m_selBodyOrdinal );
 	}
 
 	b2ShapeId SelectedShape() const
@@ -639,7 +639,7 @@ public:
 		int count = b2Replay_GetBodyCount( m_player );
 		for ( int i = 0; i < count; ++i )
 		{
-			if ( B2_ID_EQUALS( b2Replay_GetBodyId( m_player, i ), body ) )
+			if ( B2_ID_EQUALS( b2Replay_GetBody( m_player, i ), body ) )
 			{
 				return i;
 			}
@@ -799,7 +799,7 @@ public:
 		int count = b2Replay_GetBodyCount( m_player );
 		for ( int ord = 0; ord < count; ++ord )
 		{
-			b2BodyId body = b2Replay_GetBodyId( m_player, ord );
+			b2BodyId body = b2Replay_GetBody( m_player, ord );
 			if ( B2_IS_NULL( body ) || b2Body_IsValid( body ) == false )
 			{
 				continue;
@@ -1063,20 +1063,20 @@ public:
 		ImGui::Text( "type     %s", ReplayJointTypeName( type ) );
 		ImGui::Text( "body A   %d", b2Joint_GetBodyA( joint ).index1 );
 		ImGui::Text( "body B   %d", b2Joint_GetBodyB( joint ).index1 );
-		ImGui::Text( "collide  %s", b2Joint_GetCollideConnected( joint ) ? "yes" : "no" );
+		ImGui::Text( "collide  %s", b2Joint_IsCollisionEnabled( joint ) ? "yes" : "no" );
 		ImGui::Text( "force    %.3g", b2Length( b2Joint_GetConstraintForce( joint ) ) );
 		ImGui::Text( "torque   %.3g", b2Joint_GetConstraintTorque( joint ) );
 
 		switch ( type )
 		{
 			case b2_revoluteJoint:
-				ImGui::Text( "angle    %.1f deg", b2RevoluteJoint_GetCurrentAngle( joint ) * 57.2957795f );
+				ImGui::Text( "angle    %.1f deg", b2RevoluteJoint_GetAngle( joint ) * 57.2957795f );
 				break;
 			case b2_prismaticJoint:
-				ImGui::Text( "translation %.3f", b2PrismaticJoint_GetCurrentTranslation( joint ) );
+				ImGui::Text( "translation %.3f", b2PrismaticJoint_GetTranslation( joint ) );
 				break;
 			case b2_distanceJoint:
-				ImGui::Text( "length   %.3f", b2DistanceJoint_GetCurrentLength( joint ) );
+				ImGui::Text( "length   %.3f", b2DistanceJoint_GetLength( joint ) );
 				break;
 			default:
 				break;
@@ -1170,9 +1170,8 @@ public:
 		ImGui::SameLine();
 
 		// Replaying at a different worker count is a visual cross-thread determinism check.
-		// 0 means use the recorded count. Re-open on release so the player is not rebuilt mid-drag.
 		ImGui::PushItemWidth( 6.0f * fontSize );
-		if (ImGui::SliderInt( "Workers", &m_context->workerCount, 0, B2_MAX_WORKERS ))
+		if (ImGui::SliderInt( "Workers", &m_context->workerCount, 1, B2_MAX_WORKERS ))
 		{
 			if (B2_IS_NON_NULL(m_worldId))
 			{
@@ -1185,7 +1184,7 @@ public:
 		// memory held grows as keyframes accumulate. Budget and min interval are chosen in the Load
 		// popup and persisted, so there is no live slider here.
 		ImGui::TextDisabled( "keyframe spacing %d frames, %.1f MB", b2Replay_GetKeyframeInterval( m_player ),
-							 (double)b2Replay_GetKeyframeBytes( m_player ) / ( 1024.0 * 1024.0 ) );
+							 (double)b2Replay_GetKeyframeByteCount( m_player ) / ( 1024.0 * 1024.0 ) );
 
 		// Scrubber: full width, seeks both directions
 		int scrub = b2Replay_GetFrame( m_player );
@@ -1193,7 +1192,7 @@ public:
 		if ( ImGui::SliderInt( "##frame", &scrub, 0, m_info.frameCount ) )
 		{
 			b2Replay_SeekFrame( m_player, scrub );
-			m_worldId = b2Replay_GetWorldId( m_player );
+			m_worldId = b2Replay_GetWorld( m_player );
 			m_frameAccumulator = 0.0f;
 			m_context->pause = true;
 		}
@@ -1217,10 +1216,10 @@ public:
 			ImGui::SameLine();
 			ImGui::Text( "   %.0f hz, %d sub-steps", 1.0f / m_info.timeStep, m_info.subStepCount );
 		}
-		if ( m_info.lengthScale > 0.0f )
+		if ( m_info.lengthUnitsPerMeter > 0.0f )
 		{
 			ImGui::SameLine();
-			ImGui::Text( "   %g units/m", m_info.lengthScale );
+			ImGui::Text( "   %g units/m", m_info.lengthUnitsPerMeter );
 		}
 		if ( B2_IS_NON_NULL( m_worldId ) )
 		{
