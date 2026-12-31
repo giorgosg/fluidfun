@@ -7,81 +7,6 @@
 #include <imgui.h>
 #include <initializer_list>
 
-// Draws every particle. Liquid 0 is blue, then amber and red. Speed lightens each toward white, and liquid 0 coarser
-// than the finest size is drawn greener. Sand that takes liquid in is drawn darker the wetter it is. With showAsleep, sleeping particles are drawn dark.
-static void DrawLiquid( SampleContext* context, b2FluidId fluid, float spacing, float pointSize, const float* color, bool sand, bool showAsleep )
-{
-	b2FluidParticles particles = b2Fluid_GetParticles( fluid );
-	static const float tints[3][3] = { { 40.0f, 110.0f, 255.0f }, { 230.0f, 170.0f, 40.0f }, { 200.0f, 40.0f, 60.0f } };
-	for ( int i = 0; i < particles.count; ++i )
-	{
-		float scale = particles.sizes[i] / spacing;
-		float speed = b2MinFloat( b2Length( { particles.velocitiesX[i], particles.velocitiesY[i] } ) / 8.0f, 1.0f );
-		unsigned char liquid = particles.liquids[i];
-		// A scene with a colour of its own for its first liquid has the usual blue for the second
-		bool own = color != nullptr && color[0] + color[1] + color[2] > 0.0f;
-		const float* tint = own && liquid == 0 ? color : tints[( own ? liquid - 1 : liquid ) % 3];
-		uint32_t red = (uint32_t)( tint[0] + ( 255.0f - tint[0] ) * speed );
-		uint32_t green = (uint32_t)( tint[1] + ( 255.0f - tint[1] ) * speed );
-		uint32_t blue = (uint32_t)( tint[2] + ( 255.0f - tint[2] ) * speed );
-		if ( liquid == 0 && sand && particles.wetness != nullptr )
-		{
-			// Dark once damp, and on to darkest when soaked
-			float wet = particles.wetness[i], dark = 1.0f - 0.45f * b2MinFloat( wet / 0.4f, 1.0f ) - 0.3f * b2MaxFloat( ( wet - 0.4f ) / 0.6f, 0.0f );
-			red = (uint32_t)( dark * (float)red );
-			green = (uint32_t)( dark * (float)green );
-			blue = (uint32_t)( dark * (float)blue );
-		}
-		// Coarse particles show greener, which sand would not look like itself in
-		if ( scale > 1.05f && liquid == 0 && sand == false )
-		{
-			green = b2MinInt( 255, (int)( (float)green + 60.0f * scale ) );
-		}
-		if ( showAsleep && particles.asleep[i] != 0 )
-		{
-			red = red * 2 / 5;
-			green = green * 2 / 5;
-			blue = blue * 2 / 5;
-		}
-		DrawPoint( context->draw, particles.positions[i], b2MaxFloat( 1.0f, pointSize * scale ), b2HexColor( ( red << 16 ) | ( green << 8 ) | blue ) );
-	}
-}
-
-// The outlines of the liquids' surface, but for sand's
-static void DrawSurface( SampleContext* context, b2FluidId fluid )
-{
-	b2LiquidId ids[B2_MAX_LIQUIDS];
-	int count = 0;
-	for ( int i = 0, all = b2Fluid_GetLiquids( fluid, ids, B2_MAX_LIQUIDS ); i < all; ++i )
-	{
-		if ( b2Liquid_GetDef( ids[i] ).frictionAngle == 0.0f )
-		{
-			ids[count++] = ids[i];
-		}
-	}
-	if ( count == 0 )
-	{
-		return;
-	}
-
-	b2FluidSurfaceDef def = b2DefaultFluidSurfaceDef();
-	def.origin = context->camera.center;
-	def.liquids = ids;
-	def.liquidCount = count;
-	def.triangles = false;
-	b2FluidSurface surface = b2Fluid_BuildSurface( fluid, &def );
-	for ( int i = 0; i < surface.loopCount; ++i )
-	{
-		const b2Vec2* points = surface.points + surface.loops[i].firstPoint;
-		int pointCount = surface.loops[i].pointCount;
-		for ( int k = 0; k < pointCount; ++k )
-		{
-			b2Pos p = b2OffsetPos( def.origin, points[k] ), q = b2OffsetPos( def.origin, points[k + 1 < pointCount ? k + 1 : 0] );
-			DrawLine( context->draw, p, q, b2_colorWhite );
-		}
-	}
-}
-
 class SampleFluid : public Sample
 {
 public:
@@ -140,12 +65,7 @@ public:
 			float pixels = m_context->camera.height / ( 2.0f * m_context->camera.zoom );
 			pointSize *= 0.2f * m_def->fluid.particleSpacing * pixels;
 		}
-		bool sand = b2Liquid_GetDef( m_scene->liquids[0] ).frictionAngle > 0.0f;
-		DrawLiquid( m_context, m_fluid, m_def->fluid.particleSpacing, pointSize, m_scene->color, sand, s_showAsleep );
-		if ( s_showSurface )
-		{
-			DrawSurface( m_context, m_fluid );
-		}
+		DrawFluid( pointSize, m_scene->color );
 	}
 
 	bool DrawControls() override
@@ -159,12 +79,6 @@ public:
 			asleep += particles.asleep[i] != 0 ? 1 : 0;
 		}
 		ImGui::Text( "Asleep %d", asleep );
-		if ( ImGui::Checkbox( "Liquid sleeps", &m_def->fluid.enableSleep ) )
-		{
-			b2Fluid_EnableSleep( m_fluid, m_def->fluid.enableSleep );
-		}
-		ImGui::Checkbox( "Show asleep", &s_showAsleep );
-		ImGui::Checkbox( "Show surface", &s_showSurface );
 
 		bool changed = false;
 		changed |= ImGui::SliderFloat( "Stiffness", &m_def->liquid.tuning.stiffness, 0.0f, 0.1f, "%.3f" );
@@ -261,8 +175,6 @@ public:
 
 	static inline LabDef s_defs[lab_sceneCount];
 	static inline LabScene s_scenes[lab_sceneCount];
-	static inline bool s_showAsleep = false;
-	static inline bool s_showSurface = false;
 
 	LabScene* m_scene;
 	LabDef* m_def;
@@ -422,7 +334,7 @@ public:
 			m_releaseChanges += profile.sizeChanges;
 			m_releaseSteps += 1;
 		}
-		DrawLiquid( m_context, m_fluid, m_spacing, s_pointSize, nullptr, false, false );
+		DrawFluid( s_pointSize );
 	}
 
 	void Keyboard( int key, int, int ) override
@@ -548,7 +460,6 @@ public:
 		}
 
 		b2FluidDef fluidDef = b2DefaultFluidDef();
-		m_spacing = fluidDef.particleSpacing;
 		m_fluid = b2CreateFluid( m_worldId, &fluidDef );
 		b2LiquidDef liquidDef = b2DefaultLiquidDef();
 		b2LiquidId water = b2CreateLiquid( m_fluid, &liquidDef );
@@ -558,7 +469,7 @@ public:
 		float k = ( r - b ) / h;
 		float area = b2Body_GetMass( m_bucket ) / liquidDef.density;
 		float draft = b2MinFloat( ( sqrtf( b * b + k * area ) - b ) / k, 0.9f * h );
-		float keel = s_depth - draft, gap = 0.5f * m_spacing;
+		float keel = s_depth - draft, gap = 0.5f * fluidDef.particleSpacing;
 		b2Body_SetTransform( m_bucket, { 0.0f, keel }, b2Rot_identity );
 		b2Liquid_SpawnBox( water, { -s_poolHalf + gap, gap }, { s_poolHalf - gap, keel - gap }, b2Vec2_zero );
 		for ( float side : { -1.0f, 1.0f } )
@@ -602,7 +513,7 @@ public:
 	void Step() override
 	{
 		Sample::Step();
-		DrawLiquid( m_context, m_fluid, m_spacing, s_pointSize, nullptr, false, false );
+		DrawFluid( s_pointSize );
 	}
 
 	bool DrawControls() override
@@ -663,7 +574,6 @@ public:
 
 	b2FluidId m_fluid;
 	b2BodyId m_bucket;
-	float m_spacing;
 	int m_ballCount = 0;
 };
 
@@ -710,7 +620,6 @@ public:
 		}
 
 		b2FluidDef fluidDef = b2DefaultFluidDef();
-		m_spacing = fluidDef.particleSpacing;
 		m_fluid = b2CreateFluid( m_worldId, &fluidDef );
 		b2LiquidDef liquidDef = b2DefaultLiquidDef();
 		m_water = b2CreateLiquid( m_fluid, &liquidDef );
@@ -769,7 +678,7 @@ public:
 	void Step() override
 	{
 		Sample::Step();
-		DrawLiquid( m_context, m_fluid, m_spacing, s_pointSize, nullptr, false, false );
+		DrawFluid( s_pointSize );
 
 		bool valid = b2IsValidOutline( m_points, m_pointCount );
 		if ( valid )
@@ -811,7 +720,6 @@ public:
 	b2Pos m_points[s_maxPoints];
 	b2Pos m_preview[s_maxPreview];
 	int m_pointCount = 0;
-	float m_spacing;
 };
 
 static int sampleDrawPool = RegisterSample( "Fluid", "Draw A Pool", SampleDrawPool::Create );

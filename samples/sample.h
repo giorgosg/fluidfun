@@ -39,6 +39,10 @@ struct SampleContext
 	bool enableSleep = true;
 	bool showUI = true;
 
+	// fluidfun: what the View menu shows of liquids, each particle and the outline of their surface
+	bool drawLiquids = true;
+	bool drawLiquidOutlines = false;
+
 	// Metrics drawer visibility. M toggles.
 	bool showMetrics = false;
 
@@ -137,6 +141,10 @@ public:
 	void DrawHud( float frameTime );
 	void DrawScreenTextLine( const char* text, ... );
 	void ResetProfile();
+
+	// fluidfun: draws the world's liquids as the View menu says, for a sample to call after the step. The finest
+	// particles are pointSize pixels wide. The color is the first liquid's, or null or black for the usual blue.
+	void DrawFluid( float pointSize, const float* color = nullptr );
 
 	static int ParsePath( const char* svgPath, b2Vec2 offset, b2Vec2* points, int capacity, float scale, bool reverseOrder );
 
