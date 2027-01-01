@@ -29,6 +29,39 @@ brackets is how many particles it has after 4 seconds.
 Times are in ms a step. Default sizes gain the most in deep, wide pools. Small containers are nearly all
 surface and gain little.
 
+### One adaptive liquid slows the others {#mixed-sizes}
+
+**As soon as one liquid in a fluid has an `adaptiveRatio` above 1, all the liquid in that fluid takes about 25% longer to
+step**, also liquid of one size, since every pass then reads each particle's size. It does not matter how little of the
+adaptive liquid there is, or if it has no particles yet. Destroying it or setting its ratio to 1 does not help: the fluid
+stays slower until you make it again.
+
+**All ready-made liquids have adaptive sizes, apart from honey and jelly.** So one drop of default water is enough.
+
+A second liquid has a cost of its own, about 20%, whatever its sizes and also without particles, since each pair of
+particles then looks up how their two liquids act on each other.
+
+Adaptive sizes more than make up for their cost when enough of the liquid has them. Here 30 m of still water, 4 m deep
+and all awake, is split between a pool of adaptive sizes and a pool of one size:
+
+| Share with adaptive sizes | Particles | 1 worker | 6 workers |
+|---|---|---|---|
+| none, all one liquid | 22,745 | 11.6 | 3.1 |
+| none, two liquids | 22,598 | 13.8 | 3.7 |
+| 5% | 21,988 | 17.0 | 4.7 |
+| 20% | 19,100 | 15.0 | 4.2 |
+| 30% | 17,119 | 13.7 | 3.9 |
+| 40% | 15,183 | 11.8 | 3.6 |
+| 50% | 13,208 | 10.2 | 3.3 |
+| 75% | 8,381 | 6.6 | 2.2 |
+| all | 3,588 | 2.8 | 1.0 |
+
+Times are in ms a step. Against two liquids of one size it breaks even at about a third. In pools 1 and 2 m deep that is
+between 30% and half. So:
+
+- **Use adaptive sizes when they cover about half of the liquid or more**, by area. Deep, wide pools gain the most.
+- **With much less than that, set `tuning.adaptiveRatio` to 1 in every liquid of the fluid**, before you create it.
+
 ## Liquid at rest
 
 Still liquid falls asleep and costs almost nothing. Once the pool of 10,000 above has settled, a step takes
@@ -59,7 +92,8 @@ into one of the pools instead wakes about 1,100 particles, and a step takes 4.4 
 So in a large world:
 
 - **Create every liquid at the start**, with its settings, cohesion and soaking, also those you need only later. A
-  liquid without particles costs next to nothing. A fluid holds up to 16.
+  liquid without particles costs next to nothing, apart from the second one and the first with
+  [adaptive sizes](#mixed-sizes). A fluid holds up to 64.
 - **Bring a liquid in by spawning it.** Spawning wakes only the liquid near the new particles.
 - **Take a liquid out with `b2Fluid_Remove`**, and keep the empty liquid for the next time. It wakes the liquid in a
   box around all that one call removed, so remove liquid that lies in several places with a call for each.
@@ -116,6 +150,8 @@ bodies differently. So these compare the cost of the same scene, not of the same
   other programs used more than 1.5 cores were repeated.
 - **Timing:** 60 steps a second; fluidfun at its default 4 substeps. Each time is the median of three runs,
   run in turn, of the mean step over the first 4 seconds. The settled times are over seconds 28 to 30.
+- **Adaptive beside one size:** with [#184](https://github.com/giorgosg/fluidfun/pull/184), over seconds 5 to 6.5 with
+  sleep off, medians of five runs, on 1 January 2027.
 - **Liquid:** LiquidFun's default particle flags (no viscous or tensile flags, which cost it 7 to 15% more),
   and fluidfun's default water.
 

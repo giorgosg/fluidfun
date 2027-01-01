@@ -233,7 +233,8 @@ The settings in `tuning` belong to the solver, and the defaults suit most liquid
 
 - `stiffness` and `nearStiffness` are how hard squeezed liquid pushes back. Keep the second about 2.5 times
   the first. Too high, and the liquid shakes; see [below](#stability).
-- `adaptiveRatio` is the size of the largest particles over the smallest. 1 makes them all the same size.
+- `adaptiveRatio` is the size of the largest particles over the smallest. 1 makes them all the same size. Above 1 in
+  any liquid, it [slows the whole fluid](@ref mixed-sizes), which pays once a third to half of the liquid has it.
 - `adaptiveRate` is how fast sizes change. Particles change size once every `b2FluidDef::adaptiveSteps` steps, and the
   more mass moves each time, the coarser the liquid settles.
 - `buoyancyAssist` and `addedMass` make floating bodies behave well where particles alone do not. Leave both
@@ -270,7 +271,9 @@ particles, and a comparison with LiquidFun.
 What the library does to save time, and how to help it:
 
 - **Adaptive sizes.** Particles are fine at the surface and around shapes, and grow with depth. Deep, wide
-  pools gain the most. Small containers are nearly all surface and gain little.
+  pools gain the most. Small containers are nearly all surface and gain little. One liquid with adaptive sizes makes all
+  the others in its fluid about 25% slower, so use them for about half of the liquid or more, or set `adaptiveRatio` to 1
+  in every liquid: see [One adaptive liquid slows the others](@ref mixed-sizes).
 - **Several steps a frame.** Particles change size once every `b2FluidDef::adaptiveSteps` steps, 2 by default. If you
   take several short steps a frame, make it larger: with four steps of 1/240 s, 8 takes about a quarter less time than
   2 and the liquid settles as fine. If the steps are not shorter, lower `adaptiveRate` as much as you raise it, or the
