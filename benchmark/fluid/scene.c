@@ -350,11 +350,11 @@ LabScene LabDefaultScene( LabSceneType type )
 
 		case lab_tanks:
 			s.name = "Far Tanks";
-			s.viewCenter = (b2Vec2){ 0.0f, 0.0f };
-			s.viewHalfWidth = 120.0f;
+			s.viewCenter = (b2Vec2){ 0.0f, 6.0f };
+			s.viewHalfWidth = 28.0f;
 			s.controlLabel = "Gap";
-			s.control = 40.0f;
-			s.controlMin = 1.0f;
+			s.control = 10.0f;
+			s.controlMin = 2.0f;
 			s.controlMax = 2000.0f;
 			s.controlRebuilds = true;
 			break;
@@ -1577,58 +1577,42 @@ static b2BodyId AddOpenTank( LabScene* scene, b2WorldId worldId, float x, float 
 	return tank;
 }
 
-// Five tanks of different shapes, the control's gap apart and at different heights, none below the first, which the
-// leak check would remove liquid under, so the liquid is several pools
-// far apart with none much bigger than the rest. Four settle and fall asleep; the first is stirred by a paddle that
-// never stops, so some liquid is always awake. For the cost of asleep liquid beside awake liquid, and of a grid over
-// pools far apart (directions D8).
+// A pool of every ready-made liquid, each in a tank of its own, the control's gap apart and at different heights, none
+// below the first, which the leak check would remove liquid under. The others settle and fall asleep, while a paddle
+// stirs the water for good and the slime keeps moving by itself: it settles only in pools up to about a metre deep. For
+// liquids of one size in a fluid with ones of adaptive sizes, asleep liquid beside awake liquid, and a grid over pools
+// far apart (directions D8).
 static b2FluidId CreateTanks( b2WorldId worldId, LabScene* scene, const LabDef* def )
 {
-	typedef struct TankPlan
-	{
-		float width, wall, liquidWidth, liquidHeight, rise;
-	} TankPlan;
-	// Stirred, wide and shallow, a narrow column, a dam break, and one with crates
-	static const TankPlan plans[] = {
-		{ 12.0f, 9.0f, 12.0f, 4.0f, 0.0f },
-		{ 20.0f, 3.0f, 20.0f, 1.5f, 0.6f },
-		{ 5.0f, 10.0f, 5.0f, 8.0f, 0.3f },
-		{ 12.0f, 11.0f, 6.0f, 6.0f, 1.0f },
-		{ 10.0f, 5.0f, 10.0f, 3.0f, 0.8f },
-	};
-	int count = (int)( sizeof( plans ) / sizeof( plans[0] ) );
-	float gap = scene->control, total = gap * (float)( count - 1 );
-	for ( int i = 0; i < count; ++i )
-	{
-		total += plans[i].width;
-	}
+	// Water is liquid 0 and takes the scene's settings
+	b2LiquidDef liquids[LAB_MAX_LIQUIDS] = { def->liquid,	   b2MakeHoneyDef(), b2MakeJellyDef(), b2MakeMercuryDef(),
+											 b2MakeSlimeDef(), b2MakeOilDef(),	 b2MakeDoughDef(), b2MakeSandDef() };
+	// Above the first, in gaps
+	static const float rises[LAB_MAX_LIQUIDS] = { 0.0f, 0.6f, 0.3f, 1.0f, 0.0f, 0.8f, 0.3f, 0.6f };
+	float width = 2.0f, depth = 2.0f, wall = 3.0f;
+	float gap = scene->control, left = -0.5f * ( LAB_MAX_LIQUIDS * width + ( LAB_MAX_LIQUIDS - 1 ) * gap );
 
 	b2FluidId fluid = CreateFluid( worldId, scene, def );
-	float margin = def->fluid.particleSpacing, left = -0.5f * total;
-	for ( int i = 0; i < count; ++i )
+	float margin = 0.5f * def->fluid.particleSpacing;
+	for ( int i = 0; i < LAB_MAX_LIQUIDS; ++i )
 	{
-		const TankPlan* p = plans + i;
-		float x = left + 0.5f * p->width, y = p->rise * gap;
-		AddOpenTank( scene, worldId, x, y, p->width, p->wall );
-		float w = 0.5f * p->width;
-		b2Liquid_SpawnBox( scene->liquids[0], b2ToPos( (b2Vec2){ x - w + margin, y + margin } ),
-						   b2ToPos( (b2Vec2){ x - w + p->liquidWidth - margin, y + p->liquidHeight } ), b2Vec2_zero );
+		float x = left + 0.5f * width + (float)i * ( width + gap ), y = rises[i] * gap;
+		AddOpenTank( scene, worldId, x, y, width, wall );
+		if ( i > 0 )
+		{
+			scene->liquids[i] = b2CreateLiquid( fluid, liquids + i );
+		}
+		b2Liquid_SpawnBox( scene->liquids[i], b2ToPos( (b2Vec2){ x - 0.5f * width + margin, y + margin } ),
+						   b2ToPos( (b2Vec2){ x + 0.5f * width - margin, y + depth } ), b2Vec2_zero );
 		if ( i == 0 )
 		{
 			// Two crossed blades, turning for good
-			b2BodyId paddle = AddBody( scene, worldId, b2_kinematicBody, x, y + 0.5f * p->liquidHeight );
-			AddBox( paddle, 0.0f, 0.0f, 2.5f, 0.15f, 0.0f, 0.0f );
-			AddBox( paddle, 0.0f, 0.0f, 0.15f, 1.5f, 0.0f, 0.0f );
-			b2Body_SetAngularVelocity( paddle, 1.0f );
+			b2BodyId paddle = AddBody( scene, worldId, b2_kinematicBody, x, y + 0.5f * depth );
+			AddBox( paddle, 0.0f, 0.0f, 0.6f, 0.08f, 0.0f, 0.0f );
+			AddBox( paddle, 0.0f, 0.0f, 0.08f, 0.6f, 0.0f, 0.0f );
+			b2Body_SetAngularVelocity( paddle, 2.0f );
 			scene->driven = paddle;
 		}
-		else if ( i == 4 )
-		{
-			AddCrate( scene, worldId, x - 2.5f, y + 4.0f, 0.5f, 0.4f );
-			AddCrate( scene, worldId, x, y + 4.0f, 0.5f, 0.8f );
-			AddCrate( scene, worldId, x + 2.5f, y + 4.0f, 0.5f, 2.0f );
-		}
-		left += p->width + gap;
 	}
 	return fluid;
 }

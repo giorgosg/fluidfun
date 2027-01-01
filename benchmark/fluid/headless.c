@@ -118,14 +118,15 @@ static void WriteFrame( const char* path, b2FluidId fluid, const LabScene* scene
 	const float* sizes = particles.sizes;
 	const unsigned char* liquids = particles.liquids;
 	bool sized = getenv( "LAB_SIZED" ) != NULL;
-	static const unsigned char tints[3][3] = { { 60, 140, 255 }, { 230, 170, 40 }, { 200, 40, 60 } };
+	static const unsigned char tints[8][3] = { { 60, 140, 255 }, { 230, 170, 40 }, { 200, 40, 60 },	{ 170, 178, 190 },
+											   { 90, 200, 70 },	 { 150, 105, 200 }, { 235, 165, 165 }, { 205, 150, 90 } };
 	for ( int i = 0; i < n; ++i )
 	{
 		// As the sample colours them: a scene's own colour for its first liquid, and then blue for the second
 		const float* color = scene->color;
 		bool own = color[0] + color[1] + color[2] > 0.0f;
 		unsigned char first[3] = { (unsigned char)color[0], (unsigned char)color[1], (unsigned char)color[2] };
-		const unsigned char* tint = own && liquids[i] == 0 ? first : tints[( own ? liquids[i] - 1 : liquids[i] ) % 3];
+		const unsigned char* tint = own && liquids[i] == 0 ? first : tints[( own ? liquids[i] - 1 : liquids[i] ) % 8];
 		int px = (int)( 0.5f * imageWidth + ( pos[i].x - viewCenter.x ) * viewScale );
 		int py = (int)( 0.5f * imageHeight - ( pos[i].y - viewCenter.y ) * viewScale );
 		int side = sized ? (int)( 0.7f * sizes[i] * viewScale + 0.5f ) : 2;

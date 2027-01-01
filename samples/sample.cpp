@@ -630,13 +630,15 @@ void Sample::Step()
 	}
 }
 
-// Liquid 0 is blue, then amber and red. Speed lightens each toward white, and liquid 0 coarser than the finest size is
+// Liquid 0 is blue, then amber, red, grey, green, purple, pink and brown. Speed lightens each toward white, and liquid 0 coarser than the finest size is
 // drawn greener. Sand that takes liquid in is drawn darker the wetter it is, and asleep particles darker still.
 static void DrawParticles( Draw* draw, b2FluidId fluid, float pointSize, const float* color, bool sand )
 {
 	b2FluidParticles particles = b2Fluid_GetParticles( fluid );
 	float spacing = b2Fluid_GetParticleSpacing( fluid );
-	static const float tints[3][3] = { { 40.0f, 110.0f, 255.0f }, { 230.0f, 170.0f, 40.0f }, { 200.0f, 40.0f, 60.0f } };
+	static const float tints[8][3] = { { 40.0f, 110.0f, 255.0f }, { 230.0f, 170.0f, 40.0f }, { 200.0f, 40.0f, 60.0f },
+									   { 170.0f, 178.0f, 190.0f }, { 90.0f, 200.0f, 70.0f }, { 150.0f, 105.0f, 200.0f },
+									   { 235.0f, 165.0f, 165.0f }, { 205.0f, 150.0f, 90.0f } };
 	// A scene with a colour of its own for its first liquid has the usual blue for the second
 	bool own = color != nullptr && color[0] + color[1] + color[2] > 0.0f;
 	for ( int i = 0; i < particles.count; ++i )
@@ -644,7 +646,7 @@ static void DrawParticles( Draw* draw, b2FluidId fluid, float pointSize, const f
 		float scale = particles.sizes[i] / spacing;
 		float speed = b2MinFloat( b2Length( { particles.velocitiesX[i], particles.velocitiesY[i] } ) / 8.0f, 1.0f );
 		int liquid = particles.liquids[i];
-		const float* tint = own && liquid == 0 ? color : tints[( own ? liquid - 1 : liquid ) % 3];
+		const float* tint = own && liquid == 0 ? color : tints[( own ? liquid - 1 : liquid ) % 8];
 		uint32_t red = (uint32_t)( tint[0] + ( 255.0f - tint[0] ) * speed );
 		uint32_t green = (uint32_t)( tint[1] + ( 255.0f - tint[1] ) * speed );
 		uint32_t blue = (uint32_t)( tint[2] + ( 255.0f - tint[2] ) * speed );

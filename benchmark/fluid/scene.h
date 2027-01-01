@@ -47,6 +47,7 @@ typedef enum LabSceneType
 
 #define LAB_MAX_BODIES 64
 #define LAB_MAX_SEAMS 256
+#define LAB_MAX_LIQUIDS 8
 
 // What a scene is made from: the fluid's settings and those of its first liquid, which the other liquids of a scene
 // start from
@@ -111,7 +112,7 @@ typedef struct LabScene
 	int stall, longestStall;
 
 	// The scene's liquids: its first, then any it adds
-	b2LiquidId liquids[3];
+	b2LiquidId liquids[LAB_MAX_LIQUIDS];
 
 	// A second liquid's settings, for scenes whose slider changes it
 	b2LiquidDef second;
