@@ -85,6 +85,10 @@ typedef struct b2LiquidTuning
 	/// moving body than from anything else, and they split and merge as they move.
 	/// Merges only join particles of the same liquid. Best set when the liquid is made: see b2Liquid_SetDef for a change
 	/// at run time.
+	///
+	/// Above one in any liquid of the fluid, even one without particles, the steps take about 25% longer for all of its
+	/// liquid, until the fluid is made again. That pays once a third to half of the liquid has adaptive sizes. With much
+	/// less, use one in every liquid.
 	float adaptiveRatio;
 	/// Particles moving at this speed stay fine. They turn fine quickly and relax slowly. Zero turns this off.
 	float adaptiveSpeed;
@@ -417,7 +421,9 @@ B2_API b2FluidProfile b2Fluid_GetProfile( b2FluidId fluidId );
 ///
 /// This wakes every particle of every liquid in the world, however far away, so in a large world that is mostly asleep
 /// the next steps can take many times as long. Create all the liquids at the start there, also those needed only later:
-/// one without particles costs next to nothing, and spawning into it wakes only the liquid near the new particles.
+/// one without particles costs next to nothing, and spawning into it wakes only the liquid near the new particles. The
+/// exceptions are the second liquid, and the first with adaptive sizes, which slow all the liquid in the fluid: see
+/// b2LiquidTuning::adaptiveRatio.
 B2_API b2LiquidId b2CreateLiquid( b2FluidId fluidId, const b2LiquidDef* def );
 
 /// Remove a liquid and every particle of it. Call between steps.
