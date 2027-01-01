@@ -4579,6 +4579,42 @@ static int FluidSurfaceSoaked( void )
 	return 0;
 }
 
+// Weightless liquid with nothing round it keeps the momentum it has, none, as its pairs push both ways alike. With a
+// block of one size beside one of adaptive sizes, chunks of fine particles alone come between chunks with coarse ones,
+// and the pairs across them were once added to one side only.
+static int FluidMixedSizes( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	worldDef.gravity = b2Vec2_zero;
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2FluidDef fluidDef = b2DefaultFluidDef();
+	b2FluidId fluidId = b2CreateFluid( worldId, &fluidDef );
+	b2LiquidDef liquidDef = b2DefaultLiquidDef();
+	b2LiquidId adaptiveId = b2CreateLiquid( fluidId, &liquidDef );
+	liquidDef.tuning.adaptiveRatio = 1.0f;
+	b2LiquidId uniformId = b2CreateLiquid( fluidId, &liquidDef );
+	b2Liquid_SpawnBox( adaptiveId, (b2Pos){ 0.0f, 0.0f }, (b2Pos){ 6.0f, 4.0f }, b2Vec2_zero );
+	b2Liquid_SpawnBox( uniformId, (b2Pos){ 10.0f, 0.0f }, (b2Pos){ 22.0f, 4.0f }, b2Vec2_zero );
+	b2World_Step( worldId, 1.0f / 60.0f, 4 );
+
+	b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+	double x = 0.0, y = 0.0, moved = 0.0;
+	for ( int i = 0; i < particles.count; ++i )
+	{
+		if ( particles.liquids[i] == b2Liquid_GetIndex( adaptiveId ) )
+		{
+			double mass = particles.sizes[i] * particles.sizes[i], vx = particles.velocitiesX[i], vy = particles.velocitiesY[i];
+			x += mass * vx;
+			y += mass * vy;
+			moved += mass * sqrt( vx * vx + vy * vy );
+		}
+	}
+	ENSURE( moved > 0.0 && sqrt( x * x + y * y ) < 0.001 * moved );
+
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
 int FluidTest( void )
 {
 	RUN_SUBTEST( FluidLifetime );
@@ -4614,6 +4650,7 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidWetFriction );
 	RUN_SUBTEST( FluidWallTable );
 	RUN_SUBTEST( FluidSizeSteps );
+	RUN_SUBTEST( FluidMixedSizes );
 	RUN_SUBTEST( FluidSearchSubSteps );
 	RUN_SUBTEST( FluidSand );
 	RUN_SUBTEST( FluidSleepingLayers );

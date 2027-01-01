@@ -709,6 +709,7 @@ typedef struct b2fPairState
 typedef struct b2fPairChunk
 {
 	int first, last, reach;
+	int furthest;  // the largest reach of this chunk and those before it, which is not always its own with sizes that vary
 	int at;	 // where its sums start in the fluid's buffers
 	int count, capacity;
 	bool searched;	 // its lists are complete, which they are not if it ran out of room

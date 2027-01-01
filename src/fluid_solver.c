@@ -852,12 +852,18 @@ static void PairsAgainTask( int start, int end, int worker, void* context )
 
 // Adds into chunk c's sums for its own particles those of the chunks before it whose pairs reach them, nearest first.
 // Each chunk's task writes only its own particles' sums, which the chunks after it never read.
+// With sizes that vary a chunk of fine particles can end short of this one while a chunk before it, with coarse
+// particles, reaches it, so the search goes on until no chunk further back does.
 void b2fAddEarlierSums( const b2fFluid* f, int c, float* own, const float* all, int floats )
 {
 	const b2fPairChunk* chunk = f->pairChunks + c;
-	for ( int m = c - 1; m >= 0 && f->pairChunks[m].reach > chunk->first; --m )
+	for ( int m = c - 1; m >= 0 && f->pairChunks[m].furthest > chunk->first; --m )
 	{
 		const b2fPairChunk* earlier = f->pairChunks + m;
+		if ( earlier->reach <= chunk->first )
+		{
+			continue;
+		}
 		const float* in = all + floats * ( earlier->at + chunk->first - earlier->first );
 		int n = floats * ( b2MinInt( earlier->reach, chunk->last ) - chunk->first );
 		for ( int k = 0; k < n; ++k )
@@ -1039,6 +1045,7 @@ static void PlanPairChunks( b2fFluid* f )
 		}
 		furthest = b2MinInt( furthest, cells );
 		chunk->reach = b2MaxInt( grid->start.data[furthest], chunk->last );
+		chunk->furthest = c > 0 ? b2MaxInt( chunk->reach, chunk[-1].furthest ) : chunk->reach;
 		chunk->at = at;
 		chunk->searched = false;
 		at += chunk->reach - chunk->first;
