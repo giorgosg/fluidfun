@@ -13,6 +13,7 @@
 #include "snapshot.h"
 
 #include "box2d/box2d.h"
+#include "box2d/soft_body.h"
 #include "box2d/fluidfun.h"
 
 #include <limits.h>
@@ -841,12 +842,13 @@ b2RecSprings b2RecR_SPRINGS( b2RecReader* rdr )
 	return ( b2RecSprings ){ count, rdr->springs };
 }
 
-// The corners and the count the call returned fill the rest of their record
+// The corners and what the call returned, a count or an id, fill the rest of their record, so more corners than that
+// are refused before anything is read
 b2RecOutline b2RecR_OUTLINE( b2RecReader* rdr )
 {
 	b2RecOutline v = { 0 };
 	int count = b2RecR_I32( rdr );
-	if ( rdr->ok == false || count < 0 || (int64_t)count * (int64_t)sizeof( b2Pos ) + 4 != rdr->size - rdr->cursor )
+	if ( rdr->ok == false || count < 0 || (int64_t)count * (int64_t)sizeof( b2Pos ) + 4 > rdr->size - rdr->cursor )
 	{
 		rdr->ok = false;
 		return v;
@@ -2548,6 +2550,46 @@ static void b2RecDispatch_EmitterSetDef( const b2RecArgs_EmitterSetDef* a, b2Rec
 	{
 		b2EmitterDef def = b2RecMakeEmitterDef( rdr, a->def );
 		b2Emitter_SetDef( id, &def );
+	}
+}
+
+static void b2RecDispatch_CreateSoftBody( const b2RecArgs_CreateSoftBody* a, b2RecReader* rdr )
+{
+	b2BodyId recorded = b2RecR_BODYID( rdr );
+	if ( rdr->ok == false )
+	{
+		return;
+	}
+	b2SoftBodyDef def = b2DefaultSoftBodyDef();
+	def.points = a->outline.points;
+	def.count = a->outline.count;
+	def.linearVelocity = a->linearVelocity;
+	def.density = a->density;
+	def.friction = a->friction;
+	def.stiffness = a->stiffness;
+	def.firmness = a->firmness;
+	def.damping = a->damping;
+	def.triangleSize = a->triangleSize;
+	def.filter = a->filter;
+	b2BodyId got = b2CreateSoftBody( rdr->replayWorldId, &def );
+	b2RecCheckBodyId( rdr, got, recorded );
+	if ( rdr->owner != NULL && B2_IS_NON_NULL( got ) )
+	{
+		b2RecTrackBodyCreate( rdr->owner, got );
+	}
+}
+
+static void b2RecDispatch_SoftBodySetElasticity( const b2RecArgs_SoftBodySetElasticity* a, b2RecReader* rdr )
+{
+	b2BodyId id = b2RecMakeBodyId( rdr, a->body );
+	if ( b2Body_IsValid( id ) && b2Body_IsSoft( id ) )
+	{
+		b2SoftBody_SetElasticity( id, a->stiffness, a->firmness, a->damping );
+	}
+	else
+	{
+		printf( "b2ReplayFile: body id %d gen %u is no soft body\n", a->body.index1, (unsigned)a->body.generation );
+		rdr->ok = false;
 	}
 }
 

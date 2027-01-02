@@ -633,6 +633,7 @@ void b2FreeFluid( b2fFluid* f )
 	b2Array_Destroy( f->pairs );
 	b2fFreePairs( f );
 	b2Array_Destroy( f->shapes );
+	b2Array_Destroy( f->outlines );
 	b2Array_Destroy( f->gatherMark );
 	b2Array_Destroy( f->bodies );
 	b2Array_Destroy( f->bodyOfIndex );

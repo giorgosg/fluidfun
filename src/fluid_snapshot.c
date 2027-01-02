@@ -160,6 +160,8 @@ void b2fSerializeFluid( const b2World* world, b2RecBuffer* buf )
 	// good inside a step.
 	WI( buf, f->shapes.count );
 	W( buf, f->shapes.data, (size_t)f->shapes.count * sizeof( b2fShape ) );
+	WI( buf, f->outlines.count );
+	W( buf, f->outlines.data, (size_t)f->outlines.count * sizeof( b2Vec2 ) );
 	WI( buf, f->bodies.count );
 	for ( int i = 0; i < f->bodies.count; ++i )
 	{
@@ -379,11 +381,17 @@ bool b2fDeserializeFluid( b2World* world, const uint8_t* data, int size, int* cu
 	int shapeCount = RCount( r, INT_MAX / (int)sizeof( b2fShape ), sizeof( b2fShape ) );
 	b2Array_Resize( f->shapes, shapeCount );
 	R( r, f->shapes.data, (size_t)shapeCount * sizeof( b2fShape ) );
+	int outlineCount = RCount( r, INT_MAX / (int)sizeof( b2Vec2 ), sizeof( b2Vec2 ) );
+	b2Array_Resize( f->outlines, outlineCount );
+	R( r, f->outlines.data, (size_t)outlineCount * sizeof( b2Vec2 ) );
 	int bodyCount = RCount( r, INT_MAX / (int)sizeof( b2fBody ), sizeof( b2fBody ) );
 	b2Array_Resize( f->bodies, bodyCount );
 	R( r, f->bodies.data, (size_t)bodyCount * sizeof( b2fBody ) );
 	for ( int i = 0; i < f->bodies.count; ++i )
 	{
+		const b2fBody* body = f->bodies.data + i;
+		r->ok = r->ok && body->outlineStart >= 0 && body->outlineCount >= 0 && body->outlineCount <= outlineCount &&
+				body->outlineStart <= outlineCount - body->outlineCount;
 		f->bodies.data[i].id.world0 = world0;
 	}
 	for ( int i = 0; i < f->shapes.count; ++i )

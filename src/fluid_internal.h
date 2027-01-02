@@ -492,6 +492,7 @@ typedef struct b2fPatch
 	float normalX, normalY;
 } b2fPatch;
 
+b2DeclareArray( b2Vec2 );
 b2DeclareArray( b2fShape );
 b2DeclareArray( b2fPatch );
 
@@ -575,6 +576,8 @@ typedef struct b2fBody
 	// patches
 	b2WorldTransform transform;
 	int firstShape, shapeCount;
+	// A soft body's outline, which liquid leaves it through, in b2fFluid::outlines. None for a rigid body.
+	int outlineStart, outlineCount;
 	// The liquid's surface beside the body at the start of the step: for each side, left and right across gravity, a
 	// point on it, across and up from the body's origin then (transform.p), and a bit in surfaceSides for each side that
 	// found liquid level with the body (FindSurfaces)
@@ -1016,6 +1019,8 @@ struct b2fFluid
 	b2fGrid grid;
 
 	b2Array( b2fShape ) shapes;
+	// The outlines of the soft bodies among the bodies, each in its body's frame
+	b2Array( b2Vec2 ) outlines;
 	// When liquid lies outside its bulk, shapes are gathered with several queries, and this marks each shape of the
 	// world, by its index there, with the gather that took it, so it is taken once
 	b2Array( int ) gatherMark;

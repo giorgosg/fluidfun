@@ -212,6 +212,8 @@ typedef struct b2RevoluteJoint
 	bool enableSpring;
 	bool enableMotor;
 	bool enableLimit;
+	// fluidfun: the soft body solver holds the points together, and this joint does the rest (soft_body.c)
+	bool holdsSpot;
 } b2RevoluteJoint;
 
 typedef struct b2WeldJoint

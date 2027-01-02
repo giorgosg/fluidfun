@@ -215,6 +215,82 @@ static int sampleSoak = RegisterSample( "Fluid", "Soaking Sand", SampleFluid::Cr
 static int sampleBeach = RegisterSample( "Fluid", "Sand And Water", SampleFluid::Create<lab_beach> );
 static int sampleTanks = RegisterSample( "Fluid Tests", "Far Tanks", SampleFluid::Create<lab_tanks> );
 
+// Soft bodies in water and on a dry floor, to drag and throw, with their settings alone. They hold at once, and across
+// restarts, but for the triangles' size, which makes the bodies again.
+class SampleSoftBodies : public SampleFluid
+{
+public:
+	explicit SampleSoftBodies( SampleContext* context )
+		: SampleFluid( context, lab_softBodies )
+	{
+	}
+
+	void Step() override
+	{
+		SampleFluid::Step();
+		for ( b2BodyId soft : m_scene->softBodies )
+		{
+			b2Pos points[256];
+			int count = b2MinInt( b2SoftBody_GetOutline( soft, points, 256 ), 256 );
+			for ( int i = 0, j = count - 1; i < count; j = i++ )
+			{
+				DrawLine( m_draw, points[j], points[i], b2_colorWhite );
+			}
+		}
+	}
+
+	void SetMaterial() const
+	{
+		const b2SoftBodyDef& def = m_def->soft;
+		for ( b2BodyId soft : m_scene->softBodies )
+		{
+			b2SoftBody_SetElasticity( soft, def.stiffness, def.firmness, def.damping );
+			b2ShapeId shapes[1024];
+			int count = b2Body_GetShapes( soft, shapes, 1024 );
+			for ( int i = 0; i < count; ++i )
+			{
+				b2Shape_SetFriction( shapes[i], def.friction );
+				b2Shape_SetDensity( shapes[i], def.density, false );
+			}
+			b2Body_UpdateMassFromShapes( soft );
+		}
+	}
+
+	bool DrawControls() override
+	{
+		b2SoftBodyDef& def = m_def->soft;
+		ImGui::TextWrapped( "Drag a soft body or the crate with the mouse." );
+		bool changed = ImGui::SliderFloat( "Stiffness", &def.stiffness, 0.0f, 200000.0f, "%.0f", ImGuiSliderFlags_Logarithmic );
+		changed |= ImGui::SliderFloat( "Firmness", &def.firmness, 1000.0f, 200000.0f, "%.0f", ImGuiSliderFlags_Logarithmic );
+		changed |= ImGui::SliderFloat( "Damping", &def.damping, 0.0f, 200.0f, "%.1f", ImGuiSliderFlags_Logarithmic );
+		changed |= ImGui::SliderFloat( "Density", &def.density, 0.1f, 4.0f, "%.2f" );
+		changed |= ImGui::SliderFloat( "Friction", &def.friction, 0.0f, 1.0f, "%.2f" );
+		ImGui::TextWrapped( "Stiffness pulls back to the whole shape: at 0 a soft body bends. Firmness is each triangle's." );
+		bool rebuild = ImGui::SliderFloat( "Triangle size", &def.triangleSize, 0.1f, 0.5f, "%.2f m" );
+		if ( ImGui::Button( "Defaults" ) )
+		{
+			def = b2DefaultSoftBodyDef();
+			rebuild = true;
+		}
+		if ( changed )
+		{
+			SetMaterial();
+		}
+		if ( rebuild )
+		{
+			m_context->restart = true;
+		}
+		return false;
+	}
+
+	static Sample* Create( SampleContext* context )
+	{
+		return new SampleSoftBodies( context );
+	}
+};
+
+static int sampleSoftBodies = RegisterSample( "Soft Body", "Water", SampleSoftBodies::Create );
+
 // Two crates held kinematic in a settled pool and then let go: one floating at its own draft, one with its centre at
 // half depth. Each is lowered into the water at 0.5 m/s once the pool has settled, held still, and made dynamic, after
 // Hold seconds or on G. R starts again. Not one of the test scenes. For seeing what a release does to the liquid round a body that was held in it.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "box2d/soft_body.h"
 #include "box2d/fluidfun.h"
 
 #include <stdbool.h>
@@ -42,10 +43,12 @@ typedef enum LabSceneType
 	lab_vat,
 	lab_heap,
 	lab_tanks,
+	lab_softBodies,
 	lab_sceneCount
 } LabSceneType;
 
 #define LAB_MAX_BODIES 64
+#define LAB_SOFT_BODY_COUNT 10
 #define LAB_MAX_SEAMS 256
 #define LAB_MAX_LIQUIDS 8
 
@@ -55,6 +58,7 @@ typedef struct LabDef
 {
 	b2FluidDef fluid;
 	b2LiquidDef liquid;
+	b2SoftBodyDef soft;
 } LabDef;
 
 typedef struct LabScene
@@ -103,6 +107,8 @@ typedef struct LabScene
 	// Every moving or drawn body, for tests and frame dumps. Crates come first in tank scenes.
 	b2BodyId bodies[LAB_MAX_BODIES];
 	int bodyCount;
+	// The bodies of Soft Bodies, the wet ones first
+	b2BodyId softBodies[LAB_SOFT_BODY_COUNT];
 	b2BodyId driven;
 	b2JointId joint;
 	float time;

@@ -108,6 +108,8 @@ fn compileBox2d(b: *Build, target: ResolvedTarget, optimize: OptimizeMode, optio
         "src/aabb.c",
         "src/arena_allocator.c",
         "src/bitset.c",
+        "src/soft_body.c",
+        "src/soft_body_mesh.c",
         "src/body.c",
         "src/broad_phase.c",
         "src/chain_builder.c",

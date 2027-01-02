@@ -3,7 +3,7 @@
 // Include with B2_REC_FLUID_OP and ARG defined. No commas between ARG tokens.
 //
 // B2_REC_FLUID_OP( subop, Name, RET, ARGS )
-//   RET in { RET_NONE, RET_FLUIDID, RET_LIQUIDID, RET_EMITTERID, RET_I32, RET_AMOUNT }
+//   RET in { RET_NONE, RET_BODYID, RET_FLUIDID, RET_LIQUIDID, RET_EMITTERID, RET_I32, RET_AMOUNT }
 //
 // Every fluid record goes out under the one opcode B2_REC_OP_FLUID, with this subop as the first byte of its payload,
 // so the fork takes a single opcode of Box2D's space and the fluid's calls can grow without meeting Box2D's own. A
@@ -16,6 +16,7 @@
 //   0x20-0x2F  spawns
 //   0x30-0x3F  calls on the particles in a region, and explosions
 //   0x40-0x4F  emitters
+//   0x50-0x5F  soft bodies, which need no fluid
 
 B2_REC_FLUID_OP( 0x01, CreateFluid, RET_FLUIDID, ARG( WORLDID, world ) ARG( FLUIDDEF, def ) )
 B2_REC_FLUID_OP( 0x02, DestroyFluid, RET_NONE, ARG( FLUIDID, fluid ) )
@@ -57,3 +58,10 @@ B2_REC_FLUID_OP( 0x33, FluidExplode, RET_I32, ARG( FLUIDID, fluid ) ARG( EXPLOSI
 B2_REC_FLUID_OP( 0x40, CreateEmitter, RET_EMITTERID, ARG( LIQUIDID, liquid ) ARG( EMITTERDEF, def ) )
 B2_REC_FLUID_OP( 0x41, DestroyEmitter, RET_NONE, ARG( EMITTERID, emitter ) )
 B2_REC_FLUID_OP( 0x42, EmitterSetDef, RET_NONE, ARG( EMITTERID, emitter ) ARG( EMITTERDEF, def ) )
+
+B2_REC_FLUID_OP( 0x50, CreateSoftBody, RET_BODYID,
+				 ARG( WORLDID, world ) ARG( VEC2, linearVelocity ) ARG( F32, density ) ARG( F32, friction ) ARG( F32, stiffness )
+				 ARG( F32, firmness ) ARG( F32, damping ) ARG( F32, triangleSize ) ARG( FILTER, filter )
+				 ARG( OUTLINE, outline ) )
+B2_REC_FLUID_OP( 0x51, SoftBodySetElasticity, RET_NONE,
+				 ARG( BODYID, body ) ARG( F32, stiffness ) ARG( F32, firmness ) ARG( F32, damping ) )

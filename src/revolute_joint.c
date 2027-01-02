@@ -9,6 +9,7 @@
 #include "core.h"
 #include "joint.h"
 #include "physics_world.h"
+#include "soft_body.h"
 #include "recording.h"
 #include "solver.h"
 #include "solver_set.h"
@@ -311,6 +312,8 @@ void b2PrepareRevoluteJoint( b2JointSim* base, b2StepContext* context )
 	// Compute the initial center delta. Incremental position updates are relative to this.
 	joint->deltaCenter = b2SubPos( bodySimB->center, bodySimA->center );
 
+	joint->holdsSpot = b2HoldsSoftSpot( world, base );
+
 	float k = iA + iB;
 	joint->axialMass = k > 0.0f ? 1.0f / k : 0.0f;
 
@@ -354,17 +357,18 @@ void b2WarmStartRevoluteJoint( b2JointSim* base, b2StepContext* context )
 	b2Vec2 rB = b2RotateVector( stateB->deltaRotation, joint->frameB.p );
 
 	float axialImpulse = joint->springImpulse + joint->motorImpulse + joint->lowerImpulse - joint->upperImpulse;
+	b2Vec2 linearImpulse = joint->holdsSpot ? b2Vec2_zero : joint->linearImpulse;
 
 	if ( stateA->flags & b2_dynamicFlag )
 	{
-		stateA->linearVelocity = b2MulSub( stateA->linearVelocity, mA, joint->linearImpulse );
-		stateA->angularVelocity -= iA * ( b2Cross( rA, joint->linearImpulse ) + axialImpulse );
+		stateA->linearVelocity = b2MulSub( stateA->linearVelocity, mA, linearImpulse );
+		stateA->angularVelocity -= iA * ( b2Cross( rA, linearImpulse ) + axialImpulse );
 	}
 
 	if ( stateB->flags & b2_dynamicFlag )
 	{
-		stateB->linearVelocity = b2MulAdd( stateB->linearVelocity, mB, joint->linearImpulse );
-		stateB->angularVelocity += iB * ( b2Cross( rB, joint->linearImpulse ) + axialImpulse );
+		stateB->linearVelocity = b2MulAdd( stateB->linearVelocity, mB, linearImpulse );
+		stateB->angularVelocity += iB * ( b2Cross( rB, linearImpulse ) + axialImpulse );
 	}
 }
 
@@ -508,6 +512,12 @@ void b2SolveRevoluteJoint( b2JointSim* base, b2StepContext* context, bool useBia
 	}
 
 	// Solve point-to-point constraint
+	if ( joint->holdsSpot )
+	{
+		wA -= iA * axialImpulse;
+		wB += iB * axialImpulse;
+	}
+	else
 	{
 		// J = [-I -r1_skew I r2_skew]
 		// r_skew = [-ry; rx]

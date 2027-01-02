@@ -9,6 +9,7 @@
 #include "recording.h"
 #include "snapshot.h"
 
+#include "box2d/soft_body.h"
 #include "box2d/box2d.h"
 #include "box2d/fluidfun.h"
 
@@ -592,11 +593,118 @@ static int SoakingContinues( void )
 	return 0;
 }
 
+// A soft body dropped on another with water and a crate: recorded, and taken back to a snapshot, they move as they did
+static void DriveSoftBodies( const b2BodyId* softBodies, int frame )
+{
+	if ( frame == 30 )
+	{
+		b2Body_ApplyLinearImpulse( softBodies[1], (b2Vec2){ 0.3f, 0.2f }, b2Body_GetPosition( softBodies[0] ), true );
+		b2SoftBody_SetElasticity( softBodies[0], 3000.0f, 5000.0f, 5.0f );
+	}
+	if ( frame == 60 )
+	{
+		b2DestroyBody( softBodies[0] );
+	}
+}
+
+static int SoftBodiesContinue( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2Recording* rec = b2CreateRecording( 0 );
+	b2World_StartRecording( worldId, rec );
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	b2ShapeDef shapeDef = b2DefaultShapeDef();
+	b2Polygon box = b2MakeOffsetBox( 10.0f, 0.5f, (b2Vec2){ 0.0f, -0.5f }, b2Rot_identity );
+	b2BodyId previous = b2CreateBody( worldId, &bodyDef );
+	b2CreatePolygonShape( previous, &shapeDef, &box );
+	b2FluidDef fluidDef = b2DefaultFluidDef();
+	b2FluidId fluid = b2CreateFluid( worldId, &fluidDef );
+	b2LiquidDef liquidDef = b2DefaultLiquidDef();
+	b2LiquidId liquid = b2CreateLiquid( fluid, &liquidDef );
+
+	b2BodyId softBodies[2];
+	for ( int i = 0; i < 2; ++i )
+	{
+		float x = 0.1f * (float)i, y = 0.05f + 0.7f * (float)i;
+		b2Pos corners[] = { { x - 0.25f, y }, { x + 0.25f, y }, { x + 0.25f, y + 0.5f }, { x - 0.25f, y + 0.5f } };
+		b2SoftBodyDef def = b2DefaultSoftBodyDef();
+		def.points = corners;
+		def.count = 4;
+		def.firmness = 20000.0f * (float)( i + 1 );
+		softBodies[i] = b2CreateSoftBody( worldId, &def );
+		ENSURE( b2Body_IsValid( softBodies[i] ) );
+	}
+	// Two strips swinging on hinges, one on the other
+	for ( int i = 0; i < 2; ++i )
+	{
+		float x = 3.0f + 0.8f * (float)i;
+		b2Pos corners[] = { { x, 3.0f }, { x + 1.0f, 3.0f }, { x + 1.0f, 3.2f }, { x, 3.2f } };
+		b2SoftBodyDef def = b2DefaultSoftBodyDef();
+		def.points = corners;
+		def.count = 4;
+		def.stiffness = 0.0f;
+		b2BodyId strip = b2CreateSoftBody( worldId, &def );
+		b2RevoluteJointDef jointDef = b2DefaultRevoluteJointDef();
+		b2Pos pivot = { x + 0.1f, 3.1f };
+		jointDef.base.bodyIdA = previous;
+		jointDef.base.bodyIdB = strip;
+		jointDef.base.localFrameA.p = b2Body_GetLocalPoint( previous, pivot );
+		jointDef.base.localFrameB.p = b2Body_GetLocalPoint( strip, pivot );
+		b2CreateRevoluteJoint( worldId, &jointDef );
+		previous = strip;
+	}
+	b2Liquid_SpawnBox( liquid, (b2Pos){ 0.5f, 0.05f }, (b2Pos){ 1.0f, 0.4f }, b2Vec2_zero );
+	bodyDef.type = b2_dynamicBody;
+	bodyDef.position = (b2Pos){ 0.0f, 2.0f };
+	box = b2MakeBox( 0.2f, 0.2f );
+	b2CreatePolygonShape( b2CreateBody( worldId, &bodyDef ), &shapeDef, &box );
+
+	int size = 0;
+	uint8_t* image = NULL;
+	for ( int frame = 0; frame < 90; ++frame )
+	{
+		if ( frame == 20 )
+		{
+			size = b2World_GetSnapshot( worldId, NULL, 0 );
+			image = malloc( (size_t)size );
+			ENSURE( b2World_GetSnapshot( worldId, image, size ) == size );
+		}
+		DriveSoftBodies( softBodies, frame );
+		b2World_Step( worldId, DT, SUBSTEPS );
+	}
+	b2World_StopRecording( worldId );
+	uint64_t hash = b2HashWorldStateDeep( b2GetWorldFromId( worldId ) );
+	b2Pos points[100], pointsAgain[100];
+	int count = b2SoftBody_GetPoints( softBodies[1], points, 100 );
+	ENSURE( 0 < count && count <= 100 );
+	ENSURE( b2ValidateRecording( b2Recording_GetData( rec ), b2Recording_GetSize( rec ), 3 ) );
+
+	ENSURE( b2World_RestoreFromSnapshot( worldId, image, size ) );
+	ENSURE( b2Body_IsSoft( softBodies[0] ) );
+	for ( int frame = 20; frame < 90; ++frame )
+	{
+		DriveSoftBodies( softBodies, frame );
+		b2World_Step( worldId, DT, SUBSTEPS );
+	}
+	ENSURE( b2HashWorldStateDeep( b2GetWorldFromId( worldId ) ) == hash );
+	ENSURE( b2SoftBody_GetPoints( softBodies[1], pointsAgain, 100 ) == count );
+	ENSURE( memcmp( pointsAgain, points, (size_t)count * sizeof( b2Pos ) ) == 0 );
+
+	// A cut off snapshot is refused
+	ENSURE( b2World_RestoreFromSnapshot( worldId, image, size - 40 ) == false );
+	free( image );
+	b2DestroyRecording( rec );
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
 int FluidRecordingTest( void )
 {
 	RUN_SUBTEST( RecordAndSeek );
 	RUN_SUBTEST( SnapshotContinues );
 	RUN_SUBTEST( SoakingContinues );
+	RUN_SUBTEST( SoftBodiesContinue );
 	RUN_SUBTEST( NoFluid );
 	return 0;
 }

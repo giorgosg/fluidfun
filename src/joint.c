@@ -10,6 +10,7 @@
 #include "physics_world.h"
 #include "recording.h"
 #include "shape.h"
+#include "soft_body.h"
 #include "solver.h"
 #include "solver_set.h"
 
@@ -1302,6 +1303,12 @@ float b2Joint_GetLinearSeparation( b2JointId jointId )
 	b2Vec2 pA = b2TransformPoint( xfA, base->localFrameA.p );
 	b2Vec2 pB = b2TransformPoint( xfB, base->localFrameB.p );
 	b2Vec2 dp = b2Sub( pB, pA );
+	if ( joint->type == b2_revoluteJoint && b2HoldsSoftSpot( world, base ) )
+	{
+		// fluidfun: between the spots it holds
+		dp = b2SubPos( b2GetSoftSpot( world, joint->edges[1].bodyId, base->localFrameB.p ),
+					   b2GetSoftSpot( world, joint->edges[0].bodyId, base->localFrameA.p ) );
+	}
 
 	switch ( joint->type )
 	{
@@ -1849,6 +1856,16 @@ void b2DrawJoint( b2DebugDraw* draw, b2World* world, b2Joint* joint )
 
 	b2Pos pA = b2TransformWorldPoint( xfA, jointSim->localFrameA.p );
 	b2Pos pB = b2TransformWorldPoint( xfB, jointSim->localFrameB.p );
+	if ( joint->type == b2_revoluteJoint && b2HoldsSoftSpot( world, jointSim ) )
+	{
+		// fluidfun: drawn at the spots it holds, which a bent soft body has elsewhere than its transform says
+		b2Pos spotA = b2GetSoftSpot( world, bodyA->id, jointSim->localFrameA.p );
+		b2Pos spotB = b2GetSoftSpot( world, bodyB->id, jointSim->localFrameB.p );
+		xfA.p = b2OffsetPos( xfA.p, b2SubPos( spotA, pA ) );
+		xfB.p = b2OffsetPos( xfB.p, b2SubPos( spotB, pB ) );
+		pA = spotA;
+		pB = spotB;
+	}
 
 	float scale = b2MaxFloat( 0.0001f, draw->jointScale * joint->drawScale );
 

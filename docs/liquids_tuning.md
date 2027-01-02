@@ -166,6 +166,8 @@ choose what kind:
 Use uniform particles for elastic material that must keep its shape, `tuning.adaptiveRatio = 1`, as
 `b2MakeJellyDef` does: particles that split or merge lose their springs.
 
+Springs sag under their own weight. For a solid that keeps its shape, make a [soft body](@ref soft_bodies).
+
 Springs that give way at any load, with a `yieldRatio` of 0, make a liquid that flows and still pulls back a little when
 stretched. Start from honey with `viscosity` 0, `springStiffness` 40000 and `plasticity` 10:
 

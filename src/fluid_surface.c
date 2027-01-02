@@ -45,7 +45,6 @@ typedef struct b2fSurfaceCut
 b2DeclareArray( b2fBlob );
 b2DeclareArray( b2fSurfacePoint );
 b2DeclareArray( b2fSurfaceCut );
-b2DeclareArray( b2Vec2 );
 b2DeclareArray( b2FluidSurfacePart );
 b2DeclareArray( b2FluidSurfaceLoop );
 

@@ -46,6 +46,7 @@ The pool needs walls and a floor to stand in, made from shapes as for bodies.
 ## The liquids manual
 
 - [Liquids](@ref liquids): spawning, taps and drains, floating bodies, events, and drawing.
+- [Soft bodies](@ref soft_bodies): elastic solids that come back to their shape.
 - [Tuning Liquids](@ref liquids_tuning): choosing a liquid, what each setting is for, performance, and
   known limitations.
 - [Performance](@ref liquids_performance): what a step costs, from 2,000 to 50,000 particles, and
