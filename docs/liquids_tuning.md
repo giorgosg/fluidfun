@@ -272,7 +272,7 @@ What the library does to save time, and how to help it:
 
 - **Adaptive sizes.** Particles are fine at the surface and around shapes, and grow with depth. Deep, wide
   pools gain the most. Small containers are nearly all surface and gain little. One liquid with adaptive sizes makes all
-  the others in its fluid about 25% slower, so use them for about half of the liquid or more, or set `adaptiveRatio` to 1
+  the others in its fluid about 20% slower, so use them for about half of the liquid or more, or set `adaptiveRatio` to 1
   in every liquid: see [One adaptive liquid slows the others](@ref mixed-sizes).
 - **Several steps a frame.** Particles change size once every `b2FluidDef::adaptiveSteps` steps, 2 by default. If you
   take several short steps a frame, make it larger: with four steps of 1/240 s, 8 takes about a quarter less time than
