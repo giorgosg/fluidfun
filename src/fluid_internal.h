@@ -743,6 +743,14 @@ typedef struct b2fShearSum
 	float unused;	 // eight floats, one wide load
 } b2fShearSum;
 
+// Which of the plain pair loops serve a particle beside liquid of other sizes, or other liquids: all its pairs are of the
+// finest size, itself too, so they share the interaction radius and weigh alike; or all are of its own liquid
+typedef enum b2fPairLoops
+{
+	b2f_finestPairs = 1,
+	b2f_ownPairs = 2,
+} b2fPairLoops;
+
 // What the pair passes read, set once a call
 typedef struct b2fPairSettings
 {
@@ -961,6 +969,7 @@ struct b2fFluid
 	b2fPairChunk pairChunks[B2F_PAIR_CHUNKS];
 	int pairChunkCount;
 	int* pairCounts;
+	unsigned char* pairLoops;	 // which plain loops each particle's pairs can take (b2fPairLoops), set by the search
 	b2fPairState* pairState;
 	b2Vec2* shearNow;	 // sand's: its move in the last substep up to the stress pass, then its stress in this one, damper included, in the units of the pairs' moves
 	int pairRoom;

@@ -1080,8 +1080,10 @@ static void PlanPairChunks( b2fFluid* f )
 	{
 		int room = n + n / 4;
 		b2Free( f->pairCounts, (size_t)f->pairRoom * sizeof( int ) );
+		b2Free( f->pairLoops, (size_t)f->pairRoom );
 		b2Free( f->pairState, (size_t)f->pairRoom * sizeof( b2fPairState ) );
 		f->pairCounts = b2Alloc( (size_t)room * sizeof( int ) );
+		f->pairLoops = b2Alloc( (size_t)room );
 		f->pairState = b2Alloc( (size_t)room * sizeof( b2fPairState ) );
 		if ( f->shearNow != NULL )
 		{
@@ -1184,6 +1186,7 @@ void b2fFreePairs( b2fFluid* f )
 		b2Free( f->shearNow, (size_t)f->pairRoom * sizeof( b2Vec2 ) );
 	}
 	b2Free( f->pairCounts, (size_t)f->pairRoom * sizeof( int ) );
+	b2Free( f->pairLoops, (size_t)f->pairRoom );
 	b2Free( f->pairState, (size_t)f->pairRoom * sizeof( b2fPairState ) );
 	b2fDestroyViscosity( f );
 }
