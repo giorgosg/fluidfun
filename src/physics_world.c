@@ -7,6 +7,7 @@
 
 #include "physics_world.h"
 
+#include "soft_body.h"
 #include "fluid.h"
 #include "box2d/fluidfun.h"
 
@@ -364,6 +365,7 @@ void b2DestroyWorld( b2WorldId worldId )
 		b2FreeFluid( world->fluid );
 		world->fluid = NULL;
 	}
+	b2FreeSoftBodies( world );
 
 	if ( world->scheduler != NULL )
 	{
@@ -1085,6 +1087,8 @@ static void b2EndStep( b2World* world )
 
 	b2WorldId worldId = { (uint16_t)( world->worldId + 1 ), world->generation };
 
+	b2FinishSoftBodies( world, context->dt );
+
 	// fluidfun: with a fluid, the step's state hash waits for the end of the fluid's step, which changes particle sizes
 	// and wakes the bodies the liquid reached, so the hash covers all of the step
 	if ( world->recording != NULL && world->fluid == NULL )
@@ -1272,6 +1276,8 @@ static b2TaskBatch b2StartStep( b2World* world, b2WorldId worldId, float timeSte
 	b2Array_Clear( world->jointEvents );
 
 	world->profile = (b2Profile){ 0 };
+
+	b2PrepareSoftBodies( world, timeStep );
 
 	// The fluid takes its push on the bodies and its changes to sleep while the world is unlocked. Spawns waiting for
 	// their sizes settle in the step's first phase, and the rest of the prepare follows them (b2AdvanceStep).
@@ -3654,6 +3660,12 @@ static bool ExplosionCallback( int proxyId, uint64_t userData, void* context )
 	b2Body* body = b2Array_Get( world->bodies, shape->bodyId );
 	B2_ASSERT( body->type == b2_dynamicBody );
 
+	// fluidfun: a soft body is thrown as one, by its outline
+	if ( ( body->flags & b2_isSoftBody ) != 0 )
+	{
+		return true;
+	}
+
 	b2WorldTransform xf = b2GetBodyTransformQuick( world, body );
 
 	// Re-center the explosion into the shape local frame so distance and direction stay precise
@@ -3754,6 +3766,8 @@ void b2World_Explode( b2WorldId worldId, const b2Explosion* explosionDef )
 
 	b2DynamicTree_OverlapAABB( world->broadPhase.trees + b2_dynamicBody, aabb, maskBits, ExplosionCallback,
 							   &explosionContext );
+
+	b2ExplodeSoftBodies( world, explosionDef );
 
 	// The liquid is thrown too
 	if ( world->fluid != NULL )

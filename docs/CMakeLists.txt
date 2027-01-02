@@ -63,6 +63,7 @@ doxygen_add_docs(doc
                 "fluidfun.md"
                 "liquids.md"
                 "liquids_tuning.md"
+                "soft_bodies.md"
                 "performance.md"
                 "overview.md"
                 "hello.md"

@@ -3,6 +3,8 @@
 
 #include "body.h"
 
+#include "soft_body.h"
+
 #include "aabb.h"
 #include "contact.h"
 #include "core.h"
@@ -349,6 +351,11 @@ void b2DestroyBody( b2BodyId bodyId )
 	B2_REC( world, DestroyBody, bodyId );
 
 	b2Body* body = b2GetBodyFullId( world, bodyId );
+
+	if ( ( body->flags & b2_isSoftBody ) != 0 )
+	{
+		b2RemoveSoftBody( world, body->id );
+	}
 
 	// Destroy the attached joints
 	int edgeKey = body->headJointKey;
@@ -743,6 +750,11 @@ void b2Body_SetTransform( b2BodyId bodyId, b2WorldTransform transform )
 
 	bodySim->rotation0 = bodySim->transform.q;
 	bodySim->center0 = bodySim->center;
+
+	if ( ( body->flags & b2_isSoftBody ) != 0 )
+	{
+		b2MoveSoftBody( world, body->id );
+	}
 
 	b2BroadPhase* broadPhase = &world->broadPhase;
 
@@ -1170,8 +1182,15 @@ b2BodyType b2Body_GetType( b2BodyId bodyId )
 void b2Body_SetType( b2BodyId bodyId, b2BodyType type )
 {
 	b2World* world = b2GetWorld( bodyId.world0 );
-	B2_REC( world, BodySetType, bodyId, (int32_t)type );
 	b2Body* body = b2GetBodyFullId( world, bodyId );
+
+	// fluidfun: a soft body's body is always dynamic
+	if ( ( body->flags & b2_isSoftBody ) != 0 )
+	{
+		B2_ASSERT( type == b2_dynamicBody );
+		return;
+	}
+	B2_REC( world, BodySetType, bodyId, (int32_t)type );
 
 	b2BodyType originalType = body->type;
 	if ( originalType == type )

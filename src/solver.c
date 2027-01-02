@@ -6,6 +6,7 @@
 #include "aabb.h"
 #include "arena_allocator.h"
 #include "bitset.h"
+#include "soft_body.h"
 #include "body.h"
 #include "contact.h"
 #include "contact_solver.h"
@@ -156,7 +157,7 @@ static bool b2ContinuousQueryCallback( int proxyId, uint64_t userData, void* con
 
 	// Skip filtered bodies
 	b2Body* fastBody = b2Array_Get( world->bodies, fastBodySim->bodyId );
-	canCollide = b2ShouldBodiesCollide( world, fastBody, body );
+	canCollide = ( ( fastBody->flags | body->flags ) & b2_isSoftBody ) == 0 && b2ShouldBodiesCollide( world, fastBody, body );
 	if ( canCollide == false )
 	{
 		return true;
@@ -1333,6 +1334,12 @@ static void b2SolverTask( void* taskContext )
 			}
 
 			profile->relaxImpulses += b2GetMillisecondsAndReset( &ticks );
+
+			if ( subStepWorld->softBodies != NULL )
+			{
+				b2SoftBodySubStep( &subStepContext, subStepWorld, subStepIndex, subStepCount, context->h );
+				(void)b2GetMillisecondsAndReset( &ticks );
+			}
 
 			if ( subStepWorld->fluid != NULL )
 			{

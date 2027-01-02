@@ -83,6 +83,10 @@ set(BOX2D_SOURCE_FILES
 
 # fluidfun: particle liquids, built into the same library. The solver runs the fluid at the end of every sub-step.
 set(FLUIDFUN_SOURCE_FILES
+	soft_body.h
+	soft_body.c
+	soft_body_mesh.h
+	soft_body_mesh.c
 	fluid.h
 	fluid_internal.h
 	fluid.c
@@ -122,6 +126,7 @@ set(BOX2D_API_FILES
 )
 
 set(FLUIDFUN_API_FILES
+	../include/box2d/soft_body.h
 	../include/box2d/fluidfun.h
 )
 

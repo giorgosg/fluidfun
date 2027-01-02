@@ -8,6 +8,7 @@
 #include "contact.h"
 #include "physics_world.h"
 #include "shape.h"
+#include "soft_body.h"
 #include "solver_set.h"
 
 // The fluid's body for a body of the world, by its index in the world, added when the first of its shapes is gathered
@@ -33,6 +34,14 @@ static int FindBody( b2fFluid* f, int bodyId )
 		.fixed = body->type != b2_dynamicBody,
 		.isStatic = body->type == b2_staticBody,
 	};
+	if ( ( body->flags & b2_isSoftBody ) != 0 )
+	{
+		b2fBody* soft = f->bodies.data + added;
+		soft->outlineStart = f->outlines.count;
+		soft->outlineCount = b2GetSoftBodyOutline( f->world, bodyId, NULL );
+		b2Array_Resize( f->outlines, soft->outlineStart + soft->outlineCount );
+		b2GetSoftBodyOutline( f->world, bodyId, f->outlines.data + soft->outlineStart );
+	}
 	f->bodyOfIndex.data[bodyId] = added;
 	return added;
 }
@@ -71,6 +80,40 @@ bool b2fShapeOutline( const b2Shape* source, b2fShape* shape )
 		default:
 			return false;
 	}
+}
+
+// A soft body's shapes are triangles side by side. Pushed out of the one it is in, a particle would mostly land in the next,
+// and stay in the body for good. So it is moved by the nearest point of the body's outline: how far outside that it is, less
+// than zero inside, and the way out. The outline may cross itself where a soft body is folded up.
+static bool OutlineDistance( const b2fFluid* f, const b2fBody* body, b2Vec2 p, float* distance, b2Vec2* normal )
+{
+	const b2Vec2* points = f->outlines.data + body->outlineStart;
+	float closest = FLT_MAX;
+	int winding = 0;
+	b2Vec2 a = b2Sub( points[body->outlineCount - 1], p );
+	for ( int i = 0; i < body->outlineCount; ++i )
+	{
+		b2Vec2 b = b2Sub( points[i], p ), edge = b2Sub( b, a );
+		if ( ( a.y <= 0.0f ) != ( b.y <= 0.0f ) && ( b2Cross( a, edge ) > 0.0f ) == ( b.y > 0.0f ) )
+		{
+			winding += b.y > 0.0f ? 1 : -1;
+		}
+		float length2 = b2Dot( edge, edge );
+		float t = length2 > 0.0f ? b2ClampFloat( -b2Dot( a, edge ) / length2, 0.0f, 1.0f ) : 0.0f;
+		b2Vec2 nearest = b2MulAdd( a, t, edge );
+		float d = b2LengthSquared( nearest );
+		if ( d < closest )
+		{
+			closest = d;
+			// On the line itself, out of the body
+			*normal = d > 1e-14f ? nearest : b2RightPerp( edge );
+		}
+		a = b;
+	}
+	bool inside = winding > 0;
+	*distance = inside ? -sqrtf( closest ) : sqrtf( closest );
+	*normal = b2Normalize( inside || closest <= 1e-14f ? *normal : b2Neg( *normal ) );
+	return inside;
 }
 
 static bool OverlapShape( int proxyId, uint64_t userData, void* context )
@@ -981,6 +1024,7 @@ void b2fGatherShapes( b2fFluid* f )
 {
 	b2Array_Clear( f->shapes );
 	b2Array_Clear( f->bodies );
+	b2Array_Clear( f->outlines );
 	f->shapesFiltered = false;
 	f->shapesDropped = false;
 	for ( int i = 0; i < f->sensors.count; ++i )
@@ -1242,6 +1286,8 @@ static void ContactTask( int start, int end, int worker, void* context )
 			float distance;
 			b2Vec2 normal;
 			b2Pos point;
+			// The way out of a whole soft body, which the particle is in
+			bool whole;
 		} found[2 * B2F_CONTACTS_PER_PARTICLE];
 		int foundCount = 0;
 		// Near an awake body, a particle may not sleep (MarkHeld). Asleep ones near one woke before the substep
@@ -1273,9 +1319,36 @@ static void ContactTask( int start, int end, int worker, void* context )
 			{
 				continue;
 			}
+			bool whole = false;
+			if ( body->outlineCount > 0 )
+			{
+				// In one of its triangles, and so in the soft body, the particle has one contact with all of it
+				for ( int e = 0; e < foundCount && whole == false; ++e )
+				{
+					whole = found[e].whole && found[e].shape->bodyIndex == s->bodyIndex;
+				}
+				if ( whole )
+				{
+					continue;
+				}
+				whole = distance <= 0.0f && OutlineDistance( f, body, local, &distance, &normal );
+				if ( whole )
+				{
+					int others = 0;
+					for ( int e = 0; e < foundCount; ++e )
+					{
+						if ( found[e].shape->bodyIndex != s->bodyIndex )
+						{
+							found[others++] = found[e];
+						}
+					}
+					foundCount = others;
+				}
+			}
 
 			b2Vec2 n = b2RotateVector( body->motion.rotation, normal );
 			found[foundCount].shape = s;
+			found[foundCount].whole = whole;
 			found[foundCount].distance = distance;
 			found[foundCount].normal = n;
 			found[foundCount].point = ( b2Pos ){ x - distance * n.x, y - distance * n.y };
@@ -1470,12 +1543,18 @@ static b2Vec2 SqueezeOut( const b2fFluid* f, const b2fShapeBins* bins, const b2f
 	const b2fBody* body = f->bodies.data + s->bodyIndex;
 	b2Vec2 local = b2InvRotateVector( body->motion.rotation, b2SubPos( point, body->origin ) );
 	b2Vec2 t = b2InvRotateVector( body->motion.rotation, tangent );
+	const b2Vec2 ends[2] = { s->p1, s->p2 };
+	const b2Vec2* points = s->type == b2_polygonShape ? s->polygon.vertices : ends;
 	int count = s->type == b2_polygonShape ? s->polygon.count : 2;
+	if ( body->outlineCount > 0 )
+	{
+		points = f->outlines.data + body->outlineStart;
+		count = body->outlineCount;
+	}
 	float ahead = -FLT_MAX, behind = -FLT_MAX;
 	for ( int j = 0; j < count; ++j )
 	{
-		b2Vec2 v = s->type == b2_polygonShape ? s->polygon.vertices[j] : ( j == 0 ? s->p1 : s->p2 );
-		float along = b2Dot( b2Sub( v, local ), t );
+		float along = b2Dot( b2Sub( points[j], local ), t );
 		ahead = ahead > along ? ahead : along;
 		behind = behind > -along ? behind : -along;
 	}
@@ -1602,6 +1681,8 @@ static inline void CollideChunks( b2fFluid* f, int start, int end, bool settling
 			int pinchRank = 0;
 			b2Vec2 pinchNormal = b2Vec2_zero, fixedNormal = b2Vec2_zero;
 			bool pinched = false;
+			// Whether a soft body moved it. Its way out can be long, and lead into a wall
+			bool sent = false;
 			// How far the particle was moved out of shapes it was already inside, which gives it no speed. Kept apart from
 			// its last position until the end, since that is where the paths below start.
 			b2Vec2 extracted = b2Vec2_zero;
@@ -1618,7 +1699,9 @@ static inline void CollideChunks( b2fFluid* f, int start, int end, bool settling
 				// A circle or a polygon pushes only within margin. A segment, a capsule or a thin polygon also turns
 				// back a path that crossed it this substep, which can end further behind it, so those keep the bounds
 				// of the farthest reach.
-				bool plain = s->type == b2_circleShape || ( s->type == b2_polygonShape && s->thin == false );
+				const b2fBody* body = f->bodies.data + s->bodyIndex;
+				bool thin = ( s->thin || sent ) && body->outlineCount == 0;
+				bool plain = s->type == b2_circleShape || ( s->type == b2_polygonShape && thin == false );
 				if ( OutsideBounds( s, x, y, plain ? inset : 0.0f ) )
 				{
 					continue;
@@ -1631,7 +1714,6 @@ static inline void CollideChunks( b2fFluid* f, int start, int end, bool settling
 					continue;
 				}
 
-				const b2fBody* body = f->bodies.data + s->bodyIndex;
 				b2Pos world = { x, y };
 				b2Vec2 local = b2InvRotateVector( body->motion.rotation, b2SubPos( world, body->origin ) );
 				float distance = 0.0f;
@@ -1671,8 +1753,9 @@ static inline void CollideChunks( b2fFluid* f, int start, int end, bool settling
 				// A polygon thinner than a particle spacing: a fast particle can land past its middle, where the
 				// nearest face is the far one, or pass it whole. If its path this substep entered through a face other
 				// than the one the distance finds, or the distance finds none, it goes back out of the face it came in
-				// by. The path is taken in the shape's frame as for a segment.
-				if ( s->type == b2_polygonShape && s->thin )
+				// by. The path is taken in the shape's frame as for a segment. So does one a soft body sent into any polygon:
+				// where a wall stands on a floor, each pushed such particles into the other for good.
+				if ( s->type == b2_polygonShape && thin )
 				{
 					b2Vec2 before = b2InvRotateVector( body->startRotation, b2SubPos( f->prev[i], body->startOrigin ) );
 					const b2Polygon* polygon = &s->polygon;
@@ -1712,6 +1795,15 @@ static inline void CollideChunks( b2fFluid* f, int start, int end, bool settling
 				if ( crossed == false && ( b2fShapeDistance( s, local, &distance, &normal ) == false || distance >= margin ) )
 				{
 					continue;
+				}
+				if ( body->outlineCount > 0 )
+				{
+					OutlineDistance( f, body, local, &distance, &normal );
+					if ( distance >= margin )
+					{
+						continue;
+					}
+					sent = true;
 				}
 
 				b2Vec2 n = b2RotateVector( body->motion.rotation, normal );
@@ -1807,7 +1899,9 @@ static inline void CollideChunks( b2fFluid* f, int start, int end, bool settling
 				b2Vec2 local = b2InvRotateVector( body->motion.rotation, b2SubPos( f->pos[i], body->origin ) );
 				float distance;
 				b2Vec2 normal;
-				if ( b2fShapeDistance( pinchShape, local, &distance, &normal ) && distance < 0.0f )
+				bool inside = body->outlineCount > 0 ? OutlineDistance( f, body, local, &distance, &normal )
+													 : b2fShapeDistance( pinchShape, local, &distance, &normal ) && distance < 0.0f;
+				if ( inside )
 				{
 					b2Vec2 move = SqueezeOut( f, bins, pinchShape, pinchRank, f->pos[i], b2RightPerp( fixedNormal ), margin, f->liquid[i] );
 					f->pos[i].x += move.x;

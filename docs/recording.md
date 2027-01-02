@@ -98,6 +98,9 @@ and 12 for each spring it makes.
 
 The replay viewer draws the liquid's particles, coloured by liquid.
 
+[Soft bodies](@ref soft_bodies) are recorded, hashed and kept in snapshots too, with or without a fluid: `b2CreateSoftBody` and
+`b2SoftBody_SetElasticity` are calls of their own, and the rest are their bodies'.
+
 ### Finding the liquids and emitters again {#recording-fluid-ids}
 
 A world that came from a snapshot or a replay has new ids, and a snapshot restored in place can bring

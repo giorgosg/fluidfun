@@ -49,6 +49,9 @@ enum b2BodyFlags
 
 	b2_bodyEnableContactRecycling = 0x00001000,
 
+	// fluidfun: a soft body's, which does its own collision (soft_body.c)
+	b2_isSoftBody = 0x01000000,
+
 	// These flags are transient per time step. These may be different across b2Body, b2BodySim, and b2BodyState.
 	b2_bodyTransientFlags = b2_isSpeedCapped | b2_hadTimeOfImpact,
 };

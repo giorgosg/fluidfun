@@ -11,6 +11,7 @@
 #include "container.h"
 #include "core.h"
 #include "dynamic_tree.h"
+#include "soft_body.h"
 #include "fluid.h"
 #include "id_pool.h"
 #include "island.h"
@@ -42,6 +43,8 @@
 // fluidfun: the image ends with the fluid's section (fluid_snapshot.c). A bit far from Box2D's own, which an image
 // without a fluid leaves clear, so such an image is Box2D's; Box2D's reader stops before the section.
 #define B2_SNAP_FLAG_FLUIDFUN 0x10000u
+// fluidfun: after that, or without it, the world's soft bodies (soft_body.c), if it has any
+#define B2_SNAP_FLAG_SOFT_BODIES 0x20000u
 
 // Layout hash seeds from all structs we memcpy, plus key constants.
 // Changing any struct or constant updates the hash. Re-purposing or swapping
@@ -111,7 +114,8 @@ typedef struct b2SnapReader
 	int cursor;
 	int size;
 	bool ok;
-	bool hasFluid; // fluidfun: the image ends with a fluid section
+	bool hasFluid; // fluidfun: the image has a fluid section
+	bool hasSoftBodies; // fluidfun: the image ends with a soft body section
 } b2SnapReader;
 
 static void b2SnapRCheck( b2SnapReader* r, int need )
@@ -521,6 +525,10 @@ static void b2SerializeWorldImage( b2World* world, b2RecBuffer* buf, bool always
 	{
 		hdr.flags |= B2_SNAP_FLAG_FLUIDFUN;
 	}
+	if ( b2HasSoftBodies( world ) )
+	{
+		hdr.flags |= B2_SNAP_FLAG_SOFT_BODIES;
+	}
 	b2SnapW_Bytes( buf, &hdr, (int)sizeof( hdr ) );
 
 	// World config
@@ -615,6 +623,10 @@ static void b2SerializeWorldImage( b2World* world, b2RecBuffer* buf, bool always
 	if ( fluid )
 	{
 		b2fSerializeFluid( world, buf );
+	}
+	if ( b2HasSoftBodies( world ) )
+	{
+		b2SerializeSoftBodies( world, buf );
 	}
 }
 
@@ -886,6 +898,14 @@ static bool b2DeserializeIntoShell( b2SnapReader* r, b2World* world )
 	{
 		b2fClearFluidState( world );
 	}
+	if ( r->ok && r->hasSoftBodies )
+	{
+		r->ok = b2DeserializeSoftBodies( world, r->data, r->size, &r->cursor );
+	}
+	else
+	{
+		b2FreeSoftBodies( world );
+	}
 
 	return r->ok;
 }
@@ -940,6 +960,7 @@ static bool b2OpenSnapshotImage( const uint8_t* image, int size, b2SnapReader* r
 	r->size = size;
 	r->ok = true;
 	r->hasFluid = ( hdr.flags & B2_SNAP_FLAG_FLUIDFUN ) != 0;
+	r->hasSoftBodies = ( hdr.flags & B2_SNAP_FLAG_SOFT_BODIES ) != 0;
 	return true;
 }
 
@@ -1251,6 +1272,10 @@ uint64_t b2HashWorldStateDeep( b2World* world )
 	if ( world->fluid != NULL )
 	{
 		hash = b2fHashFluid( world, hash, true );
+	}
+	if ( world->softBodies != NULL )
+	{
+		hash = b2HashSoftBodies( world, hash );
 	}
 
 	return hash;

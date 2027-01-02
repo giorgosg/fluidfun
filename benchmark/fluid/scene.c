@@ -83,7 +83,7 @@ static b2BodyId AddWheel( LabScene* scene, b2WorldId worldId, b2BodyId anchorBod
 
 LabDef LabDefaultDef( void )
 {
-	return ( LabDef ){ b2DefaultFluidDef(), b2DefaultLiquidDef() };
+	return ( LabDef ){ b2DefaultFluidDef(), b2DefaultLiquidDef(), b2DefaultSoftBodyDef() };
 }
 
 // The world's fluid, with the scene's first liquid in it
@@ -320,6 +320,12 @@ LabScene LabDefaultScene( LabSceneType type )
 			s.color[0] = 90.0f;
 			s.color[1] = 200.0f;
 			s.color[2] = 70.0f;
+			break;
+
+		case lab_softBodies:
+			s.name = "Soft Bodies";
+			s.viewCenter = (b2Vec2){ 0.0f, 3.0f };
+			s.viewHalfWidth = 4.0f;
 			break;
 
 		case lab_jelly:
@@ -1186,6 +1192,67 @@ static b2FluidId CreateJelly( b2WorldId worldId, LabScene* scene, const LabDef* 
 	return fluid;
 }
 
+// A star, a plus, a disc, a square and a C, the corners of each round its centre. Returns how many.
+static int SoftBodyOutline( int kind, b2Vec2 center, float radius, float angle, b2Pos points[24] )
+{
+	int count = kind == 0 ? 10 : ( kind == 1 ? 12 : ( kind == 3 ? 4 : 24 ) );
+	for ( int i = 0; i < count; ++i )
+	{
+		float turn = angle + 2.0f * B2_PI * (float)i / (float)count, r = radius;
+		if ( kind == 0 )
+		{
+			r *= i % 2 == 0 ? 1.0f : 0.5f;
+		}
+		else if ( kind == 4 )
+		{
+			// Three quarters of a ring, round its outside and back along its inside
+			turn = angle + 0.25f * B2_PI + 1.5f * B2_PI * (float)( i < 12 ? i : 23 - i ) / 11.0f;
+			r *= i < 12 ? 1.0f : 0.45f;
+		}
+		b2CosSin d = b2ComputeCosSin( b2UnwindAngle( turn ) );
+		b2Vec2 p = { r * d.cosine, r * d.sine };
+		if ( kind == 1 )
+		{
+			// Each arm's two corners at its end, and the corner between it and the next
+			static const b2Vec2 arm[3] = { { 1.0f, -0.33f }, { 1.0f, 0.33f }, { 0.33f, 0.33f } };
+			b2Rot quarter = b2MakeRot( b2UnwindAngle( angle + 0.5f * B2_PI * (float)( i / 3 ) ) );
+			p = b2RotateVector( quarter, b2MulSV( radius, arm[i % 3] ) );
+		}
+		points[i] = b2ToPos( b2Add( center, p ) );
+	}
+	return count;
+}
+
+// Soft bodies: a star, a plus, a disc, a square and a C dropped in water on the left, and the same on a dry floor on the
+// right, with a crate after them. The wall between is low enough to drag them over.
+static b2FluidId CreateSoftBodies( b2WorldId worldId, LabScene* scene, const LabDef* def )
+{
+	b2BodyId ground = AddBody( scene, worldId, b2_staticBody, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, -0.25f, 5.5f, 0.25f, 0.0f, 0.0f );
+	AddBox( ground, -5.25f, 4.0f, 0.25f, 4.0f, 0.0f, 0.0f );
+	AddBox( ground, 0.0f, 1.75f, 0.25f, 1.75f, 0.0f, 0.0f );
+	AddBox( ground, 5.25f, 4.0f, 0.25f, 4.0f, 0.0f, 0.0f );
+	AddCrate( scene, worldId, 2.625f, 8.5f, 0.5f, 2.0f );
+
+	float margin = 0.5f * def->fluid.particleSpacing;
+	b2FluidId fluid =
+		AddLiquid( worldId, scene, def, (b2Vec2){ -5.0f + margin, margin }, (b2Vec2){ -0.25f - margin, 1.8f } );
+
+	for ( int i = 0; i < LAB_SOFT_BODY_COUNT; ++i )
+	{
+		// The C comes last and high, over the middle of the bin, mouth down, so that it can land on the crate
+		int kind = i % 5;
+		float x = ( i < 5 ? -2.625f : 2.625f ) + ( kind == 4 ? 0.0f : ( kind % 2 == 0 ? -1.1f : 1.1f ) );
+		float y = kind < 2 ? 3.2f : ( kind < 4 ? 5.4f : 10.5f ), angle = kind < 4 ? 0.4f * (float)kind : -0.5f * B2_PI;
+		b2Pos points[24];
+		b2SoftBodyDef soft = def->soft;
+		soft.count = SoftBodyOutline( kind, (b2Vec2){ x, y }, 0.8f, angle, points );
+		soft.points = points;
+		scene->softBodies[i] = b2CreateSoftBody( worldId, &soft );
+	}
+	return fluid;
+}
+
 // A tank of thick honey with a hole in its floor, kept full by a tap. The honey hangs together from the tank down to the
 // plate, however slowly it runs, and folds where it lands. A thread straight from a tap as thin as this one does not: up
 // to 3 m/s its rows fall out of each other's reach.
@@ -1679,6 +1746,9 @@ b2FluidId LabCreateScene( b2WorldId worldId, LabScene* scene, const LabDef* def 
 			break;
 		case lab_jelly:
 			fluid = CreateJelly( worldId, scene, def );
+			break;
+		case lab_softBodies:
+			fluid = CreateSoftBodies( worldId, scene, def );
 			break;
 		case lab_basin:
 			fluid = CreateBasin( worldId, scene, def );

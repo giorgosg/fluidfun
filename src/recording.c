@@ -7,6 +7,7 @@
 
 #include "recording.h"
 
+#include "soft_body.h"
 #include "body.h"
 #include "fluid.h"
 #include "physics_world.h"
@@ -881,6 +882,7 @@ void b2RecEndRecord( b2Recording* rec )
 		b2UnlockMutex( rec->lock );                                                                                              \
 	}
 #define B2_REC_FLUID_RETWRITE_RET_NONE( op, Name )
+#define B2_REC_FLUID_RETWRITE_RET_BODYID( op, Name ) B2_REC_FLUID_RETWRITE( op, Name, b2BodyId, b2RecW_BODYID )
 #define B2_REC_FLUID_RETWRITE_RET_FLUIDID( op, Name ) B2_REC_FLUID_RETWRITE( op, Name, b2FluidId, b2RecW_FLUIDID )
 #define B2_REC_FLUID_RETWRITE_RET_LIQUIDID( op, Name ) B2_REC_FLUID_RETWRITE( op, Name, b2LiquidId, b2RecW_LIQUIDID )
 #define B2_REC_FLUID_RETWRITE_RET_EMITTERID( op, Name ) B2_REC_FLUID_RETWRITE( op, Name, b2EmitterId, b2RecW_EMITTERID )
@@ -890,6 +892,7 @@ void b2RecEndRecord( b2Recording* rec )
 #include "recording_fluid_ops.inl"
 #undef B2_REC_FLUID_OP
 #undef B2_REC_FLUID_RETWRITE_RET_NONE
+#undef B2_REC_FLUID_RETWRITE_RET_BODYID
 #undef B2_REC_FLUID_RETWRITE_RET_FLUIDID
 #undef B2_REC_FLUID_RETWRITE_RET_LIQUIDID
 #undef B2_REC_FLUID_RETWRITE_RET_EMITTERID
@@ -1126,6 +1129,10 @@ uint64_t b2HashWorldState( b2World* world )
 	if ( world->fluid != NULL )
 	{
 		hash = b2fHashFluid( world, hash, false );
+	}
+	if ( world->softBodies != NULL )
+	{
+		hash = b2HashSoftBodies( world, hash );
 	}
 
 	return hash;

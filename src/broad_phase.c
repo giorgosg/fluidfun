@@ -219,7 +219,8 @@ static void b2FlushCandidatePairs( b2PairContext* context )
 		// Does a joint override collision?
 		b2Body* bodyA = b2Array_Get( world->bodies, bodyIdA );
 		b2Body* bodyB = b2Array_Get( world->bodies, bodyIdB );
-		if ( b2ShouldBodiesCollide( world, bodyA, bodyB ) == false )
+		// fluidfun: soft bodies find their own contacts
+		if ( ( ( bodyA->flags | bodyB->flags ) & b2_isSoftBody ) != 0 || b2ShouldBodiesCollide( world, bodyA, bodyB ) == false )
 		{
 			continue;
 		}

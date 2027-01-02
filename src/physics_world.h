@@ -170,6 +170,8 @@ typedef struct b2World
 
 	// The world's fluid, if it has one, and how many it has had, which a fluid id carries
 	struct b2fFluid* fluid;
+	// The world's soft bodies, once it has had one
+	struct b2SoftBodyWorld* softBodies;
 	int fluidSerial;
 	// Goes up whenever its particles may have changed (b2Fluid_GetChangeCount). Not in snapshots: restoring one is a change.
 	uint64_t fluidChanges;

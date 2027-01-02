@@ -6,6 +6,7 @@
 #include "physics_world.h"
 #include "snapshot.h"
 
+#include "box2d/soft_body.h"
 #include "box2d/box2d.h"
 #include "box2d/fluidfun.h"
 
@@ -4615,6 +4616,245 @@ static int FluidMixedSizes( void )
 	return 0;
 }
 
+// How far a soft body's corners are from where its body carries them, at most, and how many of its triangles are inside out
+static float MeasureSoftBodyShape( b2BodyId soft, const b2Vec2* rest, int* turned )
+{
+	b2Pos points[200];
+	int corners[1000];
+	int count = b2SoftBody_GetPoints( soft, points, 200 ), cornerCount = b2SoftBody_GetTriangles( soft, corners, 1000 );
+	b2WorldTransform transform = b2Body_GetTransform( soft );
+	float off = 0.0f;
+	for ( int i = 0; i < count; ++i )
+	{
+		off = b2MaxFloat( off, b2Distance( b2InvRotateVector( transform.q, b2SubPos( points[i], transform.p ) ), rest[i] ) );
+	}
+	*turned = 0;
+	for ( int i = 0; i < cornerCount; i += 3 )
+	{
+		b2Pos a = points[corners[i]];
+		*turned += b2Cross( b2SubPos( points[corners[i + 1]], a ), b2SubPos( points[corners[i + 2]], a ) ) <= 0.0f ? 1 : 0;
+	}
+	return off;
+}
+
+// A weight swung round a hook on a firm soft strip, between two hinges. Nothing drives it, so it may only slow down.
+static int FluidSoftBodySwing( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	worldDef.gravity = b2Vec2_zero;
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	b2BodyId hook = b2CreateBody( worldId, &bodyDef );
+
+	b2Pos corners[] = { { -0.1f, -0.1f }, { 3.4f, -0.1f }, { 3.4f, 0.1f }, { -0.1f, 0.1f } };
+	b2SoftBodyDef def = b2DefaultSoftBodyDef();
+	def.points = corners;
+	def.count = 4;
+	def.stiffness = 0.0f;
+	def.firmness = 400000.0f;
+	def.density = 4.0f;
+	b2BodyId strip = b2CreateSoftBody( worldId, &def );
+
+	bodyDef.type = b2_dynamicBody;
+	bodyDef.position = (b2Pos){ 3.3f, 0.0f };
+	b2BodyId weight = b2CreateBody( worldId, &bodyDef );
+	b2ShapeDef shapeDef = b2DefaultShapeDef();
+	shapeDef.density = 6.0f;
+	shapeDef.filter.maskBits = 0;
+	b2Circle circle = { b2Vec2_zero, 0.4f };
+	b2CreateCircleShape( weight, &shapeDef, &circle );
+
+	b2BodyId bodies[] = { hook, strip, weight };
+	for ( int i = 0; i < 2; ++i )
+	{
+		b2Pos pivot = { i == 0 ? 0.0f : 3.3f, 0.0f };
+		b2RevoluteJointDef jointDef = b2DefaultRevoluteJointDef();
+		jointDef.base.bodyIdA = bodies[i];
+		jointDef.base.bodyIdB = bodies[i + 1];
+		jointDef.base.localFrameA.p = b2Body_GetLocalPoint( bodies[i], pivot );
+		jointDef.base.localFrameB.p = b2Body_GetLocalPoint( bodies[i + 1], pivot );
+		b2CreateRevoluteJoint( worldId, &jointDef );
+		b2Vec2 arm = b2SubPos( b2Body_GetPosition( bodies[i + 1] ), b2Pos_zero );
+		b2Body_SetLinearVelocity( bodies[i + 1], b2CrossSV( 12.0f, arm ) );
+		b2Body_SetAngularVelocity( bodies[i + 1], 12.0f );
+	}
+
+	float start = b2Length( b2Body_GetLinearVelocity( weight ) );
+	for ( int i = 0; i < 600; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	float end = b2Length( b2Body_GetLinearVelocity( weight ) );
+	ENSURE( 1.0f < end && end < start );
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
+// A soft body on another, both on a platform, come to rest in their shape and sleep. Each is a body to push, and what touches
+// one that sleeps or is taken from under it wakes it.
+static int FluidSoftBodies( void )
+{
+	b2WorldDef worldDef = b2DefaultWorldDef();
+	b2WorldId worldId = b2CreateWorld( &worldDef );
+	b2BodyDef bodyDef = b2DefaultBodyDef();
+	b2ShapeDef shapeDef = b2DefaultShapeDef();
+	b2Polygon box = b2MakeOffsetBox( 10.0f, 0.5f, (b2Vec2){ 0.0f, -0.5f }, b2Rot_identity );
+	bodyDef.type = b2_kinematicBody;
+	b2BodyId platform = b2CreateBody( worldId, &bodyDef );
+	b2CreatePolygonShape( platform, &shapeDef, &box );
+
+	b2BodyId softBodies[2];
+	b2Vec2 rest[2][200];
+	for ( int i = 0; i < 2; ++i )
+	{
+		float y = 0.1f + 0.8f * (float)i;
+		b2Pos corners[] = { { -0.4f, y }, { 0.4f, y }, { 0.4f, y + 0.6f }, { -0.4f, y + 0.6f } };
+		b2SoftBodyDef def = b2DefaultSoftBodyDef();
+		def.points = corners;
+		def.count = 4;
+		softBodies[i] = b2CreateSoftBody( worldId, &def );
+		ENSURE( b2Body_IsSoft( softBodies[i] ) && b2Body_IsSoft( platform ) == false );
+		ENSURE( fabsf( b2Body_GetMass( softBodies[i] ) - 0.48f * def.density ) < 1e-3f * def.density );
+		b2Pos points[200];
+		int count = b2SoftBody_GetPoints( softBodies[i], points, 200 );
+		ENSURE( 8 < count && count <= 200 );
+		for ( int k = 0; k < count; ++k )
+		{
+			rest[i][k] = b2SubPos( points[k], b2Body_GetPosition( softBodies[i] ) );
+		}
+	}
+	for ( int i = 0; i < 900 && b2Body_IsAwake( softBodies[0] ); ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	ENSURE( b2Body_IsAwake( softBodies[0] ) == false && b2Body_IsAwake( softBodies[1] ) == false );
+	float apart = b2SubPos( b2Body_GetPosition( softBodies[1] ), b2Body_GetPosition( softBodies[0] ) ).y;
+	ENSURE( 0.55f < apart && apart < 0.61f );
+	int turned;
+	ENSURE( MeasureSoftBodyShape( softBodies[0], rest[0], &turned ) < 0.03f && turned == 0 );
+	ENSURE( MeasureSoftBodyShape( softBodies[1], rest[1], &turned ) < 0.03f && turned == 0 );
+
+	// A push moves it as it would a rigid body, and wakes the one it rests on
+	float mass = b2Body_GetMass( softBodies[1] );
+	b2Body_ApplyLinearImpulseToCenter( softBodies[1], (b2Vec2){ 0.0f, 3.0f * mass }, true );
+	b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	ENSURE( b2Body_IsAwake( softBodies[0] ) && fabsf( b2Body_GetLinearVelocity( softBodies[1] ).y - 3.0f + 10.0f / 60.0f ) < 0.05f );
+	for ( int i = 0; i < 1200 && b2Body_IsAwake( softBodies[0] ); ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	ENSURE( b2Body_IsAwake( softBodies[0] ) == false );
+
+	// What falls on a pile that sleeps wakes it, and so does losing what it stands on
+	bodyDef.type = b2_dynamicBody;
+	bodyDef.position = b2OffsetPos( b2Body_GetPosition( softBodies[1] ), (b2Vec2){ 0.0f, 0.8f } );
+	b2BodyId crate = b2CreateBody( worldId, &bodyDef );
+	box = b2MakeBox( 0.2f, 0.2f );
+	b2CreatePolygonShape( crate, &shapeDef, &box );
+	for ( int i = 0; i < 40; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	ENSURE( b2Body_IsAwake( softBodies[1] ) );
+	ENSURE( b2SubPos( b2Body_GetPosition( crate ), b2Body_GetPosition( softBodies[1] ) ).y > 0.4f );
+	b2DestroyBody( crate );
+	for ( int i = 0; i < 1200 && b2Body_IsAwake( softBodies[0] ); ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	ENSURE( b2Body_IsAwake( softBodies[0] ) == false );
+	b2DestroyBody( softBodies[0] );
+	b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	ENSURE( b2Body_IsAwake( softBodies[1] ) );
+
+	// A joint pulls it to where it holds a rigid body
+	b2DistanceJointDef jointDef = b2DefaultDistanceJointDef();
+	jointDef.base.bodyIdA = platform;
+	jointDef.base.bodyIdB = softBodies[1];
+	jointDef.base.localFrameA.p = (b2Vec2){ 0.0f, 3.0f };
+	jointDef.restLength = 1.0f;
+	b2JointId joint = b2CreateDistanceJoint( worldId, &jointDef );
+	for ( int i = 0; i < 60; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	float length = b2Length( b2SubPos( b2Body_GetPosition( softBodies[1] ), (b2Pos){ 0.0f, 3.0f } ) );
+	ENSURE( fabsf( length - 1.0f ) < 0.02f );
+	b2DestroyJoint( joint );
+
+	// A hinge holds the spot it is anchored at, so a strip between two of them stretches under a weight, and lets go of nothing
+	b2Pos strip[] = { { 5.9f, 4.0f }, { 6.1f, 4.0f }, { 6.1f, 6.0f }, { 5.9f, 6.0f } };
+	b2SoftBodyDef stripDef = b2DefaultSoftBodyDef();
+	stripDef.points = strip;
+	stripDef.count = 4;
+	stripDef.stiffness = 0.0f;
+	b2BodyId band = b2CreateSoftBody( worldId, &stripDef );
+	bodyDef = b2DefaultBodyDef();
+	bodyDef.type = b2_dynamicBody;
+	bodyDef.position = (b2Pos){ 6.0f, 4.1f };
+	b2BodyId weight = b2CreateBody( worldId, &bodyDef );
+	b2Circle circle = { b2Vec2_zero, 0.2f };
+	b2CreateCircleShape( weight, &shapeDef, &circle );
+	b2JointId hinges[2];
+	for ( int i = 0; i < 2; ++i )
+	{
+		// The soft body as either body of the joint
+		b2Pos pivot = { 6.0f, i == 0 ? 5.9f : 4.1f };
+		b2RevoluteJointDef hingeDef = b2DefaultRevoluteJointDef();
+		hingeDef.base.bodyIdA = i == 0 ? platform : band;
+		hingeDef.base.bodyIdB = i == 0 ? band : weight;
+		hingeDef.base.localFrameA.p = b2Body_GetLocalPoint( hingeDef.base.bodyIdA, pivot );
+		hingeDef.base.localFrameB.p = b2Body_GetLocalPoint( hingeDef.base.bodyIdB, pivot );
+		hinges[i] = b2CreateRevoluteJoint( worldId, &hingeDef );
+	}
+	float lowest = 0.0f;
+	for ( int i = 0; i < 120; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+		lowest = b2MinFloat( lowest, (float)b2Body_GetPosition( weight ).y - 4.1f );
+		ENSURE( b2Joint_GetLinearSeparation( hinges[0] ) < 0.005f && b2Joint_GetLinearSeparation( hinges[1] ) < 0.005f );
+	}
+	ENSURE( -2.0f < lowest && lowest < -0.05f );
+	b2DestroyBody( weight );
+	b2DestroyBody( band );
+
+	// It can be put elsewhere as it is
+	b2Body_SetTransform( softBodies[1], (b2WorldTransform){ { 3.0f, 2.0f }, b2MakeRot( 1.0f ) } );
+	ENSURE( MeasureSoftBodyShape( softBodies[1], rest[1], &turned ) < 0.05f );
+	b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	ENSURE( MeasureSoftBodyShape( softBodies[1], rest[1], &turned ) < 0.05f && turned == 0 );
+	ENSURE( b2Length( b2SubPos( b2Body_GetPosition( softBodies[1] ), (b2Pos){ 3.0f, 2.0f } ) ) < 0.1f );
+
+	// One put in the middle of liquid is left by all of it, and not only by what its outermost triangles push out
+	b2FluidDef fluidDef = b2DefaultFluidDef();
+	b2FluidId fluidId = b2CreateFluid( worldId, &fluidDef );
+	b2LiquidDef liquidDef = b2DefaultLiquidDef();
+	b2LiquidId liquidId = b2CreateLiquid( fluidId, &liquidDef );
+	b2Liquid_SpawnBox( liquidId, (b2Pos){ -8.0f, 0.1f }, (b2Pos){ -5.0f, 1.5f }, b2Vec2_zero );
+	b2Pos wide[] = { { -0.7f, 3.0f }, { 0.7f, 3.0f }, { 0.7f, 4.0f }, { -0.7f, 4.0f } };
+	b2SoftBodyDef wideDef = b2DefaultSoftBodyDef();
+	wideDef.points = wide;
+	wideDef.count = 4;
+	b2BodyId wet = b2CreateSoftBody( worldId, &wideDef );
+	b2Body_SetTransform( wet, (b2WorldTransform){ { -6.5f, 0.8f }, b2Rot_identity } );
+	for ( int i = 0; i < 20; ++i )
+	{
+		b2World_Step( worldId, 1.0f / 60.0f, 4 );
+	}
+	b2FluidParticles particles = b2Fluid_GetParticles( fluidId );
+	b2WorldTransform place = b2Body_GetTransform( wet );
+	int near = 0;
+	for ( int i = 0; i < particles.count; ++i )
+	{
+		b2Vec2 p = b2InvRotateVector( place.q, b2SubPos( particles.positions[i], place.p ) );
+		ENSURE( fabsf( p.x ) > 0.65f || fabsf( p.y ) > 0.45f );
+		near += fabsf( p.x ) < 1.0f && fabsf( p.y ) < 0.8f ? 1 : 0;
+	}
+	ENSURE( near > 10 );
+	b2DestroyWorld( worldId );
+	return 0;
+}
+
 int FluidTest( void )
 {
 	RUN_SUBTEST( FluidLifetime );
@@ -4624,6 +4864,8 @@ int FluidTest( void )
 	RUN_SUBTEST( FluidSpawnPreview );
 	RUN_SUBTEST( FluidSleepInCorners );
 	RUN_SUBTEST( FluidSpawnOutline );
+	RUN_SUBTEST( FluidSoftBodies );
+	RUN_SUBTEST( FluidSoftBodySwing );
 	RUN_SUBTEST( FluidPush );
 	RUN_SUBTEST( FluidFilter );
 	RUN_SUBTEST( FluidFilterApart );

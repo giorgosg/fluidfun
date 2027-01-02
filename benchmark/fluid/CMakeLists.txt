@@ -37,10 +37,13 @@ foreach(index RANGE ${FLUID_LAST_SCENE})
 	set_tests_properties(fluid_${name} PROPERTIES ENVIRONMENT "LAB_SCENE=${index};LAB_CHECK=1")
 endforeach()
 
-# Far Tanks, every ready-made liquid in one fluid. It comes after Sand Mountain, so not from the list above.
+# Far Tanks, every ready-made liquid in one fluid, and Soft Bodies. They come after Sand Mountain, so not from the list above.
 math(EXPR FLUID_TANKS "${FLUID_SCENE_COUNT} + 1")
 add_test(NAME fluid_tanks COMMAND fluid_headless 300)
 set_tests_properties(fluid_tanks PROPERTIES ENVIRONMENT "LAB_SCENE=${FLUID_TANKS};LAB_CHECK=1")
+math(EXPR FLUID_SOFT_BODIES "${FLUID_SCENE_COUNT} + 2")
+add_test(NAME fluid_soft_bodies COMMAND fluid_headless 300)
+set_tests_properties(fluid_soft_bodies PROPERTIES ENVIRONMENT "LAB_SCENE=${FLUID_SOFT_BODIES};LAB_CHECK=1")
 
 # Hole And Slopes through the pull model (LAB_PULL) at 3 and 12 workers, against b2World_Step at 1 and 6. Its bodies
 # sleep for most of the run, so both of the solver's ways of running the fluid are covered.
