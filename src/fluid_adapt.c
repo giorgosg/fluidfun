@@ -354,10 +354,11 @@ static void BlendTask( int start, int end, int worker, void* context )
 // Boxes count the particles of the liquids in counted, a bit per liquid, and give depths to those in measured, of the
 // particles in part. Returns false, measuring nothing, when part has none of measured that the pass sizes: with liquids
 // that pass through each other, part may hold only liquid that is neither counted nor measured, and boxes over it would
-// have no cells. Only the particles the pass sizes (Evaluated) need depths: the boxes cover them and the reach of the
-// largest box round them, and the depth of a cell is worked out only where one of them reads it. While a spawn's sizes
-// settle, before it moves, its particles stand on the spawn lattice and count as liquid at rest, so it takes the sizes
-// it keeps once it has loosened or tightened to rest: counted by area, water would read over-full there and honey short.
+// have no cells. Only the particles of measured that the pass sizes (Evaluated) need depths: the boxes cover them and the
+// reach of the largest box round them, and the depth of a cell is worked out only where one of them reads it. While a
+// spawn's sizes settle, before it moves, its particles stand on the spawn lattice and count as liquid at rest, so it
+// takes the sizes it keeps once it has loosened or tightened to rest: counted by area, water would read over-full there
+// and honey short.
 static bool BoxMeasure( b2fFluid* f, b2SubStepContext* context, float* depth, float* flow, float reach, bool wantFlow,
 						b2fLiquidSet counted, b2fLiquidSet measured, int part, const b2fBox* near, const int* list,
 						int first, int last, bool settle )
@@ -384,13 +385,9 @@ static bool BoxMeasure( b2fFluid* f, b2SubStepContext* context, float* depth, fl
 		minY = minY < p.y ? minY : p.y;
 		maxY = maxY > p.y ? maxY : p.y;
 		largest = largest > f->size[i] ? largest : f->size[i];
-		if ( Evaluated( f, i, settle ) == false )
+		if ( ( measured >> f->liquid[i] & 1u ) == 0 || Evaluated( f, i, settle ) == false )
 		{
 			all = false;
-			continue;
-		}
-		if ( ( measured >> f->liquid[i] & 1u ) == 0 )
-		{
 			continue;
 		}
 		if ( anySized == false )
@@ -416,8 +413,8 @@ static bool BoxMeasure( b2fFluid* f, b2SubStepContext* context, float* depth, fl
 		cell *= 2.0f;
 	}
 
-	// With some particles not sized, the boxes cover those that are and all a box or the four cells they read can reach
-	// from them, within the bounds of all
+	// With some particles not measured, the boxes cover those that are and all a box or the four cells they read can
+	// reach from them, within the bounds of all
 	if ( all == false )
 	{
 		float grow = reach + B2F_FLOW_BOX * b2fLatticeSize( largest );
@@ -1058,10 +1055,6 @@ static void RememberTask( int start, int end, int worker, void* context )
 	for ( int i = start; i < end; ++i )
 	{
 		bool sized = pass->settle ? b2fWaitsForSize( f, i ) : Evaluated( f, i, false );
-		if ( f->adaptiveLiquids == false )
-		{
-			f->adaptDepth[i] = 0.0f;
-		}
 		if ( sized == false )
 		{
 			if ( pass->settle )
@@ -1069,6 +1062,11 @@ static void RememberTask( int start, int end, int worker, void* context )
 				continue;
 			}
 			f->adaptDepth[i] = -1.0f;
+		}
+		else if ( pass->sizes[f->liquid[i]].ratio <= 1.0f )
+		{
+			// Of one size, so not measured
+			f->adaptDepth[i] = 0.0f;
 		}
 		if ( pass->sizes[f->liquid[i]].fastSpeed > 0.0f )
 		{
@@ -1092,26 +1090,31 @@ static void MeasureSizes( b2fFluid* f, b2SubStepContext* context, float elapsed,
 
 	// Depth goes by the liquid a particle's liquid pushes on: liquid it passes through neither holds it up nor makes an
 	// interface with it, so with liquids that pass through each other the boxes are measured once for each set of
-	// liquids that push on the same liquids, counting those alone. With no liquid adaptive any more, only leftover
-	// sizes, every particle aims at the finest size whatever its depth, so none is measured.
-	uint64_t ticks = b2GetTicks();
-	if ( f->adaptiveLiquids && f->liquidsFiltered == false )
+	// liquids that push on the same liquids, counting those alone. A liquid of one size aims at the finest whatever its
+	// depth, also with larger sizes left from before, so it is counted but not measured.
+	b2fLiquidSet adaptive = 0;
+	for ( int l = 0; l < f->liquidCount; ++l )
 	{
-		MeasureDepth( f, context, deepest, wantFlow, B2F_ALL_LIQUIDS, B2F_ALL_LIQUIDS, settle );
+		adaptive |= f->liquids[l].alive && sizes[l].ratio > 1.0f ? b2fLiquidBit( l ) : 0u;
 	}
-	else if ( f->adaptiveLiquids )
+	uint64_t ticks = b2GetTicks();
+	if ( adaptive != 0 && f->liquidsFiltered == false )
+	{
+		MeasureDepth( f, context, deepest, wantFlow, B2F_ALL_LIQUIDS, adaptive, settle );
+	}
+	else if ( adaptive != 0 )
 	{
 		b2fLiquidSet done = 0;
 		for ( int l = 0; l < f->liquidCount; ++l )
 		{
-			if ( f->liquids[l].alive == false || ( done >> l & 1u ) != 0 )
+			if ( ( adaptive >> l & 1u ) == 0 || ( done >> l & 1u ) != 0 )
 			{
 				continue;
 			}
 			b2fLiquidSet measured = 0;
 			for ( int k = l; k < f->liquidCount; ++k )
 			{
-				measured |= f->liquids[k].alive && f->liquidSees[k] == f->liquidSees[l] ? b2fLiquidBit( k ) : 0u;
+				measured |= ( adaptive >> k & 1u ) != 0 && f->liquidSees[k] == f->liquidSees[l] ? b2fLiquidBit( k ) : 0u;
 			}
 			MeasureDepth( f, context, deepest, wantFlow, f->liquidSees[l], measured, settle );
 			done |= measured;
